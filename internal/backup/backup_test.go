@@ -214,15 +214,18 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 			field.set(&s, value)
 			refused(field.name+" "+value, s, "secret")
 		}
-		// The same field accepts a value that the allow-list permits.
+		// The same field accepts a value that the allow-list permits, and
+		// the first and the last letter and digit.
 		s := field.base
 		good := "Name_1.example-2"
 		if field.folder {
 			good = "/srv/Backups_1/visitor.kiosk-2"
 		}
-		field.set(&s, good)
-		if err := f.Save(t.Context(), s, "secret", false); err != nil {
-			t.Errorf("%s %s was rejected: %v", field.name, good, err)
+		for _, value := range []string{good, "azAZ09"} {
+			field.set(&s, value)
+			if err := f.Save(t.Context(), s, "secret", false); err != nil {
+				t.Errorf("%s %s was rejected: %v", field.name, value, err)
+			}
 		}
 		// So is the longest value, of 255 characters.
 		field.set(&s, strings.Repeat("a", 255))
@@ -485,6 +488,36 @@ func TestStoredFilesAreOwnerOnly(t *testing.T) {
 		if got := mode(name); got != 0o600 {
 			t.Errorf("%s has mode %o after a start that found it with mode 640, want 600", name, got)
 		}
+	}
+}
+
+// A host key file that cannot be made owner-only fails the backup: passed
+// over, the file would stay as ssh left it, readable by other users, with
+// nothing to say so.
+func TestRunFailsWhenTheHostKeyFileCannotBeMadeOwnerOnly(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	// This scp leaves a link out of the data directory where it records the
+	// host key, and the service changes no file outside that directory.
+	outside := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(outside, []byte("[backup.example.com]:2222 ssh-ed25519 AAAA\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hosts := filepath.Join(f.dir, "backup", "known_hosts")
+	f.Service.run = func(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
+		if program == scp {
+			if err := os.Symlink(outside, hosts); err != nil {
+				return nil, err
+			}
+		}
+		return f.run(ctx, dir, program, args...)
+	}
+	f.save(overSSH, "")
+	if err := f.Run(t.Context(), start); err == nil || !f.Failed() {
+		t.Errorf("a backup whose copy worked and whose host key file cannot be made owner-only: error %v, alert raised %v; want an error and the alert", err, f.Failed())
+	}
+	if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("the file outside the data directory after the backup: info %v, error %v; want it kept with mode 644", info, err)
 	}
 }
 

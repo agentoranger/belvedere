@@ -597,3 +597,17 @@ func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
 		t.Errorf("the people of STL after the changes at NYC: %q, want %q", got, want)
 	}
 }
+
+// Every site syncs daily, most of them with nothing to do: a site without
+// people that is given none looks up no account and deletes nothing.
+func TestSetSitePeopleOfAnEmptySiteOnlyReadsItsPeople(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	asked, deleted := faults.Count(accountsOf), faults.Count("DELETE FROM site_person")
+	if err := s.SetSitePeople(t.Context(), "NYC", nil); err != nil {
+		t.Fatal(err)
+	}
+	if asked() != 0 || deleted() != 0 {
+		t.Errorf("an empty list for a site without people: %d lookups of accounts and %d deletes, want none of either", asked(), deleted())
+	}
+}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"reflect"
 	"slices"
@@ -49,6 +50,22 @@ func TestTuningFallsBackToDefaults(t *testing.T) {
 	}
 	if err := s.TuningFault(); err != nil {
 		t.Errorf("TuningFault without a stored file: %v, want nil", err)
+	}
+}
+
+// Both ends of the range the Database page names are accepted and nothing
+// outside it: with a timeout of 0, a statement that meets a lock fails at
+// once.
+func TestTuningBusyTimeoutLimits(t *testing.T) {
+	t.Parallel()
+	for seconds, fits := range map[int]bool{0: false, 1: true, 60: true, 61: false} {
+		tuning := DefaultTuning()
+		tuning.BusySeconds = seconds
+		err := tuning.Valid()
+		var refused Refused
+		if fits && err != nil || !fits && (!errors.As(err, &refused) || !strings.Contains(string(refused), "Busy timeout must be between 1 and 60 seconds")) {
+			t.Errorf("Valid for a busy timeout of %d seconds: %v; want it accepted: %v, or else refused with \"Busy timeout must be between 1 and 60 seconds\"", seconds, err, fits)
+		}
 	}
 }
 

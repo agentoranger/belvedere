@@ -549,6 +549,34 @@ func TestEndOfContextEndsConnectionToSilentServer(t *testing.T) {
 	}
 }
 
+// Every directory call has the operation timeout, whatever the request
+// allows: a server that accepts a connection and then says nothing must not
+// hold a sign-in for as long as the browser waits.
+func TestSilentServerEndsACallAtTheOperationTimeout(t *testing.T) {
+	t.Parallel()
+	// The kernel completes each connection; nothing answers.
+	mute, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mute.Close() })
+	s := sourcesIn(t, t.TempDir(), false)
+	on := Settings{LDAP: LDAP{On: true, Host: "127.0.0.1", Port: mute.Addr().(*net.TCPAddr).Port, Plain: true,
+		BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins}}
+	if err := s.Save(on, dirSecret); err != nil {
+		t.Fatal(err)
+	}
+	// The context ends long after the timeout, so that only the timeout
+	// ends the call in time.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*ldapTimeout)
+	defer cancel()
+	began := time.Now()
+	_, err = s.Members(ctx, dirAdmins)
+	if took := time.Since(began); !errors.Is(err, ErrUnavailable) || took < ldapTimeout || took >= 2*ldapTimeout {
+		t.Errorf("Members from a server that never answers, with a context that ends after %v: error %v after %v; want ErrUnavailable once the %v of an operation are over", 3*ldapTimeout, err, took, ldapTimeout)
+	}
+}
+
 func TestDirectoryTriesServerThatRespondedLastFirst(t *testing.T) {
 	t.Parallel()
 	certificate, authority, err := ldaptest.Authority("127.0.0.1", "127.0.0.2")
@@ -885,6 +913,34 @@ func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
 	}
 	if got := s.Settings().LDAP.HostGroup; got != longest {
 		t.Errorf("the Hosts group DN after the rejected saves: %q, want the last one that was accepted", got)
+	}
+}
+
+// A port that no server can listen on is refused at the save, not found at
+// the first sign-in. Port 0 is none, and stands for the default.
+func TestDirectoryPortLimits(t *testing.T) {
+	t.Parallel()
+	s := sourcesIn(t, t.TempDir(), false)
+	on := Settings{LDAP: LDAP{On: true, Host: "dc1.example.com", Plain: true, BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins}}
+	for _, tt := range []struct {
+		port int
+		fits bool
+	}{
+		{-1, false},
+		{1, true},
+		{65535, true},
+		{65536, false},
+	} {
+		typed := on
+		typed.LDAP.Port = tt.port
+		err := s.Save(typed, dirSecret)
+		problem, refused := errors.AsType[web.Problem](err)
+		switch {
+		case tt.fits && (err != nil || s.Settings().LDAP.Port != tt.port):
+			t.Errorf("Save with the port %d: error %v, stored port %d; want no error and the port stored", tt.port, err, s.Settings().LDAP.Port)
+		case !tt.fits && (!refused || !strings.Contains(string(problem), "Port must be between 1 and 65535") || s.Settings().LDAP.Port == tt.port):
+			t.Errorf("Save with the port %d: error %v, stored port %d; want a Problem that contains \"Port must be between 1 and 65535\" and the port not stored", tt.port, err, s.Settings().LDAP.Port)
+		}
 	}
 }
 

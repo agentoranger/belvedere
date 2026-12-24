@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/binary"
 	"errors"
 	"io/fs"
@@ -11,8 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -148,6 +152,9 @@ func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 			}
 			edit(t, path, "CREATE TABLE notes (body TEXT)")
 		}, "not a Belvedere database"},
+		{"schema version 0", func(t *testing.T, path string) {
+			edit(t, path, "PRAGMA user_version = 0")
+		}, "the file has no Belvedere schema"},
 		{"schema version newer than the installed version", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA user_version = 99")
 		}, "version 99 of the file is newer than the installed version"},
@@ -814,6 +821,72 @@ func TestStageRestoreAcceptsAnalyzedSnapshot(t *testing.T) {
 	}
 }
 
+// A snapshot of every released schema version can be restored, the first
+// included; the start that puts it in place migrates it.
+func TestRestoreOfSnapshotWithTheFirstSchemaVersion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	list, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "first.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(list[0].apply(ctx, db), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t)
+	if err := stage(t, s, path); err != nil {
+		t.Fatalf("staging a snapshot with schema version 1: %v", err)
+	}
+	s.Close()
+	if replaced, err := ApplyPending(ctx, s.path, t0); err != nil || replaced == nil {
+		t.Fatalf("ApplyPending: replacement %+v, error %v, want a replacement and no error", replaced, err)
+	}
+	var version int
+	if err := reopen(t, s.path).read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != len(list) {
+		t.Errorf("the schema version of the restored database: %d, error %v, want %d, the installed version", version, err, len(list))
+	}
+}
+
+// called counts the calls of the function that a spoiled upload names.
+var called atomic.Int64
+
+// Every connection of the test program has the function probe, which is not
+// marked as safe for a schema to call. It is registered before any test
+// runs: the driver reads its functions for each new connection without a
+// lock.
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("probe", 1, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+		called.Add(1)
+		return int64(1), nil
+	})
+}
+
+// An upload is anyone's file. Nothing that its schema names is run while it
+// is checked: here a function that the entries of an index are made with.
+func TestStageRestoreRunsNoFunctionThatTheUploadNames(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.checkIn(t, 1, "Ada Lovelace", t0)
+	path := snapshot(t, f.Store)
+	// The integrity check makes each row's index entry again, to compare it
+	// with the one in the index.
+	edit(t, path, "CREATE TABLE trap (n INTEGER)", "CREATE INDEX trap_n ON trap (probe(n))", "INSERT INTO trap VALUES (1)")
+	before := called.Load()
+	if before == 0 {
+		t.Fatal("the insert into the table did not call the function of its index")
+	}
+	err := stage(t, f.Store, path)
+	var refused Refused
+	if !errors.As(err, &refused) || called.Load() != before {
+		t.Errorf("StageRestore of a file with an index that calls a function: error %v, %d calls of the function; want a Refused error and no call", err, called.Load()-before)
+	}
+}
+
 // A restore changes the record, not which tablets are enrolled: revoked
 // stays revoked, enrolled stays enrolled, never-enrolled is not copied, and
 // a browser's key stays on its row in this installation.
@@ -976,6 +1049,19 @@ func TestRestoreOfSnapshotThatEndsWithRestoreEvent(t *testing.T) {
 	s := restore(f.Store, second, t0.Add(3*time.Hour))
 	if ev := lastEvent(t, s); ev.Type != visit.Restore || ev.Seq != saved.Seq+1 || ev.PrevHash != saved.Hash || ev.ReplacedHead != old.Hash {
 		t.Errorf("the last event after the second restore: %+v, want a restore event appended to the snapshot's chain (after event %d) that records the replaced chain head %s", ev, saved.Seq, old.Hash)
+	}
+	// Only the same replacement of the same record is a repeat, as an
+	// interrupted start makes one. A reset of the record that a restore
+	// replaced is another replacement, and leaves its own event.
+	head := headOf(t, s)
+	if repeated, err := s.markReplaced(ctx, visit.Restore, old.Hash, t0.Add(4*time.Hour)); err != nil || repeated != head {
+		t.Errorf("the chain head after the same restore was marked again: %+v, error %v, want it unchanged at %+v", repeated, err, head)
+	}
+	if _, err := s.markReplaced(ctx, visit.Reset, old.Hash, t0.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if ev := lastEvent(t, s); ev.Type != visit.Reset || ev.Seq != head.Seq+1 || ev.ReplacedHead != old.Hash {
+		t.Errorf("the last event after a reset that names the head the restore named: %+v, want a reset event after event %d that records the replaced chain head %s", ev, head.Seq, old.Hash)
 	}
 
 	// Over empty databases both restores replace the same head.

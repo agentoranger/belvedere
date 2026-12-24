@@ -263,6 +263,29 @@ func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
 	}
 }
 
+// A new password ends the account's other sessions in the same transaction:
+// reported as changed while they could not be ended, it would leave whoever
+// signed in with the old password signed in.
+func TestSetUserPasswordChangesNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	if _, err := s.EnsureFirstUser(ctx, "admin", "hash-1", t0); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults.Fail("DELETE FROM admin_session WHERE user_id = ? AND id_hash <> ?", 0, errBroken)
+	if err := s.SetUserPassword(ctx, first.ID, "hash-2", false, ""); !errors.Is(err, errBroken) {
+		t.Errorf("SetUserPassword while the other sessions cannot be ended: error %v, want the error of the failed statement", err)
+	}
+	if still, err := s.UserBySubject(ctx, SourceLocal, "admin"); err != nil || still.Password != "hash-1" {
+		t.Errorf("the account after the failed change: %+v, error %v, want the password it had", still, err)
+	}
+}
+
 // A failed count of enabled local Administrators must not pass for "one is
 // left".
 func TestUserChangeFailsWhenTheAdministratorsCannotBeCounted(t *testing.T) {
@@ -352,6 +375,46 @@ func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
 	}
 }
 
+// The sync removes the accounts of people who never signed in and are no
+// longer listed. A row of theirs that cannot be read fails the sync: taken
+// for a row, it would name nobody, and the account would stay.
+func TestSyncFailsOnAnAccountItCannotRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	faults.Spoil("SELECT i.user_id, i.subject FROM user_identity i JOIN user u")
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, nil, t0.Add(time.Hour)); err == nil {
+		t.Error("KnowSourceUsers over an account that cannot be read: no error, want the error of the failed read")
+	}
+	if left := people(t, s); len(left) != 1 {
+		t.Errorf("users after the failed sync: %+v, want the one account it found", left)
+	}
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, nil, t0.Add(time.Hour)); err != nil || len(people(t, s)) != 0 {
+		t.Errorf("the same sync once the database works: error %v, users %+v; want no error and the unlisted account removed", err, people(t, s))
+	}
+}
+
+// Only a checkpoint that ran out of its short wait was held up by a reader.
+// One that failed is reported with its cause, and stays owed to the next
+// run: until it is done, the WAL may hold purged details.
+func TestPurgeReportsACheckpointThatFails(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	// The first run after a start owes a checkpoint.
+	faults.Fail("PRAGMA wal_checkpoint(TRUNCATE)", 0, errBroken)
+	if purged, err := s.Purge(ctx, t0, t0); !errors.Is(err, errBroken) || purged != 0 {
+		t.Errorf("Purge while its checkpoint fails: purged %d, error %v, want 0 and the error of the failed statement", purged, err)
+	}
+	checkpoints := faults.Count("PRAGMA wal_checkpoint(TRUNCATE)")
+	if _, err := s.Purge(ctx, t0, t0); err != nil || checkpoints() != 1 {
+		t.Errorf("the next Purge: error %v, %d checkpoints, want no error and the 1 checkpoint still owed", err, checkpoints())
+	}
+}
+
 // A search by text reads nothing before the purge's cached oldest detail.
 // A backdated check-in during the purge's read outruns its answer, so that
 // answer must not be cached.
@@ -373,6 +436,26 @@ func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
 	// The next run reads again, and caches what it reads.
 	if _, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || f.oldestDetail != formatTime(t0.Add(-day)) {
 		t.Errorf("the stored time of the oldest kept check-in after the next Purge: %q, error %v, want the earlier guest's", f.oldestDetail, err)
+	}
+}
+
+// A scan that cannot read says so, and the scheduler logs it and scans again
+// the next minute. Taken for a scan that found no visit due, it would leave
+// a visit open past its midnight with nothing to say why.
+func TestAutoCloseReportsAReadThatFails(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	f.checkIn(t, 1, "Stayed Over", midnight.Add(-3*time.Hour))
+	for _, read := range []string{"SELECT COALESCE(MAX(seq), 0) FROM event", openBefore} {
+		faults.Fail(read, 0, errBroken)
+		if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); !errors.Is(err, errBroken) || closed != 0 {
+			t.Errorf("AutoClose while %q fails: closed %d, error %v, want 0 and the error of the failed statement", read, closed, err)
+		}
+	}
+	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 1 {
+		t.Errorf("the next AutoClose: closed %d, error %v, want the visit closed and no error", closed, err)
 	}
 }
 
@@ -428,11 +511,13 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	}
 
 	// A scan for the same midnight reads only visits with an event since the
-	// last scan: here the two it closed, then none.
-	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 0 {
-		t.Fatalf("second AutoClose for the next midnight: closed %d, error %v, want 0 and no error", closed, err)
-	}
+	// last scan: here the two it closed, then none. It reads them once, as
+	// only a scan that found a visit due reads again to write.
 	since := faults.Count(openSince)
+	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 0 || since() != 1 {
+		t.Fatalf("second AutoClose for the next midnight: closed %d, error %v, %d reads of the visits with an event since, want 0, no error and 1 read", closed, err, since())
+	}
+	since = faults.Count(stillOpen)
 	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 0 || since() != 0 {
 		t.Errorf("third AutoClose for the next midnight: closed %d, error %v, %d reads of the visits, want 0, no error and no read", closed, err, since())
 	}

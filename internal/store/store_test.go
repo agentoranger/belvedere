@@ -1405,13 +1405,19 @@ func TestWriteHandleAndReadPool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The pool opened the file read-only, so turning off query_only does not
-	// let a write through.
+	// The file's mode guards the file alone. query_only refuses every write
+	// of a read connection, one to a temporary table included.
 	reader, err := f.read.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reader.Close()
+	if _, err := reader.ExecContext(ctx, "CREATE TEMP TABLE scratch (n INTEGER)"); err == nil {
+		t.Error("a temporary table created through the read pool: no error, want the write refused")
+	}
+
+	// The pool opened the file read-only, so turning off query_only does not
+	// let a write through.
 	if _, err := reader.ExecContext(ctx, "PRAGMA query_only = OFF"); err != nil {
 		t.Fatal(err)
 	}
