@@ -155,13 +155,14 @@ func TestPagesWriteSendsEachPageAlone(t *testing.T) {
 	}
 }
 
-// A buffer up to the largest normal page is kept, zeroed; one an exceptional
-// page grew is not. The buffers grow in small writes, as a template's do.
+// A buffer up to the largest normal page is kept, zeroed, for a later page;
+// one an exceptional page grew is not. The buffers grow in small writes, as
+// a template's do.
 func TestPagesKeepOnlyBuffersOfNormalPages(t *testing.T) {
 	t.Parallel()
-	var pages Pages
 	chunk := strings.Repeat("a secret ", 455)
 	for size, kept := range map[int]bool{30 << 10: true, 577 << 10: true, 1100 << 10: false, 5 << 20: false} {
+		var pages Pages
 		out := new(bytes.Buffer)
 		for out.Len() < size {
 			out.WriteString(chunk)
@@ -173,8 +174,21 @@ func TestPagesKeepOnlyBuffersOfNormalPages(t *testing.T) {
 		if all := out.Bytes()[:out.Cap()]; kept && (out.Len() != 0 || bytes.ContainsFunc(all, func(r rune) bool { return r != 0 })) {
 			t.Errorf("a kept buffer of a page of %d bytes holds %d bytes, or bytes of its page", size, out.Len())
 		}
+		// A sync.Pool may drop what it is given, hence many rounds.
+		reused := false
+		for range 100 {
+			if next, _ := pages.buffers.Get().(*bytes.Buffer); next == out {
+				reused = true
+				break
+			}
+			pages.release(out)
+		}
+		if reused != kept {
+			t.Errorf("a buffer released after a page of %d bytes, 100 times: given to a later page: %v, want %v", size, reused, kept)
+		}
 	}
 	// A page larger than any buffer that is kept is still sent whole.
+	var pages Pages
 	page := strings.Repeat("x", 2*pooledBytes)
 	w := httptest.NewRecorder()
 	if err := pages.Write(w, http.StatusOK, func(out io.Writer) error {

@@ -154,6 +154,15 @@ func TestFIPSReadyNeedsAValidatedModuleBuild(t *testing.T) {
 		{"go1.27.4", "v1.26.0", "go1.27.4 predates validated v1.26.0.", ""},
 		{"go1.24.8", "v1.0.0", "", "5247"},
 		{"go1.25.1", "v1.0.0", "go1.25.1 predates validated v1.0.0.", ""},
+		// The first release of a line has no third number. A line newer than
+		// every line listed has the validated build from its first release,
+		// and an older one never got it.
+		{"go1.26", "v1.0.0", "", "5247"},
+		{"go1.29.0", "v1.26.0", "", "5581"},
+		{"go1.25.9", "v1.26.0", "go1.25.9 predates validated v1.26.0.", ""},
+		// Only a Go 1 release with its line is compared.
+		{"go1", "v1.26.0", "go1 predates validated v1.26.0.", ""},
+		{"go2.27.5", "v1.26.0", "go2.27.5 predates validated v1.26.0.", ""},
 		{"go1.27.4", "", "has no validated FIPS module.", ""},
 		{"go1.27.4", "v1.27.0", "FIPS module v1.27.0 is not validated.", ""},
 	} {

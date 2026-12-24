@@ -12,8 +12,12 @@ import (
 // A public CA issues only for a public DNS name of two labels or more.
 func TestPublicName(t *testing.T) {
 	t.Parallel()
+	// 253 characters, the longest name DNS has.
+	longest := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 57) + ".com"
 	for name, want := range map[string]string{
 		"kiosk.example.com": "", "a.b.example.net": "", "kiosk-1.example.org": "", "kiosk.example.net": "",
+		longest:                                  "",
+		"a" + longest:                            "too long",
 		"kiosk":                                  "fully qualified",
 		"*.example.com":                          "wildcard",
 		"192.0.2.10":                             "not an IP address",
@@ -54,10 +58,34 @@ func TestACMEClean(t *testing.T) {
 		{ACME{Name: "kiosk.example.com", Contact: "-it@example.com"}, "single email address"},
 		{ACME{Name: "kiosk.example.com", Contact: "it-@example.com"}, ""},
 		{ACME{Name: "kiosk.example.com", Contact: "a@example.com, b@example.com"}, "single email address"},
+		{ACME{Name: "kiosk.example.com", Contact: "<it@example.com>"}, "single email address"},
+		// 254 characters, the longest address, and one more.
+		{ACME{Name: "kiosk.example.com", Contact: strings.Repeat("a", 242) + "@example.com"}, ""},
+		{ACME{Name: "kiosk.example.com", Contact: strings.Repeat("a", 243) + "@example.com"}, "single email address"},
 		{ACME{Name: "kiosk.example.com", Terms: "http://ca.example.net/terms"}, "Unknown subscriber agreement."},
 		{ACME{Name: "kiosk.example.com", Terms: "https://ca.example.net/a b"}, "Unknown subscriber agreement."},
+		// The address is a link's target and a form's value on the page,
+		// so it has no quote and no control character.
+		{ACME{Name: "kiosk.example.com", Terms: `https://ca.example.net/"terms"`}, "Unknown subscriber agreement."},
+		{ACME{Name: "kiosk.example.com", Terms: "https://ca.example.net/terms\x7f"}, "Unknown subscriber agreement."},
 		{ACME{On: true, Name: "kiosk.example.com", Terms: "data:text/plain,Do%20what%20thou%20wilt"}, ""},
-		{ACME{Name: "kiosk.example.com", Terms: "https://" + strings.Repeat("a", 510)}, "Unknown subscriber agreement."},
+		// 512 characters, the longest agreement address, and one more.
+		{ACME{Name: "kiosk.example.com", Terms: "https://" + strings.Repeat("a", 504)}, ""},
+		{ACME{Name: "kiosk.example.com", Terms: "https://" + strings.Repeat("a", 505)}, "Unknown subscriber agreement."},
+		// A provider's code names the file root keeps its credentials in,
+		// so it has only the characters of the ACME client's codes: 64 at
+		// most, and none of those next to the letters and digits in ASCII.
+		{ACME{Name: "kiosk.example.com", Provider: "az.09_example-dns"}, ""},
+		{ACME{Name: "kiosk.example.com", Provider: strings.Repeat("a", 64)}, ""},
+		{ACME{Name: "kiosk.example.com", Provider: strings.Repeat("a", 65)}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "manual"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: ".example"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "-example"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "Example"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "example/dns"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "example:dns"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "example`dns"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "example{dns"}, "Unknown DNS provider."},
 	} {
 		got, err := c.in.Clean()
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {

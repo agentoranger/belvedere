@@ -701,7 +701,7 @@ func TestRunStopsWhenAPartCannotStart(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("the disk is gone")
 	// taken puts a file where a part keeps its folder; full puts a non-empty
-	// folder where the start removes a file.
+	// folder where the start opens or removes a file.
 	taken := func(name string) func(*testing.T, *wiring) {
 		return func(t *testing.T, p *wiring) { stored(t, p.data, map[string]string{name: ""}) }
 	}
@@ -714,6 +714,9 @@ func TestRunStopsWhenAPartCannotStart(t *testing.T) {
 		want    string
 	}{
 		{"no data directory", func(_ *testing.T, p *wiring) { p.data = filepath.Join(p.data, "missing") }, "data directory: "},
+		// Without its lock, a service could run beside another on the
+		// same database.
+		{"lock", full(lockFile), "lock: "},
 		{"no database", func(_ *testing.T, p *wiring) {
 			p.open = func(context.Context, string) (*store.Store, error) { return nil, broken }
 		}, broken.Error()},
