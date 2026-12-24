@@ -125,7 +125,9 @@ func (a ACME) Clean() (ACME, error) {
 		return a, web.Problem(why)
 	}
 	if a.Contact != "" {
-		if address, err := mail.ParseAddress(a.Contact); err != nil || address.Address != a.Contact || address.Name != "" ||
+		// It becomes an argument of the ACME client, which must not read
+		// it as an option.
+		if address, err := mail.ParseAddress(a.Contact); err != nil || address.Address != a.Contact || address.Name != "" || a.Contact[0] == '-' ||
 			len(a.Contact) > 254 || !strings.Contains(a.Contact[strings.LastIndexByte(a.Contact, '@'):], ".") {
 			return a, web.Problem("Contact email must be a single email address, for example it@example.com.")
 		}

@@ -51,6 +51,8 @@ func TestACMEClean(t *testing.T) {
 		{ACME{Name: "kiosk.example.com", Key: "dsa"}, "Unknown key type."},
 		{ACME{Name: "kiosk.example.com", Contact: "Jane <it@example.com>"}, "single email address"},
 		{ACME{Name: "kiosk.example.com", Contact: "it@example"}, "single email address"},
+		{ACME{Name: "kiosk.example.com", Contact: "-it@example.com"}, "single email address"},
+		{ACME{Name: "kiosk.example.com", Contact: "it-@example.com"}, ""},
 		{ACME{Name: "kiosk.example.com", Contact: "a@example.com, b@example.com"}, "single email address"},
 		{ACME{Name: "kiosk.example.com", Terms: "http://ca.example.net/terms"}, "Unknown subscriber agreement."},
 		{ACME{Name: "kiosk.example.com", Terms: "https://ca.example.net/a b"}, "Unknown subscriber agreement."},
