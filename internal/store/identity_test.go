@@ -893,9 +893,10 @@ func TestSyncMakesOnlyTheLookupsItNeeds(t *testing.T) {
 		t.Errorf("a sync of each directory for three people who are in both: %d statements that write a person's row, want 6: one for each person a list names", writes())
 	}
 	// Compiling a statement takes longer than running it, in the one
-	// transaction that every check-in waits for.
-	if compiled() != 2 {
-		t.Errorf("a sync of each directory for three people: the statement that writes a person's row was compiled %d times, want 2: once for each sync", compiled())
+	// transaction that every check-in waits for: the syncs before these
+	// compiled it, and the store kept it.
+	if compiled() != 0 {
+		t.Errorf("a sync of each directory for three people, after earlier syncs: the statement that writes a person's row was compiled %d times, want 0", compiled())
 	}
 
 	// People in one directory find nobody in the other. Each list

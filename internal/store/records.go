@@ -112,14 +112,14 @@ func (s *Store) RecordNDAs(ctx context.Context, now time.Time) (int, error) {
 // CurrentNDA returns the newest NDA text, or ErrNotFound while none is
 // published.
 func (s *Store) CurrentNDA(ctx context.Context) (NDA, error) {
-	return scanNDA(s.read.QueryRowContext(ctx, `SELECT `+ndaColumns+` FROM nda_version ORDER BY id DESC LIMIT 1`))
+	return scanNDA(s.row(ctx, `SELECT `+ndaColumns+` FROM nda_version ORDER BY id DESC LIMIT 1`))
 }
 
 // CurrentNDAID returns the newest NDA's id, or zero. The health route
 // reports it; the kiosk reloads when it changes.
 func (s *Store) CurrentNDAID(ctx context.Context) (int64, error) {
 	var id sql.NullInt64
-	err := s.read.QueryRowContext(ctx, "SELECT MAX(id) FROM nda_version").Scan(&id)
+	err := s.row(ctx, "SELECT MAX(id) FROM nda_version").Scan(&id)
 	return id.Int64, err
 }
 
@@ -236,7 +236,7 @@ func (s *Store) KioskByToken(ctx context.Context, token string) (Kiosk, error) {
 	if token == "" {
 		return Kiosk{}, ErrNotFound
 	}
-	return scanKiosk(s.read.QueryRowContext(ctx, `SELECT `+kioskColumns+` FROM kiosk
+	return scanKiosk(s.row(ctx, `SELECT `+kioskColumns+` FROM kiosk
 		WHERE token_hash = ? AND revoked_at IS NULL`, hashSecret(token)))
 }
 

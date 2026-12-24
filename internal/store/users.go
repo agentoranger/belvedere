@@ -136,7 +136,7 @@ func scanUser(row scanner) (User, error) {
 
 // User returns one user.
 func (s *Store) User(ctx context.Context, id int64) (User, error) {
-	return scanUser(s.read.QueryRowContext(ctx, "SELECT "+userColumns+" FROM user u WHERE u.id = ?", id))
+	return scanUser(s.row(ctx, "SELECT "+userColumns+" FROM user u WHERE u.id = ?", id))
 }
 
 // UserBySubject returns the user that a source identifies by subject.
@@ -245,8 +245,8 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 // factor. moved says which other rows changed.
 func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, moved Moved, err error) {
 	var id int64
-	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
-		if id, moved, err = place(ctx, &compiled{Tx: tx}, source, subject, said, now); err != nil {
+	err = s.compiledTx(ctx, func(tx *compiled) (err error) {
+		if id, moved, err = place(ctx, tx, source, subject, said, now); err != nil {
 			return err
 		}
 		// Read in the transaction, so the role is this sign-in's.
@@ -425,7 +425,7 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 	var seen, via, role string
 	hash := hashSecret(id)
 	ahead := formatTime(now.Add(sessionAhead))
-	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at, source, role FROM admin_session
+	err := s.row(ctx, `SELECT user_id, last_seen_at, source, role FROM admin_session
 		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ? AND last_seen_at <= ? AND created_at <= ?`,
 		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute)), ahead, ahead).Scan(&user, &seen, &via, &role)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -524,7 +524,7 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 	// Marked on a copy: the list is the caller's.
 	people = maps.Clone(people)
 	markShared(people)
-	err = s.tx(ctx, func(tx *sql.Tx) error {
+	err = s.compiledTx(ctx, func(tx *compiled) error {
 		type identity struct {
 			user    int64
 			subject string
@@ -538,19 +538,18 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		if err != nil {
 			return err
 		}
-		every := &compiled{Tx: tx}
 		for _, one := range unseen {
 			if _, listed := people[one.subject]; listed {
 				continue
 			}
-			if _, err := every.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, one.subject); err != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, one.subject); err != nil {
 				return err
 			}
-			if _, err := every.ExecContext(ctx, `DELETE FROM user WHERE id = ?1 AND source <> 'local'
+			if _, err := tx.ExecContext(ctx, `DELETE FROM user WHERE id = ?1 AND source <> 'local'
 				AND NOT EXISTS (SELECT 1 FROM user_identity WHERE user_id = ?1)`, one.user); err != nil {
 				return err
 			}
-			if err := release(ctx, every, source, one.subject); err != nil {
+			if err := release(ctx, tx, source, one.subject); err != nil {
 				return err
 			}
 		}
@@ -566,7 +565,7 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		for _, subject := range slices.Sorted(maps.Keys(people)) {
 			said := people[subject]
 			said.only = !others
-			_, moved, err := place(ctx, every, source, subject, said, now)
+			_, moved, err := place(ctx, tx, source, subject, said, now)
 			if err != nil {
 				return err
 			}

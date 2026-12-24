@@ -46,48 +46,6 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// compiled is a transaction that compiles each statement's text once, for
-// a loop that runs the same few statements for every person or visit:
-// SQLite takes longer to compile one than to run it. The transaction's end
-// closes them.
-type compiled struct {
-	*sql.Tx
-	made map[string]*sql.Stmt
-}
-
-func (c *compiled) statement(ctx context.Context, query string) (*sql.Stmt, error) {
-	if made, ok := c.made[query]; ok {
-		return made, nil
-	}
-	made, err := c.Tx.PrepareContext(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	if c.made == nil {
-		c.made = map[string]*sql.Stmt{}
-	}
-	c.made[query] = made
-	return made, nil
-}
-
-func (c *compiled) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	made, err := c.statement(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	return made.ExecContext(ctx, args...)
-}
-
-// QueryRowContext leaves a text that does not compile to the transaction,
-// whose row carries the error.
-func (c *compiled) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	made, err := c.statement(ctx, query)
-	if err != nil {
-		return c.Tx.QueryRowContext(ctx, query, args...)
-	}
-	return made.QueryRowContext(ctx, args...)
-}
-
 // CheckIn stores a visit under the kiosk-chosen id, the visit's key: a
 // retry after a dropped connection returns repeat and writes nothing.
 //
@@ -101,7 +59,7 @@ func (c *compiled) QueryRowContext(ctx context.Context, query string, args ...an
 // email also comes from the entry. Both only if the entry's name matches
 // the form: a retyped name is a different guest who tapped the wrong line.
 func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error) {
-	err = s.tx(ctx, func(tx *sql.Tx) error {
+	err = s.compiledTx(ctx, func(tx *compiled) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event
 			WHERE visit_id = ? AND type = 'check_in')`, d.VisitID).Scan(&repeat)
 		if err != nil || repeat {
@@ -210,7 +168,7 @@ const isOpen = `l.type IN ('check_in', 'check_out_undone')`
 // OpenVisits lists the site's visits checked in since its midnight and
 // still open, newest first.
 func (s *Store) OpenVisits(ctx context.Context, site string, since time.Time) ([]OpenVisit, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT c.visit_id, d.name, c.at
+	rows, err := s.rows(ctx, `SELECT c.visit_id, d.name, c.at
 		FROM event c
 		JOIN visitor_detail d ON d.visit_id = c.visit_id
 		JOIN event l ON l.seq = `+latestEvent+`
@@ -230,7 +188,7 @@ func (s *Store) OpenVisits(ctx context.Context, site string, since time.Time) ([
 
 // latestIn reads a visit's check-in and newest state-changing event, or
 // ErrNotFound.
-func latestIn(ctx context.Context, tx *sql.Tx, id string) (checkIn, latest visit.Event, err error) {
+func latestIn(ctx context.Context, tx runner, id string) (checkIn, latest visit.Event, err error) {
 	checkIn, err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM event
 		WHERE visit_id = ? AND type = 'check_in'`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -247,7 +205,7 @@ func latestIn(ctx context.Context, tx *sql.Tx, id string) (checkIn, latest visit
 // CheckOut closes a visit open at the kiosk's site since its midnight.
 // Anything else is ErrNotOpen, so a kiosk learns nothing of other visits.
 func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.compiledTx(ctx, func(tx *compiled) error {
 		checkIn, latest, err := latestIn(ctx, tx, id)
 		if errors.Is(err, ErrNotFound) {
 			return ErrNotOpen
@@ -268,7 +226,7 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 // UndoCheckOut reopens a visit after a mistaken tap, from the same kiosk
 // within UndoWindow.
 func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.compiledTx(ctx, func(tx *compiled) error {
 		_, latest, err := latestIn(ctx, tx, id)
 		if errors.Is(err, ErrNotFound) {
 			return ErrUndo
@@ -290,7 +248,7 @@ func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.T
 // kiosk. A closed visit is ErrNotOpen; a missing one, or one at a site the
 // user cannot access, is ErrNotFound.
 func (s *Store) StaffCheckOut(ctx context.Context, id string, by User, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.compiledTx(ctx, func(tx *compiled) error {
 		checkIn, latest, err := latestIn(ctx, tx, id)
 		if err != nil {
 			return err
@@ -405,13 +363,13 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 	}
 	closed := 0
 	if len(due) > 0 {
-		err = s.tx(ctx, func(tx *sql.Tx) error {
+		err = s.compiledTx(ctx, func(tx *compiled) error {
 			// Again inside the transaction: a guest may have checked out.
 			ids, err := queryIDs(ctx, tx, query, args...)
 			if err != nil {
 				return err
 			}
-			end := chainEnd{tx: &compiled{Tx: tx}}
+			end := chainEnd{tx: tx}
 			for _, id := range ids {
 				if err := end.append(ctx, visit.Event{
 					VisitID: id, Type: visit.AutoClose, Site: site, At: now,
@@ -524,7 +482,7 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 		return 0, err
 	}
 	if due {
-		err = s.tx(ctx, func(tx *sql.Tx) error {
+		err = s.compiledTx(ctx, func(tx *compiled) error {
 			// Read under the write lock. A check-in lowers it only after
 			// its commit, so this run may miss that visit; the next takes
 			// it.
@@ -545,10 +503,9 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 			if err != nil {
 				return err
 			}
-			every := &compiled{Tx: tx}
-			end := chainEnd{tx: every}
+			end := chainEnd{tx: tx}
 			for _, v := range list {
-				if _, err := every.ExecContext(ctx, "DELETE FROM visitor_detail WHERE visit_id = ?", v.id); err != nil {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM visitor_detail WHERE visit_id = ?", v.id); err != nil {
 					return err
 				}
 				if err := end.append(ctx, visit.Event{

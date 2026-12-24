@@ -125,12 +125,14 @@ func among(sites []string) (string, []any) {
 
 // ExpectedOn lists the guests expected at a site on a day, by name.
 func (s *Store) ExpectedOn(ctx context.Context, site, day string) ([]Expected, error) {
-	return s.expected(ctx, "WHERE site = ? AND day = ? ORDER BY name COLLATE NOCASE, id", site, day)
+	rows, err := s.rows(ctx, `SELECT `+expectedColumns+` FROM expected_guest WHERE site = ? AND day = ?
+		ORDER BY name COLLATE NOCASE, id`, site, day)
+	return collect(rows, err, scanExpected)
 }
 
 // ExpectedGuest returns one expected guest, or ErrNotFound.
 func (s *Store) ExpectedGuest(ctx context.Context, id string) (Expected, error) {
-	return scanExpected(s.read.QueryRowContext(ctx, `SELECT `+expectedColumns+` FROM expected_guest WHERE id = ?`, id))
+	return scanExpected(s.row(ctx, `SELECT `+expectedColumns+` FROM expected_guest WHERE id = ?`, id))
 }
 
 // RemoveExpected removes an unused expected guest. A guest at a site the

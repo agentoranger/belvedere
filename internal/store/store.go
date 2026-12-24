@@ -38,7 +38,9 @@ const ApplicationID = 0x564b3031 // "VK01"
 type Store struct {
 	write *sql.DB
 	read  *sql.DB
-	path  string
+	// kept holds the statements kept compiled (see statements.go), by keptStatement.
+	kept sync.Map
+	path string
 	// dir holds the database; every file beside it is opened through dir so
 	// that no name can resolve outside it.
 	dir *os.Root

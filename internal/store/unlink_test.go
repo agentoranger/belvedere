@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -306,8 +305,8 @@ func TestUnlinkRefusesRowWithOneAccount(t *testing.T) {
 	s := open(t)
 	syncAdmin(t, s, SourceLDAP)
 	before := people(t, s)
-	err := s.tx(t.Context(), func(tx *sql.Tx) error {
-		_, err := unlink(t.Context(), &compiled{Tx: tx}, before[0].ID, t0)
+	err := s.compiledTx(t.Context(), func(tx *compiled) error {
+		_, err := unlink(t.Context(), tx, before[0].ID, t0)
 		return err
 	})
 	if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "accounts in the row: 1, want 2") {

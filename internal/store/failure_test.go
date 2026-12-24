@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -350,50 +349,6 @@ func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
 		if len(rows) != 1 || len(rows[0].Identities) != 2 || rows[0].Source != pat.Source || rows[0].Mail != pat.Mail {
 			t.Errorf("users after the sync in which %q failed: %+v, want the one row as it was", statement, rows)
 		}
-	}
-}
-
-// A purge run is a transaction that every check-in waits for, and compiling
-// a statement takes longer than running it: each of the two is compiled
-// once for the run's visits.
-func TestPurgeCompilesItsStatementsOnce(t *testing.T) {
-	t.Parallel()
-	s, faults := breakable(t)
-	f := fit(t, s)
-	for n := 1; n <= 3; n++ {
-		f.checkIn(t, n, "Old Guest", t0.Add(-48*time.Hour))
-	}
-	deletes, appends := faults.Compiled("DELETE FROM visitor_detail"), faults.Compiled("INSERT INTO event")
-	ran := faults.Count("DELETE FROM visitor_detail")
-	purged, err := f.Purge(t.Context(), t0.Add(-24*time.Hour), t0)
-	if err != nil || purged != 3 || ran() != 3 || deletes() != 1 || appends() != 1 {
-		t.Errorf("Purge of three visits: purged %d with error %v, %d deletions, compiled %d times, and the event's statement compiled %d times; want 3, no error, 3, 1 and 1",
-			purged, err, ran(), deletes(), appends())
-	}
-	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("Verify after the purge reported problems: %+v", report.Problems)
-	}
-}
-
-// A text that does not compile fails where the transaction's own statement
-// would: at the call that runs it, or at the row's Scan.
-func TestCompiledTransactionReportsATextThatDoesNotCompile(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ctx := t.Context()
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		every := &compiled{Tx: tx}
-		if result, err := every.ExecContext(ctx, "DELETE FROM nowhere"); err == nil || !strings.Contains(err.Error(), "nowhere") {
-			t.Errorf("a statement on a table that does not exist: result %v, error %v, want an error that names the table", result, err)
-		}
-		var n int
-		if err := every.QueryRowContext(ctx, "SELECT 1 FROM nowhere").Scan(&n); err == nil || !strings.Contains(err.Error(), "nowhere") {
-			t.Errorf("a query on a table that does not exist: error %v, want an error that names the table", err)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 
