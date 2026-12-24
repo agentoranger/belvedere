@@ -76,6 +76,12 @@ func TestCustomPalettesMeetContrast(t *testing.T) {
 		{Ink: "#767676", Accent: "#265DFA", Surface: "#FFFFFF"},
 		{Ink: "#646464", Accent: "#265DFA", Surface: "#F0F0F0"},
 		{Ink: "#8C8C8C", Accent: "#8AB4F8", Surface: "#121212"},
+		// The darkest surface that black ink reads on, and the lightest
+		// that white ink reads on: the page behind a card must move away
+		// from the ink, whichever side of the middle the surface is on.
+		{Ink: "#000000", Accent: "#FFFFFF", Surface: "#7B7B7B"},
+		{Ink: "#000000", Accent: "#FFFFFF", Surface: "#757575"},
+		{Ink: "#FFFFFF", Accent: "#000000", Surface: "#767676"},
 	} {
 		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
 			t.Fatalf("the palette with the accent %s on the surface %s is not a valid theme: %v", p.Accent, p.Surface, err)

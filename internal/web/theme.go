@@ -209,13 +209,14 @@ type shade struct {
 }
 
 // derive returns a palette's three colors and every color mixed from them,
-// in written order. A palette is dark when its surface is, whichever slot it
-// is in.
+// in written order. A palette is dark when its ink is lighter than its
+// surface, whichever slot it is in: a middle gray reads with black ink or
+// with white, and its page must move away from the one it has.
 func derive(p Palette) (colors []shade, dark bool) {
 	ink, _ := parseColor(p.Ink)
 	accent, _ := parseColor(p.Accent)
 	surface, _ := parseColor(p.Surface)
-	dark = luminance(surface) < 0.2
+	dark = luminance(ink) > luminance(surface)
 
 	// tint mixes a share of c into the surface, and less of it where ink
 	// would no longer meet the text minimum on the result: an ink near the
