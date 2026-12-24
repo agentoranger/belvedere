@@ -54,6 +54,7 @@ p,
 ol,
 ul,
 dl,
+dd,
 fieldset {
   margin: 0;
 }
@@ -88,6 +89,10 @@ a {
 code {
   font: var(--text-code)/1.4 var(--mono);
   overflow-wrap: anywhere;
+}
+
+small {
+  font-size: var(--text-small);
 }
 
 /* The skip link past the navigation, shown only while focused. */
@@ -260,7 +265,9 @@ code {
 /* A page fills the window up to a width past which table columns spread too
    far; running text keeps a comfortable line length. */
 main,
-.cards {
+.cards,
+.board,
+.renewal {
   display: grid;
   /* No wider than the page, whatever a card contains. */
   grid-template-columns: minmax(0, 1fr);
@@ -288,12 +295,6 @@ main,
    window's, in one column until there is room for more. */
 :has(> .board) {
   container-type: inline-size;
-}
-
-.board {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--gap-cards);
 }
 
 /* The Web Server page: the status cards share the first row at one height,
@@ -369,11 +370,6 @@ main,
 /* The TLS Certificate page: the active certificate beside how it is renewed
    and any pending CSR, at one height, then the ways to replace it. The
    active certificate takes the wider column for its fingerprint. */
-.renewal {
-  display: grid;
-  gap: var(--gap-cards);
-}
-
 @container (width >= 58rem) {
   .board.certificate {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -417,12 +413,10 @@ form:not(:has(input[name="method"][value=""]:checked)) .provider,
    what post-quantum refuses, so its reason reads as a fact, like an option the
    web server lacks; FIPS mode's is a warning, since Save and Preview are
    refused while it shows beside a selected option. */
-:is(.refused, .pqc-off, .pqc-require) {
+.refused,
+.pqc-off,
+.pqc-require {
   display: block;
-}
-
-.refused {
-  color: var(--danger);
 }
 
 /* A result or a state: its color, and an icon beside its word, which keeps
@@ -436,7 +430,8 @@ form:not(:has(input[name="method"][value=""]:checked)) .provider,
   color: var(--warn);
 }
 
-.fail {
+.fail,
+.refused {
   color: var(--danger);
 }
 
@@ -769,10 +764,10 @@ legend {
   display: grid;
   gap: var(--gap-fields);
   max-inline-size: 30rem;
+}
 
-  & > button {
-    justify-self: start;
-  }
+:is(.stack, .fields) > button {
+  justify-self: start;
 }
 
 /* A wide form fills its card; a single field keeps a width that suits its
@@ -799,10 +794,6 @@ legend {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
   gap: var(--gap-fields);
   align-items: end;
-
-  & > button {
-    justify-self: start;
-  }
 
   /* Two buttons share a row of their own at every width. */
   & > .actions {
@@ -889,7 +880,6 @@ legend {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
-    overflow: hidden;
     clip-path: inset(50%);
   }
 }
@@ -1188,7 +1178,7 @@ td small {
 .tag {
   display: inline-block;
   padding: 0 .5rem;
-  border-radius: 1rem;
+  border-radius: var(--corner-small);
   color: var(--accent-strong);
   background: var(--accent-soft);
   font-size: var(--text-tiny);
@@ -1289,10 +1279,6 @@ dt {
   white-space: nowrap;
 }
 
-dd {
-  margin: 0;
-}
-
 /* A value that is a list of long names, such as cipher suites, has one name
    per line, so a half-width card holds it without wrapping a name. */
 dd.lines {
@@ -1380,7 +1366,6 @@ dd.lines {
     display: grid;
     grid-template-columns: repeat(3, max-content);
     gap: 0 1.2rem;
-    margin: 0;
     padding-inline-start: .45rem;
     list-style: none;
   }
@@ -1390,7 +1375,8 @@ dd.lines {
     display: grid;
     grid-template-columns: subgrid;
     grid-column: 1 / -1;
-    padding: .12rem 0 .12rem 1.3rem;
+    padding-block: .12rem;
+    padding-inline-start: 1.3rem;
     white-space: nowrap;
 
     /* The branch line to a part, and the trunk line down to the next one. */
