@@ -99,10 +99,11 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	server.Await(t, `"msg":"a line"`)
 
 	// The collector goes down: the page shows since when, lines queued and
-	// dropped, and the alert is a banner on every page.
+	// dropped, and the alert is a banner on every page. The line sent a
+	// moment before waits again, in front of these.
 	server.Close()
 	shows("Not connected since Dec 10, 2026, 12:00:00 PM.")
-	for range audit.Waiting + 3 {
+	for range audit.Waiting + 2 {
 		if _, err := f.forward.Write([]byte("a line\n")); err != nil {
 			t.Fatal(err)
 		}

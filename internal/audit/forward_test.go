@@ -227,7 +227,9 @@ func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 		t.Error("a line received over TCP is marked as secure")
 	}
 
-	// The collector stops. The sender notices without writing a line.
+	// The collector stops, after a connection long enough to count the line
+	// as taken. The sender notices without writing a line.
+	s.clock.add(brief)
 	server.Close()
 	eventually(t, "the forwarder reports the collector as unreachable", func() bool { return !s.forward.Status().Away.IsZero() })
 	if status := s.forward.Status(); status.Connected || status.Fault == "" || s.forward.Failing() {
@@ -410,8 +412,9 @@ func (p *peers) next() net.Conn {
 	}
 }
 
-// received reads from a connection until a line with the text is there.
-func (p *peers) received(conn net.Conn, text string) {
+// received reads from a connection until a line with the text is there, and
+// returns all it read.
+func (p *peers) received(conn net.Conn, text string) string {
 	p.t.Helper()
 	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		p.t.Fatal(err)
@@ -424,6 +427,7 @@ func (p *peers) received(conn net.Conn, text string) {
 		}
 		got = append(got, part[:n]...)
 	}
+	return string(got)
 }
 
 // A new line does not shorten the backoff. A connection that carried a line
@@ -466,11 +470,34 @@ func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 		t.Errorf("status while a connection is open that has not lasted five seconds: %+v; want connected, and the outage's start still at the first failure, %v", status, began)
 	}
 	second.Close()
-	if again := s.backoff(); again.wait != 2*time.Second {
+	again := s.backoff()
+	if again.wait != 2*time.Second {
 		t.Errorf("the wait after a second connection that the collector closed, which had carried lines: %v, want 2s", again.wait)
 	}
 	if status := s.forward.Status(); status.Connected || began.IsZero() || !status.Away.Equal(began) || !strings.Contains(status.Fault, "closed by the syslog server") {
 		t.Errorf("status after the collector closed a young connection that had carried three lines: %+v; want not connected, the fault that the collector closed it, and the outage's start still at the first failure, %v", status, began)
+	}
+	// The collector may have taken none of the three, so they go again.
+	if status := s.forward.Status(); status.Waiting != 3 || status.Lost != 0 {
+		t.Errorf("after a young connection closed that had carried three lines: %d lines waiting and %d lost, want the 3 waiting again and none lost", status.Waiting, status.Lost)
+	}
+	again.end()
+	third := collector.next()
+	if got := collector.received(third, "written to the open connection"); !strings.Contains(got, "written during the wait") || !strings.Contains(got, "also written during the wait") {
+		t.Errorf("the next connection received %q, want the three lines that the closed one had carried", got)
+	}
+	// A connection that lasts has taken its lines: closed later, it brings
+	// none back.
+	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
+	s.clock.add(brief)
+	s.logger.Info("written once it was stable")
+	collector.received(third, "written once it was stable")
+	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
+	third.Close()
+	fourth := collector.next()
+	s.logger.Info("written after the stable connection closed")
+	if got := collector.received(fourth, "written after the stable connection closed"); strings.Contains(got, "written to the open connection") || strings.Contains(got, "written once it was stable") {
+		t.Errorf("after a stable connection closed, the next one received %q, want no line of the closed one again", got)
 	}
 }
 

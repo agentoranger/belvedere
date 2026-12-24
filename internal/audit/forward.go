@@ -74,6 +74,10 @@ type Forwarder struct {
 	// connection.
 	turn  int
 	queue []line
+	// unsure holds the lines written to the open connection while it has
+	// not lasted brief. A collector that closes it by then may have taken
+	// none of them, so they are queued again; a stable one took them.
+	unsure []line
 	// written counts every line accepted.
 	written int64
 	// dropped counts lines dropped since the last line was sent, lost all
@@ -145,7 +149,7 @@ func (f *Forwarder) Set(to Syslog) {
 	defer f.mu.Unlock()
 	f.held, f.to = false, to
 	f.turn++
-	f.away, f.fault, f.dropped = time.Time{}, nil, 0
+	f.away, f.fault, f.dropped, f.unsure = time.Time{}, nil, 0, nil
 	if to.Way == Off {
 		f.queue = nil
 	}
@@ -188,7 +192,7 @@ func (f *Forwarder) lasted(up time.Time) bool {
 // holding the lock.
 func (f *Forwarder) settle() {
 	if f.connected && f.lasted(f.up) {
-		f.away, f.fault = time.Time{}, nil
+		f.away, f.fault, f.unsure = time.Time{}, nil, nil
 	}
 }
 
@@ -235,6 +239,13 @@ func (f *Forwarder) failed(turn int, err error) {
 		f.away = f.now()
 	}
 	f.fault = err
+	// What the connection carried before it proved stable goes again, in
+	// front of what waits: a duplicate is better than a lost line.
+	f.queue, f.unsure = append(f.unsure, f.queue...), nil
+	if over := len(f.queue) - Waiting; over > 0 {
+		f.queue = f.queue[over:]
+		f.dropped, f.lost = f.dropped+int64(over), f.lost+int64(over)
+	}
 }
 
 // why words a failure for the page: the two an Administrator can act on are
@@ -392,7 +403,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 }
 
 // drain sends the queue in order, at shutdown until until. A line leaves the
-// queue only once written: a duplicate is better than a lost line.
+// queue only once written, and stays at hand until the connection has proved
+// stable (unsure): a duplicate is better than a lost line.
 func (f *Forwarder) drain(conn net.Conn, turn int) error {
 	for {
 		f.mu.Lock()
@@ -420,6 +432,10 @@ func (f *Forwarder) drain(conn net.Conn, turn int) error {
 			// A full queue may have dropped this line meanwhile.
 			if len(f.queue) > 0 && f.queue[0].n == next.n {
 				f.queue = f.queue[1:]
+				// settle forgets these once the connection is stable.
+				if f.settle(); len(f.unsure) < Waiting {
+					f.unsure = append(f.unsure, next)
+				}
 			}
 		}
 		f.mu.Unlock()
