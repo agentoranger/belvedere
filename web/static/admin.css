@@ -676,6 +676,11 @@ textarea {
     color: var(--muted);
     opacity: 1;
   }
+
+  /* A value the field does not take, once its reader has left it. */
+  &:user-invalid {
+    border-color: var(--danger);
+  }
 }
 
 /* A drop-down drawn like a field, its arrow two triangle halves in the
@@ -871,14 +876,6 @@ legend {
     border-color: var(--accent);
     color: var(--on-accent);
     background: var(--accent);
-
-    /* Forced colors replace the theme's, which alone mark the choice. */
-    @media (forced-colors: active) {
-      forced-color-adjust: none;
-      border-color: Highlight;
-      color: HighlightText;
-      background: Highlight;
-    }
   }
 
   & > label:has(> input:focus-visible) {
@@ -947,7 +944,7 @@ button,
   text-decoration: none;
   cursor: pointer;
 
-  &:hover {
+  &:not(:disabled):hover {
     border-color: var(--accent);
     color: var(--ink);
   }
@@ -960,10 +957,6 @@ input:disabled,
 select:disabled {
   opacity: .45;
   cursor: not-allowed;
-}
-
-button:disabled:hover {
-  border-color: var(--line);
 }
 
 /* A card's main action. On the accent fill, its icon takes the text color. */
@@ -987,7 +980,7 @@ button.danger {
   border-color: var(--danger);
   color: var(--danger);
 
-  &:hover {
+  &:not(:disabled):hover {
     border-color: var(--danger);
     color: var(--danger);
     background: var(--danger-soft);
@@ -1232,7 +1225,7 @@ td:has(.pick, .opens) {
   }
 
   /* A field: hover leaves its border as it is. */
-  &:hover {
+  &:not(:disabled):hover {
     border-color: var(--edge);
   }
 
@@ -1715,6 +1708,41 @@ code.key {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+  }
+}
+
+/* A phone's width: a list of facts has its values under their terms, since
+   a term on one line would leave its value no room. */
+
+@media (width < 30rem) {
+  dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  dt {
+    white-space: normal;
+  }
+}
+
+/* Forced colors replace the theme's and remove shadows and gradients, which
+   alone mark a chosen button and draw a drop-down's arrow. */
+
+@media (forced-colors: active) {
+  .segmented > label:has(> input:checked),
+  .presets .on {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  select {
+    appearance: auto;
+  }
+
+  .pick::after {
+    forced-color-adjust: none;
+    border-block-start-color: ButtonText;
   }
 }
 
