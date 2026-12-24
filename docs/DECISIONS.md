@@ -83,6 +83,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The key script loads only on the enrollment page.** On the kiosk page it would be a fifth request; a browser that keeps its cookie but loses its key gets no new key until it is enrolled again.
 - **The enrollment page carries the application's branding, and the guest's pages carry the organization's.** Owner decision: the lobby's branding belongs to the Administrator, and an application logo would be one more request on the guest's page.
 - **The tablet uses, but never displays, what a Host enters in advance.** A person's status or email address does not belong in a lobby. Requiring the name to match keeps a guest who tapped another's line and typed over it from receiving that person's answer and address.
+- **A notice on the tablet has a row of its own above the screen.** Fixed over the bottom of the window it covered the buttons a guest needs next, and the on-screen keyboard covers that part of the window; in a short window the form under it scrolls instead.
 - **A page's one-hour age limit is counted from when it loaded,** not from the last touch: a lobby never idle for an hour would otherwise keep showing yesterday's names.
 
 ### Staff, roles and sign-in

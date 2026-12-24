@@ -64,12 +64,34 @@ func (b browser) home() {
 	b.screen("welcome")
 }
 
-// screen waits until the named screen is the only one shown.
+// screen waits until the named screen is the only one shown. Whatever a guest
+// taps or types into on it is at least 48 pixels high.
 func (b browser) screen(name string) {
 	b.t.Helper()
 	b.Wait("the "+name+" screen",
 		`document.readyState === 'complete' && document.querySelectorAll('main > section:not([hidden])').length === 1 && !document.querySelector('#`+name+`').hidden && !document.querySelector('#`+name+`').inert`,
 		5*time.Second)
+	if small := b.Do(`[...document.querySelectorAll('#` + name + ` :is(button, input:not([type=radio]), .choice)')]
+		.filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 48).map((el) => el.outerHTML.slice(0, 80)).join('\n')`); small != "" {
+		b.t.Errorf("the %s screen has touch targets under 48 pixels high:\n%v", name, small)
+	}
+}
+
+// uncovered fails the test unless the shown notice is in the window and
+// covers nothing a guest reads or taps on the screen.
+func (b browser) uncovered(name string) {
+	b.t.Helper()
+	if wrong := b.Do(`(() => {
+		const notice = document.querySelector('#notice').getBoundingClientRect();
+		if (!notice.height || notice.top < 0 || notice.bottom > innerHeight) return 'the notice is not in the window';
+		for (const el of document.querySelectorAll('#` + name + ` :is(h1, button, input, label, #nda, .who, .names)')) {
+			const box = el.getBoundingClientRect();
+			if (box.height && box.top < notice.bottom && box.bottom > notice.top) return 'the notice covers ' + el.outerHTML.slice(0, 80);
+		}
+		return '';
+	})()`); wrong != "" {
+		b.t.Errorf("the notice on the %s screen: %v", name, wrong)
+	}
 }
 
 // fill types into the About you form as a guest would, and submits it.
@@ -276,6 +298,7 @@ func agreementScene(t *testing.T) {
 	if who, notice := b.Text("#who"), b.Text("#notice"); who != "Raj van der Berg" || notice != "The agreement has been updated. Please read it again." {
 		t.Errorf("after the new NDA text the agreement screen names the guest as %q and shows the notice %q, want \"Raj van der Berg\" and \"The agreement has been updated. Please read it again.\"", who, notice)
 	}
+	b.uncovered("agreement")
 	b.Wait("the I agree button to be enabled for the new NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")

@@ -149,7 +149,8 @@ Kiosk behavior (**must**):
 - **Suggested names.** Who you are visiting is suggested from a `datalist` in the page, filtered by the browser without script or request: the site's people (members of the directory groups selected for the site, plus its assigned Hosts), by display name only, at most 1,000. The record stores the field's text, selected or typed.
 - **I am expected** lists the site's expected guests for today by first name and last initial. A tap fills in that guest's name, company, host and purpose; the guest then answers the US person question and agrees. If the host already answered it, the tap leads directly to the agreement. The tablet learns only that an answer exists, never the answer. Anyone in the lobby can tap a name and see those four fields.
 - **Before the kiosk page.** Until an NDA text is published, `GET /` shows an enrolled tablet a neutral "this kiosk needs attention" page in the installation's theme, which checks again every minute. A device not enrolled gets the enrollment page, which renews the cookie of a browser that still holds a tablet's key ("Kiosk trust").
-- **One window.** Every screen fits a landscape tablet's browser-tab viewport of about 1,280 by 620 pixels; only the agreement text and a list of names longer than the window scroll.
+- **One window.** Every screen fits a landscape tablet's browser-tab viewport of about 1,280 by 620 pixels; only the agreement text, a list of names longer than the window, and the form under a notice scroll.
+- **A notice** (a rejected field, a request that failed, a new agreement text) has a row of its own above the screen. It covers nothing, and the on-screen keyboard does not cover it.
 - **Wording** is warm and direct, without legal boilerplate outside the NDA itself.
 
 ### Check in

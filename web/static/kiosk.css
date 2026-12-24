@@ -29,8 +29,11 @@ body {
   overscroll-behavior: none;
 }
 
+/* A notice has the row above the screen, which gives it the height: it
+   covers nothing, and the on-screen keyboard does not cover it. */
 body {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   touch-action: manipulation;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -40,6 +43,7 @@ body {
    the agreement and a long list of names fits without scrolling. */
 main {
   display: grid;
+  grid-row: 2;
   min-block-size: 0;
   padding: clamp(0.75rem, 3vmin, 3rem) clamp(1rem, 4vmin, 3rem);
 }
@@ -402,18 +406,15 @@ legend {
 }
 
 #notice {
-  position: fixed;
-  inset-inline: 1rem;
-  inset-block-end: 2.5rem;
-  max-inline-size: 40rem;
-  margin-inline: auto;
-  padding: 0.875rem 1.25rem;
+  grid-row: 1;
+  justify-self: center;
+  max-inline-size: min(100% - 2rem, 40rem);
+  margin-block-start: 0.5rem;
+  padding: 0.5rem 1.25rem;
   border: 2px solid var(--danger);
   border-radius: var(--radius);
   background: var(--surface);
   text-align: center;
-  /* The notice covers the buttons, so a tap passes through it. */
-  pointer-events: none;
 }
 
 /* The site's code sits in the window's corner, taking no height. */
