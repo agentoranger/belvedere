@@ -636,14 +636,20 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 		t.Errorf("the run one minute after the two requests ran %q, want no program", ran)
 	}
 
-	// Deleting the request file restores the default schedule, and the next
-	// Update now, counting from one again, is acted on.
+	// Deleting the request file restores the default schedule, which begins
+	// as on a first run: whoever removes the file to get back in is not met
+	// by an update run in the same hour. The next Update now, counting from
+	// one again, is acted on.
 	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(later.Add(4 * time.Minute)); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("the run after the request file was deleted ran %q, want \"started visitor-update --scheduled 30\"", ran)
+	if ran := b.run(later.Add(4 * time.Minute)); ran != "" {
+		t.Errorf("the run after the request file was deleted, an hour past the default schedule's, ran %q, want no program", ran)
 	}
+	if ran := b.run(night.AddDate(0, 0, 2)); ran != "started visitor-update --scheduled 30" {
+		t.Errorf("the next night's run after the request file was deleted ran %q, want \"started visitor-update --scheduled 30\"", ran)
+	}
+	later = night.AddDate(0, 0, 2)
 	if err := b.desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
@@ -727,12 +733,15 @@ func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 		t.Errorf("UpdateNow over a request in a newer format: error %v; want ErrNewer and the request file unchanged", err)
 	}
 	// The way out is to delete the file: the defaults apply, the problem
-	// goes, and the day's run on the default schedule starts.
+	// goes, and the default schedule starts its first run the next night.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(friday.Add(time.Minute)); ran != "started visitor-update --scheduled 30" || b.desk.Status().Problem != "" {
-		t.Errorf("after the request file was deleted: ran %q, status %+v; want \"started visitor-update --scheduled 30\" and no problem", ran, b.desk.Status())
+	if ran := b.run(friday.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "" {
+		t.Errorf("after the request file was deleted: ran %q, status %+v; want no program and no problem", ran, b.desk.Status())
+	}
+	if ran := b.run(friday.Add(14 * time.Hour)); ran != "started visitor-update --scheduled 30" {
+		t.Errorf("the night after the request file was deleted ran %q, want \"started visitor-update --scheduled 30\"", ran)
 	}
 }
 
@@ -754,11 +763,17 @@ func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || b.desk.Status().Problem != "Failed to read the saved settings: the request file is not valid." {
 		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and the problem \"Failed to read the saved settings: the request file is not valid.\"", ran, b.desk.Status())
 	}
+	// The defaults stand in for it, and their schedule starts nothing: not
+	// a day later, past its hour, and not in the run that finds the file
+	// removed.
+	if ran := b.run(noon.Add(24 * time.Hour)); ran != "" {
+		t.Errorf("a day later, the run over the unreadable request ran %q, want no program", ran)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	clean, _ := system.Defaults().Web.Clean()
-	if ran := b.run(noon.Add(3 * time.Minute)); !strings.HasSuffix(ran, "\nrc-service caddy restart") || b.config() != clean.Caddyfile() || b.desk.Status().Problem != "" {
+	if ran := b.run(noon.Add(24*time.Hour + time.Minute)); !strings.HasSuffix(ran, "\nrc-service caddy restart") || strings.Contains(ran, "visitor-update") || b.config() != clean.Caddyfile() || b.desk.Status().Problem != "" {
 		t.Errorf("after the request file was deleted: ran %q, status %+v; want a restart of Caddy, the default Caddyfile and no problem", ran, b.desk.Status())
 	}
 }

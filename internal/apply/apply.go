@@ -151,8 +151,11 @@ type state struct {
 	// handled, and Check the serial of the last update check request.
 	UpdateNow int64 `json:"update_now"`
 	Check     int64 `json:"check"`
-	// Scheduled is the date of the last scheduled start.
+	// Scheduled is the date of the last scheduled start. Asked is whether
+	// the last run found a request file: the run that finds it gone starts
+	// the schedule of the defaults as a first run does.
 	Scheduled string `json:"scheduled"`
+	Asked     bool   `json:"asked,omitempty"`
 	// Started is when an update run or an update check was last started,
 	// and Updated when an update run was.
 	Started time.Time `json:"started,omitzero"`
@@ -345,7 +348,9 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	served(p)
 	// The update run acquires the lock itself.
 	lock.Close()
-	failed := st.updateRun(p, tools, request, first, problem != "", now)
+	gone := st.Asked && !asked
+	st.Asked = asked
+	failed := st.updateRun(p, tools, request, first || gone, problem != "", now)
 	err = st.answer(p, request, failed, now)
 	if failed != "" {
 		err = errors.Join(err, errors.New(failed))
@@ -479,7 +484,10 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 // saved before it is made: a state that cannot be saved would otherwise start
 // the same run again every minute. A failure is returned for this run's
 // status to report (nobody reads this run's output) and is retried the next
-// minute. unread reports a request that could not be read.
+// minute. first reports a schedule that begins with this run: the root job's
+// first run, or the one that finds the request file removed, whose schedule
+// is the defaults' from now on. unread reports a request that could not be
+// read, whose stand-in schedule starts nothing.
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (failed string) {
 	// A saved serial exceeds the request's only when the count started
 	// again: the file was deleted (the way to recover from choices that lock
@@ -503,7 +511,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	case request.Check > st.Check:
 		due = []string{"--check"}
 		st.Check, st.Started = request.Check, now
-	case request.Updates.Due(now, st.Scheduled):
+	case !unread && request.Updates.Due(now, st.Scheduled):
 		due = []string{"--scheduled", strconv.Itoa(request.Updates.Delay)}
 		st.Scheduled, st.Started, st.Updated = now.Format(time.DateOnly), now, now
 	}
