@@ -432,6 +432,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	}
 	// defects lists what does not fit, by element name or first words.
 	defects := `(() => {
+		for (const folded of document.querySelectorAll('details')) folded.open = true;
 		const found = [];
 		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
 		const shown = (el) => el.getClientRects().length > 0;

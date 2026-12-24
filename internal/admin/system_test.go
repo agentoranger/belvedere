@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
@@ -18,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -432,6 +434,7 @@ func TestUpdatesPage(t *testing.T) {
 		"<dd>Dec 11, 2026, 2:00:00 AM</dd>", "<dt>Random delay</dt><dd>Up to 30 minutes</dd>", "<li>v1.2.3 is running.</li>", "Start time (America/New_York)",
 		`<p class="note">Ended Dec 10, 2026, 2:11:40 AM.</p>`, "<ul>\n<li>Built v1.2.3 in 35 seconds.</li>",
 		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a></li>`,
+		`<a href="https://github.com/example/visitor-kiosk/blob/main/SECURITY.md" rel="noreferrer">Known advisories on GitHub</a>`,
 		// The list of delays, with the saved one selected.
 		`<option value="0">None</option>`, `<option value="30" selected>Up to 30 minutes</option>`, `<option value="60">Up to 1 hour</option>`,
 	} {
@@ -537,6 +540,46 @@ func TestUpdatesPage(t *testing.T) {
 	}
 	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); !strings.Contains(body, `<p class="problem">The last update failed.</p>`) || strings.Contains(body, "<li>update_failed</li>") {
 		t.Error("after a failed update run, the page lacks \"The last update failed.\" or lists update_failed as a step")
+	}
+}
+
+// The components are what an Administrator holds against SECURITY.md, so
+// each is there with the version that runs: the test program's own here.
+func TestUpdatesPageListsTheComponents(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4"}}})
+	body := f.request("GET", "/admin/updates", session, nil).Body.String()
+	info, ok := debug.ReadBuildInfo()
+	if !ok || len(info.Deps) == 0 {
+		t.Fatal("the test program does not list its modules")
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted := []component{
+		{"Caddy", "2.11.9, built with Go 1.27.4"},
+		{"Build SHA-256", fmt.Sprintf("%x", sha256.Sum256(file))},
+		{"Go", strings.TrimPrefix(info.GoVersion, "go")},
+	}
+	for _, module := range info.Deps {
+		wanted = append(wanted, component{module.Path, strings.TrimPrefix(module.Version, "v")})
+	}
+	for _, want := range wanted {
+		if row := "<dt>" + want.Name + "</dt><dd><code>" + want.Version + "</code></dd>"; !strings.Contains(body, row) {
+			t.Errorf("the page lacks %q", row)
+		}
+	}
+	// Until the root job has asked Caddy, its version is not known.
+	f.rootStatus(system.Status{At: f.now})
+	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); strings.Contains(body, "<dt>Caddy</dt>") {
+		t.Error("the page lists Caddy without knowing its version")
 	}
 }
 

@@ -70,4 +70,12 @@
   <button class="primary">{{icon "save"}}<span>Save</span></button>
 </form>
 </section>
+
+<details class="card">
+<summary><h2>Components</h2></summary>
+<dl>
+{{range .Components}}  <dt>{{.Name}}</dt><dd><code>{{.Version}}</code></dd>
+{{end}}</dl>
+<p class="note">What this kiosk runs.{{with .Advisories}} <a href="{{.}}" rel="noreferrer">Known advisories on GitHub</a>{{end}}</p>
+</details>
 {{end}}
