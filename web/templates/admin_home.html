@@ -17,9 +17,9 @@
 <div class="cards" id="day" data-live="30">
 <p class="lead">{{.Day}}</p>
 <div class="tiles">
-  <a class="tile" href="/admin/visits">{{icon "occupancy"}}<strong>{{.Here}}</strong><span>Currently on site</span></a>
-  <a class="tile" href="/admin/visits">{{icon "visitors"}}<strong>{{.Today}}</strong><span>Checked in today</span></a>
-  <a class="tile" href="/admin/expected">{{icon "expected"}}<strong>{{.Expected}}</strong><span>Expected today</span></a>
+  <a class="tile" href="/admin/visits">{{icon "occupancy"}}<strong>{{count .Here}}</strong><span>Currently on site</span></a>
+  <a class="tile" href="/admin/visits">{{icon "visitors"}}<strong>{{count .Today}}</strong><span>Checked in today</span></a>
+  <a class="tile" href="/admin/expected">{{icon "expected"}}<strong>{{count .Expected}}</strong><span>Expected today</span></a>
 </div>
 
 <div class="columns">
@@ -58,7 +58,7 @@
   </thead>
   <tbody>
     {{range .Sites}}
-    <tr><td>{{.Site.Label}}</td><td>{{.Here}}</td><td>{{.Today}}</td><td>{{.Expected}}</td></tr>
+    <tr><td>{{.Site.Label}}</td><td>{{count .Here}}</td><td>{{count .Today}}</td><td>{{count .Expected}}</td></tr>
     {{end}}
   </tbody>
 </table>
