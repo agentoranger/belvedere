@@ -57,7 +57,8 @@
   {{template "trusted" .}}
   <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false"></label>
   <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} aria-describedby="smtp_password-hint"{{end}}></label>
-  {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it. A new hostname requires it again.</p>{{end}}
+  {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it.</p>
+  <p class="note">A new hostname requires it again.</p>{{end}}
   <p class="note">STARTTLS: nothing is sent to a server that does not support it.</p>
   <p class="note">Credentials are sent only over an encrypted connection.</p>
   <p class="note">No username for a relay that authorizes by IP address.</p>

@@ -49,7 +49,8 @@
   {{template "trusted" .}}
   <label>Bind DN <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Bind password <input type="password" name="ldap_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} aria-describedby="ldap_password-hint"{{end}}></label>
-  {{if .HasPassword}}<p class="note" id="ldap_password-hint">A password is saved. Leave blank to keep it. A new hostname requires it again.</p>{{end}}
+  {{if .HasPassword}}<p class="note" id="ldap_password-hint">A password is saved. Leave blank to keep it.</p>
+  <p class="note">A new hostname requires it again.</p>{{end}}
   <p class="note">The bind account requires read access only.</p>
   <label>Base DN <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Administrators group DN <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>

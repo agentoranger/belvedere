@@ -286,14 +286,14 @@ func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
 	if err != nil || len(pages) < 20 {
 		t.Fatalf("files that match templates/*.html: %v, error %v, want at least 20", pages, err)
 	}
-	conditional := regexp.MustCompile(`\{\{(if|with)[^}]*\}\}\s*placeholder="[^"]*"`)
+	conditional := regexp.MustCompile(`\{\{(if|with)[^}]*\}\}\s*placeholder="[^"]*"|placeholder="[^"]*\{\{[^"]*"`)
 	for _, page := range pages {
 		text, err := files.ReadFile(page)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, found := range conditional.FindAllString(string(text), -1) {
-			t.Errorf("%s: the placeholder in %s is shown only for some data, want a note under the field instead", page, found)
+			t.Errorf("%s: the placeholder in %s depends on the page's data, want a fixed example and a note under the field instead", page, found)
 		}
 	}
 }

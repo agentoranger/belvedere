@@ -516,8 +516,9 @@ p.note,
   max-inline-size: 78rem;
 }
 
-/* A note right under a field is its hint, closer to it than to the next. */
-label:not(.choice) + .note {
+/* A note right under the field that names it is its hint, closer to it than
+   to the next. */
+label:not(.choice) + [id$="-hint"] {
   margin-block-start: -.5rem;
 }
 

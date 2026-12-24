@@ -45,7 +45,7 @@
   <div class="fields">
     <label>Cache size per connection
       <select name="cache">{{range .Caches}}<option value="{{.}}"{{if eq . $.Next.CacheMB}} selected{{end}}>{{.}} MB</option>{{end}}</select></label>
-    <label>Busy timeout (seconds) <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" size="3" autocomplete="off"></label>
+    <label>Busy timeout (seconds) <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" autocomplete="off"></label>
     <label>WAL autocheckpoint
       <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{count . "page" "pages"}}</option>{{end}}</select></label>
   </div>

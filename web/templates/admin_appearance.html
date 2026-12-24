@@ -73,9 +73,9 @@
           <option value="mono"{{if eq .Theme.Icons "mono"}} selected{{end}}>One color (ink)</option>
         </select>
       </label>
-      <label>Icon fill opacity <input type="number" name="tint" min="0" max="40" required value="{{.Theme.Tint}}"></label>
+      <label>Icon fill opacity <input name="tint" value="{{.Theme.Tint}}" required inputmode="numeric" maxlength="2" autocomplete="off" aria-describedby="tint-hint"></label>
     </div>
-    <p class="note">Icon fill opacity: 0 to 40 percent.</p>
+    <p class="note" id="tint-hint">Icon fill opacity: 0 to 40 percent.</p>
   </fieldset>
 
   <button class="primary">{{icon "save"}}<span>Save theme</span></button>
