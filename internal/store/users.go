@@ -569,5 +569,9 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		}
 		return nil
 	})
-	return joined, unlinked, err
+	if err != nil {
+		// Rolled back: nothing was merged or split off.
+		return 0, 0, err
+	}
+	return joined, unlinked, nil
 }

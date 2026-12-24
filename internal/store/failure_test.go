@@ -25,6 +25,32 @@ func breakable(t *testing.T) (*Store, *storetest.Faults) {
 	return storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), OpenWith)
 }
 
+// A sync that fails changed nothing, so it reports no account as linked:
+// the page and the log would name a link that the next sync makes again.
+func TestFailedSyncCountsNothing(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	// The first person's rows join; the second person's row cannot be made.
+	faults.Fail("INSERT INTO user (source, subject, name, role, created_at)", 0, errBroken)
+	joined, unlinked, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+		"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com"},
+		"guid-zed": {Name: "Zed New", SignIn: "zed", Role: RoleHost},
+	}, t0.Add(time.Hour))
+	if !errors.Is(err, errBroken) || joined != 0 || unlinked != 0 {
+		t.Errorf("a sync that failed after joining one person: joined %d, unlinked %d, error %v; want 0, 0 and the error", joined, unlinked, err)
+	}
+	if left := people(t, s); len(left) != 2 {
+		t.Errorf("users after the failed sync: %+v, want the two rows it found", left)
+	}
+}
+
 // A guest is told the check-in worked only when the visit is in the record,
 // so a failed read for a repeat fails it and stores nothing.
 func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
