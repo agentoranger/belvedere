@@ -1711,7 +1711,8 @@ code.key {
     padding-inline: 0;
   }
 
-  .nda {
+  .nda,
+  .scroll {
     max-block-size: none;
     overflow: visible;
   }

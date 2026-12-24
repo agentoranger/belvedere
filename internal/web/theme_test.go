@@ -202,9 +202,11 @@ func TestThemeCSS(t *testing.T) {
 			t.Errorf("the stylesheet lacks %s:\n%s", want, auto)
 		}
 	}
-	// Only the staff stylesheet gets the two palette classes.
-	if samples := theme.Samples(); !strings.HasPrefix(samples, ".look-light{color-scheme:light;--ink:#122B49;") || !strings.Contains(samples, "}.look-dark{color-scheme:dark;--ink:#F4F7FB;") || strings.Contains(auto, ".look-") {
-		t.Errorf("Samples returned %s, want the light palette for .look-light and the dark palette for .look-dark; and the theme's own rules must not contain either class:\n%s", samples, auto)
+	// Only the staff stylesheet gets the two palette classes, and the light
+	// palette for a printed page.
+	if samples := theme.Samples(); !strings.HasPrefix(samples, ".look-light{color-scheme:light;--ink:#122B49;") || !strings.Contains(samples, "}.look-dark{color-scheme:dark;--ink:#F4F7FB;") || strings.Contains(auto, ".look-") ||
+		!strings.Contains(samples, "}@media print{:root{color-scheme:light;--ink:#122B49;") || strings.Contains(auto, "print") {
+		t.Errorf("Samples returned %s, want the light palette for .look-light and for :root on paper, and the dark palette for .look-dark; and the theme's own rules must contain none of the three:\n%s", samples, auto)
 	}
 	// A fixed mode forces every device to one palette.
 	if dark := theme.CSS(ModeDark); !strings.HasPrefix(dark, ":root{color-scheme:dark;") || strings.Contains(dark, "@media") {

@@ -380,11 +380,13 @@ func (t Theme) CSS(mode string) string {
 	return b.String()
 }
 
-// Samples returns the classes look-light and look-dark, which apply one
-// palette to any box, for the Appearance page's side-by-side preview; only
-// the staff stylesheet has them.
+// Samples returns the rules only the staff stylesheet has: the classes
+// look-light and look-dark, which apply one palette to any box, for the
+// Appearance page's side-by-side preview; and the light palette for paper,
+// where the dark one would print pale ink on white.
 func (t Theme) Samples() string {
-	return fmt.Sprintf(".look-light{%s}.look-dark{%s}\n", t.tokens(t.Light), t.tokens(t.Dark))
+	light := t.tokens(t.Light)
+	return fmt.Sprintf(".look-light{%s}.look-dark{%s}@media print{:root{%s}}\n", light, t.tokens(t.Dark), light)
 }
 
 // LookPattern is the route of the two stylesheets, linked under the look's
