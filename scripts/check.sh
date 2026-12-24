@@ -96,11 +96,10 @@ if ! wait "$shellcheck"; then
 fi
 
 # holding PATTERN-ARGUMENTS: lists the repository's own text files that hold
-# a match, so none in vendor/. xargs' status means nothing here: it is 123
-# as soon as one grep run found no match.
+# a match, so none in vendor/. Only grep's status 1 means no match: a search
+# that could not run must fail its step and not pass as an empty list.
 holding() {
-  find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
-    xargs -0 -r grep -I -l "$@" || true
+  grep -rIl --exclude-dir=vendor --exclude-dir=.git "$@" . || [ $? -eq 1 ]
 }
 
 step 'no em or en dashes'
