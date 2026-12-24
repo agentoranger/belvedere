@@ -421,6 +421,50 @@ func TestAccountPageRateLimitsPasswordChecks(t *testing.T) {
 	}
 }
 
+// Disabling the second factor checks a code, so it counts against the same
+// limit: a session left open must not give unlimited guesses at six digits.
+// A request that has no code to check is not counted.
+func TestAccountPageRateLimitsCodeChecks(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	user := f.local("boss", store.RoleAdministrator)
+	session := f.as("boss")
+	disable := func(code string) (int, string) {
+		t.Helper()
+		w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-off"}, "code": {code}})
+		return w.Code, w.Body.String()
+	}
+	for i := range 2 * signInsPerName {
+		if code, body := disable("000000"); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">This action is not available for this account.`) {
+			t.Fatalf("request %d to disable a second factor that is not enabled: status %d, want 400 with \"This action is not available for this account.\"; body %s", i+1, code, body)
+		}
+	}
+	key := []byte("12345678901234567890")
+	if err := f.store.SetUserTOTP(ctx, user.ID, key, 0); err != nil {
+		t.Fatal(err)
+	}
+	// A code is accepted one time step either way, so none of the three is
+	// the wrong one.
+	wrong := "000000"
+	for slices.Contains([]string{auth.Code(key, f.now.Add(-30*time.Second)), auth.Code(key, f.now), auth.Code(key, f.now.Add(30*time.Second))}, wrong) {
+		wrong = wrong[1:] + "1"
+	}
+	for i := range signInsPerName {
+		if code, body := disable(wrong); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Incorrect verification code.`) {
+			t.Fatalf("code check %d with the wrong code %s: status %d, want 400 with \"Incorrect verification code.\"; body %s", i+1, wrong, code, body)
+		}
+	}
+	code, body := disable(auth.Code(key, f.now))
+	if stored, err := f.store.User(ctx, user.ID); code != http.StatusTooManyRequests || !strings.Contains(body, `role="alert">Too many attempts. Try again in 10 minutes.`) || err != nil || len(stored.TOTPKey) == 0 {
+		t.Fatalf("code check %d, with the right code: status %d, stored key of %d bytes, error %v; want 429 with \"Too many attempts. Try again in 10 minutes.\" and the second factor still enabled; body %s", signInsPerName+1, code, len(stored.TOTPKey), err, body)
+	}
+	f.now = f.now.Add(signInWindow)
+	if code, body := disable(auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, `role="status">Successfully disabled two-factor authentication.`) {
+		t.Errorf("disabling the second factor ten minutes later: status %d, want 200 with \"Successfully disabled two-factor authentication.\"; body %s", code, body)
+	}
+}
+
 func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

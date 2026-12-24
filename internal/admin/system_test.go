@@ -876,6 +876,12 @@ func TestDatabasePageWordsWhatATaskDid(t *testing.T) {
 		if found := strings.Contains(logs, `"found":"Integrity check failed: `); found != (test.code == 500) {
 			t.Errorf("the task %s that did %+v: damage in the log: %t; log %s", test.action, test.did, found, logs)
 		}
+		// Only what the service declined is logged as refused. Damage is a
+		// failure, and counted as a refusal it would be missed by a search
+		// of the log for failures.
+		if refused := strings.Contains(logs, `"refused":`); refused != (test.code == 409) {
+			t.Errorf("the task %s that did %+v, answered with %d: a \"refused\" field in the log: %t, want one only for 409; log %s", test.action, test.did, test.code, refused, logs)
+		}
 	}
 }
 
@@ -1058,6 +1064,11 @@ func TestLetsEncryptCard(t *testing.T) {
 	if strings.Contains(body, "Every provider of the ACME client is listed") {
 		t.Error("the card says the providers are not known yet")
 	}
+	// The served certificate is the self-signed one: Let's Encrypt installed
+	// none, and the card must not claim it.
+	if strings.Contains(body, "<dt>Installed</dt>") {
+		t.Errorf("the card after a test, while a self-signed certificate is served, says when Let's Encrypt installed the certificate: %s", body)
+	}
 	for terms, want := range map[string]string{"https://ca.example.net/old.pdf": "the subscriber agreement changed", "": "Accept the subscriber agreement first."} {
 		form := url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}}
 		if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().ACME.On {
@@ -1095,6 +1106,13 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	if f.system.Request().Serial <= request.Serial {
 		t.Error("the buttons saved nothing")
+	}
+	// The CA names a newer agreement than the accepted one: the box is not
+	// ticked, or saving the card would accept a text nobody read.
+	newer := "https://ca.example.net/terms-2.pdf"
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: newer}})
+	if body := page(); !strings.Contains(body, `name="terms" value="`+newer+`" >`) {
+		t.Errorf("the card after the CA named the agreement %s, while %s is the accepted one, lacks the agreement's box without a tick: %s", newer, terms, body)
 	}
 	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"order"}}); w.Code != http.StatusBadRequest {
 		t.Errorf("an unknown action: %d", w.Code)

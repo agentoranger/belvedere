@@ -87,6 +87,28 @@ func TestAccountPageFailsWhenTheQRCodeCannotBeDrawn(t *testing.T) {
 	}
 }
 
+// A short Dashboard list is filled with the latest ended visits. If they
+// cannot be read the page fails whole: a list without them looks like a
+// quiet day, and the database failure would go unseen.
+func TestDashboardFailsWhenTheEndedVisitsCannotBeRead(t *testing.T) {
+	t.Parallel()
+	f, faults := failing(t)
+	session := f.signIn()
+	faults.Fail("AND NOT (l.type IN", 0, errors.New("disk I/O error"))
+	earlier := f.logs.Len()
+	w := f.request("GET", "/admin/", session, nil)
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "The request could not be completed.") {
+		t.Errorf("GET /admin/ while the ended visits cannot be read: status %d, body %s; want 500 and the error page", w.Code, w.Body)
+	}
+	if logs := f.logs.String()[earlier:]; !strings.Contains(logs, "disk I/O error") {
+		t.Errorf("the log of the failed Dashboard lacks the database's error: %s", logs)
+	}
+	// The fault is used up, and the next load shows the page.
+	if w := f.request("GET", "/admin/", session, nil); w.Code != http.StatusOK {
+		t.Errorf("GET /admin/ once the database works: status %d, body %s; want 200", w.Code, w.Body)
+	}
+}
+
 // The Users page takes sources from identities. A directory account whose
 // identities are gone, as after a hand edit, still shows its creating
 // source, not an empty cell.

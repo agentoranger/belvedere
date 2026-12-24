@@ -476,27 +476,32 @@ func TestExpectedGuestFormListsAtMost20People(t *testing.T) {
 		key := fmt.Sprintf("person%02d@example.com", i)
 		many = append(many, store.Person{Key: key, Name: fmt.Sprintf("Person %02d", i), UPN: key})
 	}
-	if err := f.store.SetSitePeople(ctx, "NYC", many); err != nil {
-		t.Fatal(err)
-	}
 	if err := f.store.SetSitePeople(ctx, "STL", many); err != nil {
 		t.Fatal(err)
 	}
+	// people is how many of them NYC has. With exactly 20 the list is whole,
+	// and the note must not send the Host to search for more.
 	for _, c := range []struct {
+		people     int
 		site, host string
 		listed     int
 		said       string
 	}{
-		{"NYC", "person", 20, "The Host field lists the first 20 matching people. Enter more of the name and find again."},
-		{"NYC", "Person 2", 5, "The Host field lists 5 matching people."},
-		{"STL", "person", 0, "No people of the selected site match the Host text."},
+		{25, "NYC", "person", 20, "The Host field lists the first 20 matching people. Enter more of the name and find again."},
+		{21, "NYC", "person", 20, "The Host field lists the first 20 matching people. Enter more of the name and find again."},
+		{20, "NYC", "person", 20, "The Host field lists 20 matching people."},
+		{25, "NYC", "Person 2", 5, "The Host field lists 5 matching people."},
+		{25, "STL", "person", 0, "No people of the selected site match the Host text."},
 	} {
+		if err := f.store.SetSitePeople(ctx, "NYC", many[:c.people]); err != nil {
+			t.Fatal(err)
+		}
 		w := f.request("POST", "/admin/expected", here, url.Values{"site": {c.site}, "host": {c.host}, "find": {"1"}})
 		body := w.Body.String()
 		_, said, _ := strings.Cut(body, `<p class="note" role="status">`)
 		said, _, _ = strings.Cut(said, `</p>`)
 		if n := strings.Count(body, `<option value="Person `); w.Code != http.StatusOK || n != c.listed || said != c.said {
-			t.Errorf("Find host for %q at %s: status %d, %d people listed, the note %q; want 200, %d, and the note %q", c.host, c.site, w.Code, n, said, c.listed, c.said)
+			t.Errorf("Find host for %q at %s, where NYC has %d people: status %d, %d people listed, the note %q; want 200, %d, and the note %q", c.host, c.site, c.people, w.Code, n, said, c.listed, c.said)
 		}
 	}
 	if err := f.store.SetSitePeople(ctx, "NYC", append(many, store.Person{Key: "twin@example.com", Name: "Person 03", UPN: "twin@example.com"})); err != nil {
@@ -506,5 +511,26 @@ func TestExpectedGuestFormListsAtMost20People(t *testing.T) {
 	if body := w.Body.String(); w.Code != http.StatusBadRequest ||
 		!strings.Contains(body, `<datalist id="people"><option value="Person 03 (person03@example.com)"><option value="Person 03 (twin@example.com)"></datalist>`) {
 		t.Errorf("registering a guest for a name that two people share: status %d, body %s; want 400 and a list of the two", w.Code, body)
+	}
+}
+
+// Only text in the list's own form, a name and then an address in
+// parentheses, is refused as a person of another site. Anything else is a
+// plain name, as a guest may type one, and refusing it would turn away a
+// host whose name carries a note or a stray parenthesis.
+func TestHintedIsOnlyTheFormTheListWrites(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]bool{
+		"Eve Elsewhere (eve@example.com)": true,
+		"Eve Elsewhere":                   false,
+		"Eve Elsewhere (Contractor)":      false,
+		"Eve Elsewhere (eve@example.com":  false,
+		"Eve Elsewhere eve@example.com)":  false,
+		"eve@example.com":                 false,
+		")":                               false,
+	} {
+		if got := hinted(host); got != want {
+			t.Errorf("hinted(%q) = %t, want %t", host, got, want)
+		}
 	}
 }

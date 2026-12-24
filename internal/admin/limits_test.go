@@ -177,3 +177,32 @@ func TestHomePageListDatesAndLimits(t *testing.T) {
 	counts(expect(listMost), listMost, map[string]int{"<td>Today</td>": listMost, "additional guest": 0})
 	counts(expect(listMost+1), listMost+1, map[string]int{"<td>Today</td>": listMost, "1 additional guest expected.": 1, "additional guest": 1})
 }
+
+// The longest text a notice states is accepted, and one character more is
+// refused with that notice. The count is of characters, not bytes, so a
+// name in another script gets the same room.
+func TestNamesAreAcceptedUpToTheLengthTheNoticeStates(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	for _, test := range []struct {
+		what, path, field string
+		form              url.Values
+		most              int
+		rule, done        string
+	}{
+		{"a kiosk label", "/admin/kiosks", "label", url.Values{"site": {"NYC"}}, 50,
+			"Label must be 1 to 50 characters.", "Successfully registered the kiosk."},
+		{"a display name", "/admin/users", "name", url.Values{"signin": {"jo"}, "role": {store.RoleHost}, "password": {"a first password"}}, 100,
+			"Display name must be 1 to 100 characters.", "Successfully created the account jo."},
+	} {
+		test.form.Set(test.field, strings.Repeat("é", test.most+1))
+		if w := f.request("POST", test.path, session, test.form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">`+test.rule) {
+			t.Errorf("%s of %d characters: status %d, body %s; want 400 and the alert %q", test.what, test.most+1, w.Code, w.Body, test.rule)
+		}
+		test.form.Set(test.field, strings.Repeat("é", test.most))
+		if w := f.request("POST", test.path, session, test.form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">`+test.done) {
+			t.Errorf("%s of %d characters: status %d, body %s; want 200 and the status %q", test.what, test.most, w.Code, w.Body, test.done)
+		}
+	}
+}

@@ -504,3 +504,41 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 	}
 	refused("a directory sync while no directory is enabled", 409, post("/admin/sources", url.Values{"action": {"sync"}}))
 }
+
+// current is a store whose current agreement reads as a test chose.
+type current struct {
+	Store
+	err error
+}
+
+func (c current) CurrentNDA(context.Context) (store.NDA, error) {
+	return store.NDA{}, c.err
+}
+
+// A text is published only when it is known to differ from the current one,
+// because a version stays in the record for good: when the current text
+// cannot be read, nothing is published. A new installation has no current
+// text, and its first one is published.
+func TestPublishNDAWhenTheCurrentTextIsNotRead(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	real := f.admin.store
+	for _, test := range []struct {
+		what     string
+		err      error
+		code     int
+		want     string
+		versions int
+	}{
+		{"the current text cannot be read", errors.New("disk I/O error"), 500, "The request could not be completed.", 1},
+		{"no text is published yet", store.ErrNotFound, 200, `role="status">Successfully published NDA version 2. Kiosks update within one minute.`, 2},
+	} {
+		f.admin.store = current{Store: real, err: test.err}
+		w := f.request("POST", "/admin/nda", session, url.Values{"text": {"Tell nobody."}})
+		list, err := f.store.NDAs(t.Context())
+		if w.Code != test.code || !strings.Contains(w.Body.String(), test.want) || err != nil || len(list) != test.versions {
+			t.Errorf("publishing a text while %s: status %d, %d versions, error %v, body %s; want %d, %d versions and %q", test.what, w.Code, len(list), err, w.Body, test.code, test.versions, test.want)
+		}
+	}
+}

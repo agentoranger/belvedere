@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/ldaptest"
+	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -855,7 +856,7 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 		t.Error("a directory sign-in succeeded while both servers are down")
 	}
 	// The directory failing is reported once, not also per server.
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to connect to Active Directory") || strings.Contains(body, "Server 127.0.0.") {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to connect to Active Directory") || strings.Contains(body, "Failed to connect to server") {
 		t.Errorf("a sync while both servers are down: status %d, body %s, want 502, \"Failed to connect to Active Directory\" and no line for a single server", code, body)
 	}
 }
@@ -890,12 +891,14 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		t.Error("the log does not contain \"sources\":\"sync\"")
 	}
 
-	// A silent directory is a problem on the starting page and an alert.
+	// A silent directory is a problem on the starting page and an alert. Its
+	// one server is not reported a second time, as one of two would be.
 	server.Close()
 	for _, path := range pages {
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
-		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Failed to connect to Active Directory") || !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
-			t.Errorf("a sync from %s while the directory is down: status %d, alerts %v, want 502, \"Failed to connect to Active Directory\" and the web.DirectoryFailed alert", path, w.Code, f.alerts.List())
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Failed to connect to Active Directory") || !slices.Contains(f.alerts.List(), web.DirectoryFailed) ||
+			strings.Contains(w.Body.String(), "Failed to connect to server") {
+			t.Errorf("a sync from %s while the directory is down: status %d, alerts %v, body %s; want 502, \"Failed to connect to Active Directory\", the web.DirectoryFailed alert and no line for a single server", path, w.Code, f.alerts.List(), w.Body)
 		}
 	}
 
@@ -2041,12 +2044,25 @@ func TestEntraIDSignInKeepsAccountFromEarlierVersion(t *testing.T) {
 	}
 }
 
-// A sync without a Microsoft 365 registration gives the reason in the
-// shared words for it.
-func TestSyncNamesTheMissingRegistration(t *testing.T) {
+// A sync that Entra ID did not serve names what an Administrator can act
+// on: a registration that is missing gets the shared words for it, a missing
+// permission is told from a registration Microsoft rejects, and an outage
+// sends nobody to the Microsoft 365 page.
+func TestSyncSaysWhyEntraIDWasNotRead(t *testing.T) {
 	t.Parallel()
-	const want = "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."
-	if got := whyNotMicrosoft(auth.ErrOff); got != want {
-		t.Errorf("the reason of a sync without a registration: %q, want %q", got, want)
+	for _, test := range []struct {
+		what string
+		err  error
+		want string
+	}{
+		{"without a registration", auth.ErrOff, "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."},
+		{"that Microsoft Graph answered with 403", &m365.Refused{Status: http.StatusForbidden, Code: "Authorization_RequestDenied"}, "the app registration is missing a permission. See the Microsoft 365 page."},
+		{"that Microsoft answered with 401", &m365.Refused{Status: http.StatusUnauthorized, Code: "invalid_client", Registration: true}, "Microsoft rejected the app registration. See the Microsoft 365 page."},
+		{"that Microsoft did not answer", fmt.Errorf("%w: %w", m365.ErrUnavailable, context.DeadlineExceeded), "Microsoft did not respond."},
+		{"that Microsoft answered with 503", fmt.Errorf("%w: %w", m365.ErrUnavailable, &m365.Busy{Status: http.StatusServiceUnavailable}), "Microsoft returned an error (503). Try again later."},
+	} {
+		if got := whyNotMicrosoft(test.err); got != test.want {
+			t.Errorf("the reason of a sync %s: %q, want %q", test.what, got, test.want)
+		}
 	}
 }
