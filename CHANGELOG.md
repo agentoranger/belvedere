@@ -2,6 +2,20 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.5 (2026-12-24)
+
+**A round on the tests themselves: faults were planted in every line of the code to see which of them no test would notice. Closing those gaps found two defects, both fixed here.** No page shows or does anything else differently. The update adds no migration.
+
+### Fixed
+
+- **Web Server:** A certificate uploaded after `request.json` was removed in the container (the way back from settings that shut everyone out) is installed. It was left unread when the upload was as many changes after the removal as had been saved before it, for example the first upload on a kiosk that had saved only its update schedule: the certificate was not installed, its key stayed in the service's folder, and the page showed no problem until another change was saved.
+- **Appearance:** A custom theme of dark ink on a middle gray keeps its text readable on the page behind its cards. The page was made darker, as for a dark theme, and the text on it had a contrast of 2.7 to 2.9 where 4.5 is required.
+
+### Changed
+
+- **Development:** Of the faults planted across the code, 245 went unnoticed by every test before this round and 79 do now; most of those change nothing a test could see, such as a comparison whose two sides are never equal. 46 tests were added and others sharpened, among them tests of every limit a settings page states, of reads that fail, of the root job's certificate steps, and of the check of an uploaded database.
+- **Documents:** The decisions record that the check of an uploaded database does not test its rows against the schema's two CHECK constraints, and why.
+
 ## v0.28.4 (2026-12-24)
 
 **A round for speed, each change kept only where a comparison showed its gain: a tablet's and a staff page's requests spend about half the time in the database, a directory sync and a purge run hold up check-ins for less long, and a start verifies a large record a third faster.** No page shows or does anything differently. The update adds no migration.
