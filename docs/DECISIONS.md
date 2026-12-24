@@ -405,6 +405,7 @@ The scope of version 1 is in the design's "Scope and principles"; signed release
 - **Search as you type.** It would send one request per keystroke for what pressing Enter already does.
 - **Dependabot.** Owner decision (2026-12-22). The check already fails on a module that is behind its newest release, and a kiosk takes the newest by itself; its pull requests added nothing, and nothing tested them.
 - **WebP and AVIF, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.**
+- **A test of an uploaded database's rows against the schema's CHECK constraints.** SQLite reads no CHECK constraint from a file it opens read-only, so `integrity_check` passes over them, and an upload is not opened for writing before it is accepted. The schema has two, both on the US person answer: a value outside them reads as No in a visit and fails the list of expected guests that holds it, and whoever can change a snapshot can change more than that within the constraints.
 - **A check of the iteration count (rounds) in a PKCS #12 file that an Administrator uploads.** Only an Administrator can upload one, and root never reads one.
 - **The SSH host keys of the repository's host in a release.** Owner decision (2026-12-18). A kiosk following a private repository over SSH gets the keys once, at setup, in `/etc/visitor/known_hosts`; keys in a release would let a release decide which host the next fetch trusts. A replaced key fails the fetch, and the new key is written by hand.
 
