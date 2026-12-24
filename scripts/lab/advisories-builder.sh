@@ -1,0 +1,80 @@
+#!/bin/sh
+# Runs in the builder, from /src, for scripts/lab/advisories: scans the
+# service and Caddy, and leaves the reports and what vulnreport makes of
+# them in FOLDER.
+#
+#   advisories-builder.sh FOLDER VERSION
+#
+# FOLDER holds kiosk.txt, the list of what a kiosk of the last end-to-end
+# run has installed. The scans run side by side.
+set -eu
+folder=$1
+version=$2
+tool=$(go tool -n govulncheck)
+listed=$folder/kiosk.txt
+
+# scan REPORT ARGUMENT...: a scan that cannot run, or does not end, leaves an
+# empty report, never one cut short: vulnreport then says NOT SCANNED.
+scan() {
+  report=$folder/$1.json
+  shift
+  timeout 300 "$tool" -format json "$@" >"$report" || : >"$report"
+}
+
+# The service is scanned as the kiosk's Go builds it, which is Alpine's
+# newest and can be behind the builder's. The build is scanned with its
+# symbol table: for a stripped binary the scanner reports every function
+# with a flaw in its modules as present.
+kiosk_go=$(sed -n 's/^go version \(go[0-9.]*\) .*/\1/p' "$listed")
+service() {
+  export GOTOOLCHAIN="${kiosk_go:-local}"
+  scan source ./... &
+  if CGO_ENABLED=0 go build -trimpath -mod=vendor -o "$folder/visitor" ./cmd/visitor; then
+    scan binary -mode=binary "$folder/visitor"
+    (cd "$folder" && go version -m visitor) >"$folder/build.txt"
+  fi
+  wait
+  rm -f "$folder/visitor"
+}
+
+# Alpine's Caddy has no symbol table, so its functions cannot be read from
+# the file. It does list its modules, and Caddy is a program that only
+# imports them: the same program, made again from the same modules with the
+# same Go, is scanned from its source. vulnreport compares the modules.
+caddy() {
+  mkdir "$folder/caddy"
+  cd "$folder/caddy"
+  built_with=$(sed -n 's/^go	\(go[0-9.]*\)$/\1/p' "$listed")
+  {
+    printf 'module caddy\n\ngo %s\n\nrequire (\n' "${built_with#go}"
+    awk '$1 == "dep" && /^dep/ { print "\t" $2 " " $3 }' "$listed"
+    echo ')'
+  } >go.mod
+  cat >main.go <<'GO'
+package main
+
+import (
+	caddycmd "github.com/caddyserver/caddy/v2/cmd"
+	_ "github.com/caddyserver/caddy/v2/modules/standard"
+)
+
+func main() { caddycmd.Main() }
+GO
+  export GOFLAGS=-mod=mod GOTOOLCHAIN="${built_with:-local}" CGO_ENABLED=1
+  scan caddy .
+}
+
+: >"$folder/build.txt"
+: >"$folder/binary.json"
+service 2>"$folder/service.log" &
+service=$!
+(caddy) 2>"$folder/caddy.log" &
+caddy=$!
+wait "$service" || true
+wait "$caddy" || true
+rm -rf "$folder/caddy"
+# Why a scan left no report, for whoever runs this.
+for part in service caddy; do
+  grep -v '^go: downloading ' "$folder/$part.log" >&2 || true
+done
+go run ./scripts/lab/vulnreport "$folder" "$version"

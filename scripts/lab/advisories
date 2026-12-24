@@ -1,0 +1,33 @@
+#!/bin/sh
+# Lists the published advisories for everything a kiosk runs: the service's
+# source and build, Caddy, and Alpine's packages. It informs and gates
+# nothing.
+#
+#   scripts/lab/advisories         brings the table in SECURITY.md up to date
+#   scripts/lab/advisories TAG     leaves SECURITY.md alone: for the release
+#                                  TAG, whose page scripts/release.sh makes
+#
+# What Alpine installs, Caddy included, comes from the list that the last
+# end-to-end run to pass left of one of its kiosks (.lab/kiosk.txt). The table, the parts list and the
+# scanner's reports are left in .lab/advisories.
+set -eu
+# shellcheck source=scripts/lab/lib.sh
+. "$(dirname "$0")/lib.sh"
+# shellcheck source=scripts/lab/builder.sh
+. "$(dirname "$0")/builder.sh"
+
+[ "$#" -le 1 ] || die 'usage: scripts/lab/advisories [TAG]'
+version=${1:-$(cd "$LAB_ROOT" && git describe --tags --always --dirty)}
+
+lab_init
+listed=$LAB_STATE/kiosk.txt
+[ -f "$listed" ] || die 'no end-to-end run left a list of what a kiosk runs: run scripts/lab/e2e'
+
+address=$(lab_builder)
+folder=/var/tmp/advisories
+lab_ssh "$address" "mkdir $folder && cat >$folder/kiosk.txt" <"$listed"
+lab_ssh "$address" "cd /src && sh scripts/lab/advisories-builder.sh $folder $(quote "$version")"
+rm -rf "$LAB_STATE/advisories"
+mkdir -p "$LAB_STATE/advisories"
+lab_ssh "$address" "tar -cf - -C $folder ." | tar -xf - -C "$LAB_STATE/advisories"
+[ "$#" -eq 1 ] || cp "$LAB_STATE/advisories/SECURITY.md" "$LAB_ROOT/SECURITY.md"

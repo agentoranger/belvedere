@@ -15,28 +15,16 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# What a later reader needs to judge this run: the tools, both scan reports
-# with what they say (advisories.txt), and the build. scripts/lab/check keeps the folder with the run's receipt;
-# without such a caller it goes with the work folder.
+# What a later reader needs to judge this run: the tools and the build.
+# scripts/lab/check keeps the folder with the run's receipt; without such a
+# caller it goes with the work folder.
 records=${RECORDS:-$work/records}
 mkdir -p "$records"
 started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
-# The scan, shellcheck, the comparison of vendor/ and the search for newer
-# modules need nothing from the other steps, so they run beside them; each
-# result is read at its own step.
-#
-# scan REPORT ARGUMENT...: one scan by govulncheck, whose JSON report
-# vulnreport reads. A scan that cannot run, or does not end, leaves an
-# empty report, never one cut short: vulnreport then says NOT SCANNED, and
-# the check goes on.
-scan() {
-  scan_report=$records/$1
-  shift
-  timeout 300 go tool govulncheck -format json "$@" >"$scan_report" || : >"$scan_report"
-}
-scan govulncheck-source.json ./... 2>"$work/govulncheck" &
-govulncheck=$!
+# Shellcheck, the comparison of vendor/ and the search for newer modules need
+# nothing from the other steps, so they run beside them; each result is read
+# at its own step.
 
 # A kiosk on v0.27.1 or an earlier release builds from vendor/ with no
 # network, so a file changed there reaches it unseen. Made again from the
@@ -166,7 +154,7 @@ if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }';
   exit 1
 fi
 
-# All three waited for before the time budgets, so nothing runs beside a
+# Both waited for before the time budgets, so nothing runs beside a
 # measurement.
 step 'vendor/ against its modules'
 if ! wait "$vendored"; then
@@ -182,12 +170,6 @@ if ! wait "$newest"; then
   echo '  sh scripts/lab/go get -u ./... tool && sh scripts/lab/go mod tidy && sh scripts/lab/go mod vendor'
   exit 1
 fi
-
-step 'govulncheck on the source'
-wait "$govulncheck"
-cat "$work/govulncheck"
-go run ./scripts/lab/vulnreport source "$records/govulncheck-source.json" >"$records/advisories.txt"
-cat "$records/advisories.txt"
 
 # The absolute time budgets (TestStoreTimeBudget, TestHandlerTimeBudget):
 # without the race detector, with the database on disk (/tmp may be in
@@ -205,14 +187,10 @@ if unmeasured=$(printf '%s\n' "$measured" | grep -e '\[no tests to run\]' -e '\[
 fi
 printf '%s\n' "$measured" | grep percentile
 
-# build FILE LDFLAGS: the build of the update run, at Go's default processor
-# level.
-build() {
-  CGO_ENABLED=0 go build -trimpath -mod=vendor \
-    -ldflags "$2 -X main.version=check -X main.commit=check" -o "$1" ./cmd/visitor
-}
+# The build of the update run, at Go's default processor level.
 step 'release build'
-build "$work/visitor" '-s -w'
+CGO_ENABLED=0 go build -trimpath -mod=vendor \
+  -ldflags '-s -w -X main.version=check -X main.commit=check' -o "$work/visitor" ./cmd/visitor
 size=$(wc -c <"$work/visitor")
 limit=$((30 * 1024 * 1024))
 if [ "$size" -gt "$limit" ]; then
@@ -221,15 +199,7 @@ if [ "$size" -gt "$limit" ]; then
 fi
 echo "release binary: $size bytes"
 
-# The scanner finds the functions of a binary in its symbol table, which -s
-# removes: it then reports every advisory of the binary's modules as
-# present. So it reads the same build with its symbols.
-step 'govulncheck on the build'
-build "$work/visitor-symbols" ''
-scan govulncheck-binary.json -mode=binary "$work/visitor-symbols"
-go run ./scripts/lab/vulnreport binary "$records/govulncheck-binary.json" >"$work/binary.txt"
-tee -a "$records/advisories.txt" <"$work/binary.txt"
-(cd "$work" && sha256sum visitor visitor-symbols && go version -m visitor) >"$records/build.txt"
+(cd "$work" && sha256sum visitor && go version -m visitor) >"$records/build.txt"
 {
   echo "started $started"
   sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release

@@ -16,8 +16,8 @@
 # twice as long. A story waits for another only for what it produces. Each
 # story's output goes to .lab/e2e and is printed at the end. A run that
 # passed on a tree that is exactly a commit leaves a receipt and its records
-# (lab_passed): the stories' output, the measurements, what one kiosk ran,
-# and what the scans of its Caddy and its packages found.
+# (lab_passed): the stories' output, the measurements, and the list of what
+# one kiosk ran, which scripts/lab/advisories reads.
 #
 # --keep keeps the remaining containers for inspection; `reap` removes them
 # a day later.
@@ -590,14 +590,11 @@ story_updates() {
   # What this kiosk runs, for the run's records: the release, the packages
   # and Caddy's own modules. A site has the packages of its own last update
   # run, so the list describes this kiosk on this day and no other.
-  step 'what the kiosk runs: a list, its build made again in the builder, and scans of its Caddy and its packages'
+  step 'what the kiosk runs: a list, and its build made again in the builder'
   in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
     readlink $releases/current; sha256sum $releases/current/visitor /usr/sbin/caddy; go version
     go version -m $releases/current/visitor; caddy version; caddy build-info; apk list --installed 2>/dev/null | sort" >"$run/kiosk.txt" ||
     fail 'the kiosk does not list what it runs'
-  digest() {
-    sed -n "s|^\([0-9a-f]\{64\}\)  $1\$|\1|p" "$run/kiosk.txt"
-  }
   # A release's binary follows from its tag, the Go version, the processor
   # level and the module versions alone, so the builder makes the file the
   # kiosk made. The folder's name holds the first three, as
@@ -615,18 +612,9 @@ story_updates() {
     lab_ssh "$builder" 'rm -rf /srv/e2e/kiosk && mkdir /srv/e2e/kiosk && tar -xf - -C /srv/e2e/kiosk'
   rebuilt=$(in_builder rebuilt "${built_from%-*}" "${built_from##*-}" "${built_with%+*}" ${level:+"$level"}) ||
     fail "the builder cannot build $name"
-  [ "$rebuilt" = "$(digest "$releases/current/visitor")" ] ||
+  [ "$rebuilt" = "$(sed -n "s|^\([0-9a-f]\{64\}\)  $releases/current/visitor\$|\1|p" "$run/kiosk.txt")" ] ||
     fail "the kiosk's build $name is not the file the builder makes from the same tag and modules (SHA-256 $rebuilt)"
   say "the builder made the kiosk's file from the same tag and modules: $name, SHA-256 $rebuilt"
-  # Caddy is Alpine's build, so only a scan of the installed file says what
-  # is in it; the other packages are looked up by name and version. What the
-  # scans find, or that one could not run, goes to the records and fails
-  # nothing.
-  in_kiosk 'cat /usr/sbin/caddy' | lab_ssh "$builder" 'cat >/srv/e2e/caddy'
-  lab_ssh "$builder" 'cat >/srv/e2e/kiosk.txt' <"$run/kiosk.txt"
-  in_builder scan "$(digest /usr/sbin/caddy)" >"$run/advisories.txt" || fail "the scans of the kiosk's packages did not start"
-  cat "$run/advisories.txt"
-  lab_ssh "$builder" 'cat /srv/e2e/govulncheck-caddy.json' >"$run/govulncheck-caddy.json"
 }
 
 # A day of work, on a kiosk that stays on the release it was built from.
@@ -1025,7 +1013,9 @@ say "service: $(measured service_rss) kB resident memory at rest, $(measured col
 say "container: $(measured disk_used) of disk used"
 
 mkdir "$run/records"
-cp "$run"/*.log "$run/kiosk.txt" "$run/govulncheck-caddy.json" "$run/advisories.txt" "$run/records/"
+cp "$run"/*.log "$run/kiosk.txt" "$run/records/"
+# For scripts/lab/advisories, also from a tree that is no commit yet.
+cp "$run/kiosk.txt" "$LAB_STATE/kiosk.txt"
 for name in build_seconds build_peak small_seconds service_rss cold_start binary_size built_for disk_used; do
   echo "$name $(measured "$name")"
 done >"$run/records/measured.txt"

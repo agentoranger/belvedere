@@ -4,6 +4,7 @@
 package scripts
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,14 +26,34 @@ const (
 )
 
 // The stand-ins. curl answers from a file named by the URL's path and fails
-// without one, as with --fail; a request that changes something is recorded.
-// A lab run leaves its receipt as lab_passed does.
+// without one, as with --fail. A request that changes something is recorded,
+// with what it sent, and what a signed-in reader then sees of the release
+// page is in the file page. A lab run leaves its receipt as lab_passed does.
 const (
-	curl = `for last; do :; done
-name=$(printf '%s' "${last#https://api.github.com/}" | tr / _)
+	curl = `file=
+for last; do
+  case $last in @*) file=${last#@} ;; esac
+done
+name=$(printf '%s' "${last#https://*.github.com/}" | tr '/?=' ___)
 case " $* " in
-*' --request '*) echo "$name" >>"$STAND/changed"; exit 0 ;;
-*' --config '*) cat >/dev/null; exit 0 ;;
+*' --request '*)
+  cat >/dev/null
+  [ ! -e "$STAND/refused" ] || exit 22
+  echo "$name" >>"$STAND/changed"
+  cp "$file" "$STAND/sent"
+  case $name in
+  *_assets_name_*)
+    cp "$file" "$STAND/attached"
+    printf '      "name": "%s",\n      "digest": "sha256:%s"\n' "${name##*_name_}" "$(sha256sum <"$file" | cut -c1-64)" >>"$STAND/page"
+    ;;
+  *)
+    cp "$file" "$STAND/body"
+    [ -e "$STAND/page" ] || printf '{\n  "id": 77,\n' >"$STAND/page"
+    ;;
+  esac
+  exit 0
+  ;;
+*' --config '*) cat >/dev/null; cat "$STAND/page" 2>/dev/null; exit 0 ;;
 *Authorization*) echo 'the rules were read signed in' >&2; exit 1 ;;
 esac
 cat "$STAND/$name"
@@ -40,10 +61,14 @@ cat "$STAND/$name"
 	date = "echo $NOW\n"
 	lab  = `run=${0##*/}
 echo "$run" >>"$STAND/ran"
-kept=.lab/evidence/$run-$(git rev-parse HEAD)-$NOW
-mkdir -p "$kept"
-echo "advisories of a new $run" >"$kept/advisories.txt"
+mkdir -p ".lab/evidence/$run-$(git rev-parse HEAD)-$NOW"
 echo "$(git rev-parse HEAD) $NOW" >".lab/passed-$run"
+`
+	advisories = `[ ! -e "$STAND/unscanned" ] || exit 1
+echo "one advisory for $1"
+mkdir .lab/advisories
+printf 'Scanned.\n\n| "One" | a\\b |\n' >.lab/advisories/advisories.md
+echo "the parts of $1" >.lab/advisories/parts.cdx.json
 `
 )
 
@@ -66,6 +91,7 @@ func newDesk(t *testing.T) *desk {
 	for _, run := range []string{"check", "e2e"} {
 		d.write(filepath.Join(d.tree, "scripts/lab", run), lab)
 	}
+	d.write(filepath.Join(d.tree, "scripts/lab/advisories"), advisories)
 	d.write(filepath.Join(d.tree, ".gitignore"), ".lab\n")
 	d.write(filepath.Join(d.tree, "CHANGELOG.md"), "# Changelog\n\n## v1.0.0 (2027-01-15)\n\nThe first.\n")
 	d.write(filepath.Join(d.stand, "bin/curl"), "#!/bin/sh\n"+curl)
@@ -108,7 +134,7 @@ func (d *desk) answer(path, body string) {
 func (d *desk) receipt(run, line string) {
 	d.t.Helper()
 	d.write(filepath.Join(d.tree, ".lab/passed-"+run), line)
-	d.write(filepath.Join(d.tree, ".lab/evidence", run+"-"+strings.ReplaceAll(strings.TrimSpace(line), " ", "-"), "advisories.txt"), "advisories of a kept "+run+"\n")
+	d.write(filepath.Join(d.tree, ".lab/evidence", run+"-"+strings.ReplaceAll(strings.TrimSpace(line), " ", "-"), "records"), "")
 }
 
 func (d *desk) command(name string, args ...string) (string, error) {
@@ -142,17 +168,97 @@ func (d *desk) release() (out, ran string, ok bool) {
 	return out, strings.Join(strings.Fields(string(made)), " "), err == nil
 }
 
-// A release tags the commit after both runs, says what their scans found,
-// and makes its page.
-func TestReleaseRunsTheLabAndTellsWhatTheScansFound(t *testing.T) {
+// left returns a file that the stand-ins left, or "" for none.
+func (d *desk) left(name string) string {
+	body, _ := os.ReadFile(filepath.Join(d.stand, name))
+	return string(body)
+}
+
+// What a release changes on GitHub besides the tag, as curl records it.
+const (
+	made     = "repos_example_kiosk_releases\n"
+	updated  = "repos_example_kiosk_releases_77\n"
+	attached = "repos_example_kiosk_releases_77_assets_name_belvedere-v1.0.0.cdx.json\n"
+)
+
+// notes reads the text of the release page that was sent last.
+func (d *desk) notes() string {
+	d.t.Helper()
+	var page struct {
+		Tag    string `json:"tag_name"`
+		Latest string `json:"make_latest"`
+		Body   string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(d.left("body")), &page); err != nil || page.Tag != "v1.0.0" || page.Latest != "true" {
+		d.t.Errorf("the page sent is for the tag %q, newest %s, error %v; want v1.0.0 as the newest", page.Tag, page.Latest, err)
+	}
+	return page.Body
+}
+
+// A release tags the commit after both runs, tells the advisories, and makes
+// its page with them and with the file of its parts.
+func TestReleaseRunsTheLabAndPublishesTheAdvisories(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	out, ran, ok := d.release()
-	if !ok || ran != "check e2e" || !strings.Contains(out, "what the scans of the stack found:\nadvisories of a new check\nadvisories of a new e2e\n") {
-		t.Errorf("released %v after the runs %q, want both runs and their advisories:\n%s", ok, ran, out)
+	if !ok || ran != "check e2e" || !strings.Contains(out, "the advisories known for the parts of this release:\none advisory for v1.0.0\n") {
+		t.Errorf("released %v after the runs %q, want both runs and the advisories:\n%s", ok, ran, out)
 	}
-	if changed, _ := os.ReadFile(filepath.Join(d.stand, "changed")); string(changed) != strings.ReplaceAll(api, "/", "_")+"releases\n" {
-		t.Errorf("changed on GitHub: %q, want the new release page alone", changed)
+	if got := d.left("changed"); got != made+attached {
+		t.Errorf("changed on GitHub: %q, want the new release page and its file", got)
+	}
+	if got := d.left("attached"); got != "the parts of v1.0.0\n" {
+		t.Errorf("attached %q, want the parts of the release", got)
+	}
+	notes := d.notes()
+	for _, want := range []string{"The first.\n\n### Known advisories\n\n", "(https://github.com/example/kiosk/blob/main/SECURITY.md)", "`belvedere-v1.0.0.cdx.json` below", "Scanned.\n\n| \"One\" | a\\b |\n"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("the page lacks %q:\n%s", want, notes)
+		}
+	}
+	// The page made again is the same, and its file is not sent again.
+	if out, err := d.command("sh", "scripts/release.sh", "page", "v1.0.0"); err != nil || d.left("changed") != made+attached+updated || d.notes() != notes {
+		t.Errorf("the page made again: %v, changed %q, want the same page and nothing else:\n%s", err, d.left("changed"), out)
+	}
+}
+
+// The tag is the release, so what stops the page is completed later, from
+// what was kept, and never replaces what is published.
+func TestPageIsCompletedFromWhatTheReleaseKept(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.write(filepath.Join(d.stand, "refused"), "")
+	out, err := d.command("sh", "scripts/release.sh", "v1.0.0")
+	if err == nil || !strings.Contains(out, "v1.0.0 is released all the same") || d.git("ls-remote", "--tags", "origin") == "" {
+		t.Fatalf("error %v, want a failure that says the tag is released:\n%s", err, out)
+	}
+	if err := os.Remove(filepath.Join(d.stand, "refused")); err != nil {
+		t.Fatal(err)
+	}
+	page := func() (string, error) { return d.command("sh", "scripts/release.sh", "page", "v1.0.0") }
+	if out, err := page(); err != nil || d.left("changed") != made+attached || !strings.Contains(d.notes(), "Scanned.") {
+		t.Errorf("the page after the failure: %v, changed %q, want the page and its file:\n%s", err, d.left("changed"), out)
+	}
+	// Another file under the name is reported, not replaced.
+	good := d.left("page")
+	d.write(filepath.Join(d.stand, "page"), strings.Replace(good, "sha256:", "sha256:0", 1))
+	if out, err := page(); err == nil || !strings.Contains(out, "on GitHub is not the one in") || strings.Count(d.left("changed"), attached) != 1 {
+		t.Errorf("with another file on GitHub: error %v, want a failure and no second file:\n%s", err, out)
+	}
+	// A computer without the kept advisories would publish the page without
+	// them.
+	d.write(filepath.Join(d.stand, "page"), good+"### Known advisories")
+	if err := os.RemoveAll(filepath.Join(d.tree, ".lab/evidence")); err != nil {
+		t.Fatal(err)
+	}
+	before := d.left("changed")
+	if out, err := page(); err == nil || !strings.Contains(out, "does not have them") || d.left("changed") != before {
+		t.Errorf("without the kept advisories: error %v, want a failure that changes nothing:\n%s", err, out)
+	}
+	// The page of a release from before there were any is made as it was.
+	d.write(filepath.Join(d.stand, "page"), "{\n  \"id\": 77,\n")
+	if out, err := page(); err != nil || strings.Contains(d.notes(), "advisories") {
+		t.Errorf("the page of an earlier release: %v, want the changelog alone:\n%s", err, out)
 	}
 }
 
@@ -180,12 +286,12 @@ func TestReceiptStandsForARunForADay(t *testing.T) {
 			d := newDesk(t)
 			d.receipt("check", strings.Replace(test.line, "HEAD", d.head, 1))
 			d.receipt("e2e", fmt.Sprintf("%s %d\n", d.head, now-60))
-			want, found := "check", "advisories of a new check\nadvisories of a kept e2e\n"
+			want := "check"
 			if test.kept {
-				want, found = "", "advisories of a kept check\nadvisories of a kept e2e\n"
+				want = ""
 			}
-			if out, ran, ok := d.release(); !ok || ran != want || !strings.Contains(out, found) {
-				t.Errorf("released %v after the runs %q, want %q and the output %q:\n%s", ok, ran, want, found, out)
+			if out, ran, ok := d.release(); !ok || ran != want {
+				t.Errorf("released %v after the runs %q, want %q:\n%s", ok, ran, want, out)
 			}
 		})
 	}
@@ -203,13 +309,13 @@ func TestReceiptStandsForARunForADay(t *testing.T) {
 func TestReleaseGoesOnWithoutAScan(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	d.receipt("check", fmt.Sprintf("%s %d\n", d.head, now))
-	d.receipt("e2e", fmt.Sprintf("%s %d\n", d.head, now))
-	if err := os.Remove(filepath.Join(d.tree, ".lab/evidence", fmt.Sprintf("e2e-%s-%d", d.head, now), "advisories.txt")); err != nil {
-		t.Fatal(err)
+	d.write(filepath.Join(d.stand, "unscanned"), "")
+	out, _, ok := d.release()
+	if !ok || !strings.Contains(out, "NOT SCANNED") || d.left("changed") != made {
+		t.Errorf("released %v, changed %q, want the release, NOT SCANNED, and the page without a file:\n%s", ok, d.left("changed"), out)
 	}
-	if out, _, ok := d.release(); !ok || !strings.Contains(out, "advisories of a kept check\nNOT SCANNED: ") {
-		t.Errorf("released %v, want the release and NOT SCANNED for the missing list:\n%s", ok, out)
+	if notes := d.notes(); !strings.Contains(notes, "### Known advisories\n\n") || !strings.Contains(notes, "**NOT SCANNED.**") || strings.Contains(notes, "cdx.json") {
+		t.Errorf("the page does not say NOT SCANNED, or names a file it does not have:\n%s", notes)
 	}
 }
 

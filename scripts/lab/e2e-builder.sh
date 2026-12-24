@@ -21,11 +21,6 @@
 #                                      built here as a kiosk's update run
 #                                      builds it, from the go.mod and go.sum
 #                                      in the lab's folder kiosk
-#   e2e-builder.sh scan SHA256         scans what Alpine installed on a kiosk:
-#                                      its Caddy, the file caddy in the lab's
-#                                      folder with that SHA-256, and the
-#                                      packages in the file kiosk.txt there;
-#                                      prints the advisories
 #   e2e-builder.sh stop                ends every stand-in and any running scene
 set -eu
 # shellcheck source=scripts/lab/builder-seed.sh
@@ -237,17 +232,6 @@ rebuilt)
     GOPROXY="file://$lab/newer,file://$lab/proxy,https://proxy.golang.org" GOTOOLCHAIN="$4" ${5:+"GOAMD64=$5"} \
     go build -trimpath -ldflags "-s -w -X main.version=$2 -X main.commit=$3" -o "$lab/rebuilt.visitor" ./cmd/visitor)
   sha256sum <"$lab/rebuilt.visitor" | cut -c1-64
-  ;;
-scan)
-  echo "$2  $lab/caddy" | sha256sum -c - >/dev/null
-  # A distribution's binary has no symbol table, where the scanner would
-  # look for its functions, so the scan stops at the binary's list of
-  # modules. A scan that cannot run leaves an empty report, of which
-  # vulnreport says NOT SCANNED.
-  timeout 300 go tool govulncheck -mode=binary -scan module -format json "$lab/caddy" >"$lab/govulncheck-caddy.json" ||
-    : >"$lab/govulncheck-caddy.json"
-  go run ./scripts/lab/vulnreport modules "$lab/govulncheck-caddy.json"
-  go run ./scripts/lab/vulnreport packages "$lab/kiosk.txt"
   ;;
 stop)
   stop

@@ -66,18 +66,20 @@ The workstation needs only git, a POSIX shell, SSH and curl. All builds and test
 
 | Command | Description |
 | --- | --- |
-| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, the search for private keys and access tokens, the comparison of `vendor/` with its modules, the search for a newer release of any module, govulncheck on the source and on the build, and a release build. About a minute. |
+| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, the search for private keys and access tokens, the comparison of `vendor/` with its modules, the search for a newer release of any module, and a release build. About a minute. |
 | `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot ("Lab test harness" in the design). About eleven minutes. |
+| `sh scripts/lab/advisories` | Scans the service, Caddy and the Alpine packages for published advisories and brings the table in [SECURITY.md](SECURITY.md) up to date. Not part of the quality gate. About half a minute. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
 | `sh scripts/lab/mutate [PACKAGE...]` | Measures the tests: plants one small fault at a time and lists the faults no test noticed. Not part of the quality gate. About five minutes for every package; under a minute with `-since COMMIT`, which tries only the lines changed since that commit. |
 | `sh scripts/lab/bench [-base REV]` | Compares the store's benchmarks of the working tree with those of a base revision (HEAD by default), three alternating runs of each, and names each change larger than the noise. `-pkg` selects another package. Not part of the quality gate. Minutes with `-bench REGEX`, about eight for every store benchmark. |
-| `sh scripts/release.sh vX.Y.Z` | Fails unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section. Runs the first two commands, unless the lab recorded within the last day that they passed on this commit, then tags the commit, pushes the tag, and creates the GitHub release page from that section. Every kiosk builds the release on its next update run. The only way to create a release. |
+| `sh scripts/release.sh vX.Y.Z` | Fails unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section. Runs the first two commands, unless the lab recorded within the last day that they passed on this commit, then lists the known advisories, tags the commit, pushes the tag, and creates the GitHub release page from that section, that list and the file of the release's parts. Every kiosk builds the release on its next update run. The only way to create a release. |
 
 | To | Read |
 | --- | --- |
 | Understand the design | [docs/DESIGN.md](docs/DESIGN.md) |
 | Understand the design decisions, and what remains to be settled before production | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | Operate a kiosk | [deploy/README.md](deploy/README.md) |
+| See the known advisories, or report a flaw | [SECURITY.md](SECURITY.md) |
 | Configure the tenant for Sign in with Microsoft | [docs/MICROSOFT365.md](docs/MICROSOFT365.md) |
 
 ## License

@@ -5,14 +5,14 @@
 #
 # On a clean tree identical to origin/main, whose branch and release tags
 # GitHub protects, it runs the check and the end-to-end run in the lab
-# (unless each passed on this commit within a day), prints what their scans
-# found, and only then pushes the annotated tag, which every kiosk builds on
-# its next update run. Last it creates the GitHub release page from the
-# release's changelog section.
+# (unless each passed on this commit within a day), lists the advisories known
+# for the release's parts, and only then pushes the annotated tag, which every
+# kiosk builds on its next update run. Last it creates the GitHub release page
+# from the release's changelog section, that list, and the file of its parts.
 #
 #   scripts/release.sh page vMAJOR.MINOR.PATCH
 #
-# creates or updates only the page of a tag already on GitHub.
+# creates or completes only the page of a tag already on GitHub.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -72,11 +72,11 @@ protected() {
   die 'no active ruleset on GitHub keeps v* tags from being moved and deleted, so nothing is released'
 }
 
-# receipt RUN: prints the folder of records of a run that passed on $head
-# (lab_passed in scripts/lab/lib.sh) less than a day ago. After a day the
-# lab's packages and Go patch release may have changed. A receipt that is
-# damaged, from a time ahead of the clock, or without its records counts for
-# nothing, and the run is made again.
+# receipt RUN: whether a run passed on $head (lab_passed in
+# scripts/lab/lib.sh) less than a day ago. After a day the lab's packages and
+# Go patch release may have changed. A receipt that is damaged, from a time
+# ahead of the clock, or without its records counts for nothing, and the run
+# is made again.
 receipt() {
   read -r commit at 2>/dev/null <".lab/passed-$1" || return 1
   [ "$commit" = "$head" ] || return 1
@@ -85,13 +85,21 @@ receipt() {
   esac
   age=$(($(date +%s) - at))
   [ "$age" -ge 0 ] && [ "$age" -lt 86400 ] || return 1
-  [ -d ".lab/evidence/$1-$commit-$at" ] || return 1
-  printf '%s\n' ".lab/evidence/$1-$commit-$at"
+  [ -d ".lab/evidence/$1-$commit-$at" ]
+}
+
+# kept: prints the newest folder in which a release of $tag's commit left its
+# advisories, or nothing.
+kept() {
+  for folder in .lab/evidence/release-"$(git rev-parse "$tag^{commit}")"-*; do
+    [ ! -f "$folder/advisories.md" ] || printf '%s\n' "$folder"
+  done | sort | tail -n 1
 }
 
 # page: creates or updates $tag's GitHub release page from the changelog
-# section stored in the tag. git's own credential goes to curl on standard
-# input, never into a file or onto a command line.
+# section stored in the tag and the advisories kept at its release, and
+# attaches the file of its parts. git's own credential goes to curl on
+# standard input, never into a file or onto a command line.
 page() {
   # Asked for the page of a tag it does not have, GitHub creates the tag.
   git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null ||
@@ -111,6 +119,25 @@ page() {
       curl --silent --show-error --config - --header 'Accept: application/vnd.github+json' "$@"
   }
 
+  release=$(github "$api/releases/tags/$tag")
+  told=$(kept)
+  parts=belvedere-$tag.cdx.json
+  if [ -n "$told" ]; then
+    notes="$notes
+
+### Known advisories
+
+What was known of this release's parts on the day it was made. [SECURITY.md](https://github.com/${api#https://api.github.com/repos/}/blob/main/SECURITY.md) has the current list, and explains it.$(
+      [ ! -f "$told/$parts" ] || printf ' The file %s below lists every part, for tools that read CycloneDX.' "\`$parts\`"
+    )
+
+$(cat "$told/advisories.md")"
+  else
+    case $release in
+    *'### Known advisories'*) die "the page of $tag has advisories, and this computer does not have them to write it again" ;;
+    esac
+  fi
+
   latest=false
   [ "$(git tag --list 'v*' | newest)" != "$tag" ] || latest=true
   body=$(mktemp)
@@ -123,13 +150,35 @@ page() {
     printf '"}\n'
   } >"$body"
 
-  id=$(github "$api/releases/tags/$tag" | sed -n 's/^  "id": \([0-9][0-9]*\),$/\1/p' | head -n 1)
+  # of_page: the ID of the release page that $release describes.
+  of_page() {
+    printf '%s\n' "$release" | sed -n 's/^  "id": \([0-9][0-9]*\),$/\1/p' | head -n 1
+  }
+  id=$(of_page)
   if [ -n "$id" ]; then
     github --fail --output /dev/null --request PATCH --data-binary "@$body" "$api/releases/$id" ||
       die "GitHub rejected the release page of $tag"
   else
     github --fail --output /dev/null --request POST --data-binary "@$body" "$api/releases" ||
       die "GitHub rejected the release page of $tag"
+  fi
+  # A file there already is never replaced. GitHub says what it has: any
+  # other content, or none, is not this release's file.
+  if [ -n "$told" ] && [ -f "$told/$parts" ]; then
+    release=$(github "$api/releases/tags/$tag")
+    case $release in
+    *"\"name\": \"$parts\""*) ;;
+    *)
+      github --fail --output /dev/null --request POST --header 'Content-Type: application/json' --data-binary "@$told/$parts" \
+        "https://uploads.github.com/${api#https://api.github.com/}/releases/$(of_page)/assets?name=$parts" ||
+        die "GitHub rejected the file $parts"
+      release=$(github "$api/releases/tags/$tag")
+      ;;
+    esac
+    case $release in
+    *"\"digest\": \"sha256:$(sha256sum <"$told/$parts" | cut -c1-64)\""*) ;;
+    *) die "the file $parts on GitHub is not the one in $told" ;;
+    esac
   fi
   printf 'release: the release page of %s is on GitHub\n' "$tag"
 }
@@ -179,29 +228,34 @@ esac
 
 protected
 
-found=
 for run in check e2e; do
-  if kept=$(receipt "$run"); then
+  if receipt "$run"; then
     printf 'release: scripts/lab/%s passed on this commit within a day, and is not repeated\n' "$run"
   else
     sh "scripts/lab/$run"
-    kept=$(receipt "$run") || die "scripts/lab/$run left no receipt for this commit"
+    receipt "$run" || die "scripts/lab/$run left no receipt for this commit"
   fi
-  found="$found $kept/advisories.txt"
 done
+
+# Advisories inform and gate nothing, nor does a scan that could not run. They
+# are kept beside the runs' records, so that the page can be made again as it
+# was.
+told=.lab/evidence/release-$head-$(date +%s)
+printf '\nrelease: the advisories known for the parts of this release:\n'
+if sh scripts/lab/advisories "$tag"; then
+  mv .lab/advisories "$told"
+  mv "$told/parts.cdx.json" "$told/belvedere-$tag.cdx.json"
+else
+  mkdir -p "$told"
+  echo '**NOT SCANNED.** The scans could not run, so nothing is known, which is not the same as nothing found.' |
+    tee "$told/advisories.md"
+fi
+printf '\n'
 
 # The lab tested the working tree, so the tree must still match the commit.
 if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse HEAD)" != "$head" ]; then
   die 'the working tree changed while the lab ran'
 fi
-
-# Advisories inform whoever releases and gate nothing, nor does a scan that
-# could not run.
-printf '\nrelease: what the scans of the stack found:\n'
-for list in $found; do
-  cat "$list" 2>/dev/null || printf 'NOT SCANNED: %s is missing\n' "$list"
-done
-printf '\n'
 
 git tag --annotate --message "$tag" "$tag"
 # Delete a tag that did not reach GitHub, so the next attempt can use it.
