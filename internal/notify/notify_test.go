@@ -894,6 +894,26 @@ func TestInterruptedSendIsNoFailure(t *testing.T) {
 	}
 }
 
+// A panic while one channel delivers is that delivery's failure: the service
+// goes on, and the message goes out once the fault is gone.
+func TestPanicInADeliveryFailsOnlyTheDelivery(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.deliver()
+	f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat})
+	send := f.service.byMail.send
+	f.service.byMail.send = func(context.Context, string, notice) error { panic("a fault in a letter") }
+	if err := f.service.Deliver(t.Context(), f.now); err == nil || !strings.Contains(err.Error(), "panic: a fault in a letter") {
+		t.Fatalf("a delivery that panicked returned %v, want the panic as its error", err)
+	}
+	f.service.byMail.send = send
+	f.deliver()
+	seen := 0
+	if got := f.took(&seen); len(got) != 1 || !strings.HasPrefix(got[0].subject, "Jane Doe is scheduled") {
+		t.Errorf("emails after the fault was gone: %+v, want the one for the scheduled guest", got)
+	}
+}
+
 // A scheduled guest, an arrival and an alert list alike.
 func TestMessageAcceptedAsServiceStopsIsNotSentAgain(t *testing.T) {
 	t.Parallel()

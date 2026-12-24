@@ -61,7 +61,7 @@ func TestImportDirection(t *testing.T) {
 		"apply":       {"internal/acme", "internal/brand", "internal/certs", "internal/system"},
 		"acme":        {"internal/atomicfile", "internal/dnsq", "internal/system"},
 		"store":       {"internal/atomicfile", "internal/brand", "internal/visit", "migrations"},
-		"notify":      {"internal/brand", "internal/email", "internal/m365", "internal/pace", "internal/settings", "internal/store", "internal/web"},
+		"notify":      {"internal/brand", "internal/email", "internal/m365", "internal/pace", "internal/sched", "internal/settings", "internal/store", "internal/web"},
 		"audit":       {"internal/atomicfile", "internal/certs", "internal/m365", "internal/pace", "internal/store", "internal/web"},
 		"pace":        {},
 		"sched":       {},

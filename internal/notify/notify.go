@@ -26,6 +26,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/pace"
+	"github.com/agentoranger/belvedere/internal/sched"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -308,8 +309,15 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	failed := make([]error, len(s.ways))
 	var walks sync.WaitGroup
 	for i, w := range s.ways {
-		w.minute, w.missed, w.held = minute, false, false
-		walks.Go(func() { w.works, failed[i] = s.walk(ctx, w, now) })
+		w.minute, w.missed, w.held, w.works = minute, false, false, false
+		// The caller's guard does not reach this goroutine, where a panic
+		// would end the service, and again at every start.
+		walks.Go(func() {
+			failed[i] = sched.Guard(func() (err error) {
+				w.works, err = s.walk(ctx, w, now)
+				return err
+			})
+		})
 	}
 	walks.Wait()
 	if err := errors.Join(failed...); err != nil {
