@@ -39,7 +39,7 @@
         <form id="site-{{.Code}}" method="post" action="/admin/sites">
           <input type="hidden" name="code" value="{{.Code}}">
           <button aria-label="Save site {{.Code}}">Save</button>
-          <button class="danger" form="remove-{{.Code}}" aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its open visits are closed, and its expected guests and Host assignments are deleted.">Remove</button>
+          <button class="danger" form="remove-{{.Code}}"{{if .Tablets}} disabled{{end}} aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its open visits are closed, and its expected guests and Host assignments are deleted.">Remove</button>
         </form>
         <form id="remove-{{.Code}}" method="post" action="/admin/sites/{{.Code}}/remove" hidden></form>
       </td>
