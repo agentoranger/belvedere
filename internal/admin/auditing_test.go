@@ -119,13 +119,23 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	}
 
 	// Unencrypted: a warning on the page and in the save's log entry. An
-	// empty port is the protocol's default.
+	// empty port is the protocol's default. The name leads nowhere, and when
+	// the sender has learned that is not this test's to say: no status here.
 	code, body = post(url.Values{"syslog_way": {"udp"}, "syslog_host": {"logs.example.com"}})
 	if code != http.StatusOK || !strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="syslog_port" value=""`) ||
-		!strings.Contains(body, "Status: Sending. UDP delivery is not acknowledged") || f.audit.Settings().Syslog.Port != 514 ||
-		!strings.Contains(f.logs.String(), `"plain_syslog":true`) {
+		f.audit.Settings().Syslog.Port != 514 || !strings.Contains(f.logs.String(), `"plain_syslog":true`) {
 		t.Errorf("enabling forwarding over UDP without a port: status %d, settings %+v, body %s; want 200, the warning \"Not encrypted.\", an empty port field, the default port 514, and \"plain_syslog\":true in the log", code, f.audit.Settings(), body)
 	}
+	// A collector that is there: UDP has no connection to report.
+	datagrams, err := syslogtest.Start("127.0.0.1:0", syslogtest.UDP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { datagrams.Close() })
+	if code, body := post(url.Values{"syslog_way": {"udp"}, "syslog_host": {datagrams.Host()}, "syslog_port": {strconv.Itoa(datagrams.Port())}}); code != http.StatusOK {
+		t.Fatalf("enabling forwarding over UDP to a collector: status %d, body %s", code, body)
+	}
+	shows("Status: Sending. UDP delivery is not acknowledged.")
 
 	// Off again: no collector status, the host name kept.
 	code, body = post(url.Values{"syslog_host": {"logs.example.com"}})
