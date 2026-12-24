@@ -2,6 +2,16 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.6 (2026-12-24)
+
+**The staff pages call the text a guest accepts the Agreement, where they said NDA.** The update adds no migration.
+
+### Changed
+
+- **Agreements, Visits, Backups, Integrity, Setup Checklist:** Agreement stands in place of NDA in every heading, note and notice. A visit's record reads "accepted Agreement version 1". The column NDA version of the CSV export and of the SharePoint list keeps its name, so files and lists in use still match.
+- **Integrity:** The problems Verify reports about a published text begin with "Agreement version". A log or alert filter that looks for "NDA version" needs the new words.
+- **Dashboard:** The link to all visits is a button, View all.
+
 ## v0.28.5 (2026-12-24)
 
 **A round on the tests themselves: faults were planted in every line of the code to see which of them no test would notice. Closing those gaps found two defects, both fixed here.** No page shows or does anything else differently. The update adds no migration.
