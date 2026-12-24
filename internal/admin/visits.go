@@ -162,7 +162,7 @@ type recordPage struct {
 }
 
 var eventWords = map[visit.EventType]string{
-	visit.CheckIn:        "Checked in; agreed to the NDA",
+	visit.CheckIn:        "Checked in; accepted the Agreement",
 	visit.CheckOut:       "Checked out",
 	visit.CheckOutUndone: "Check-out undone",
 	visit.StaffCheckOut:  "Closed by staff (guest left without checking out)",
@@ -211,7 +211,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 	if v.Purged {
 		who = "A guest (details purged)"
 	}
-	page.Statement = fmt.Sprintf("%s agreed to NDA version %d at %s on %s.", who, v.NDAVersion, v.Site, page.When)
+	page.Statement = fmt.Sprintf("%s accepted Agreement version %d at %s on %s.", who, v.NDAVersion, v.Site, page.When)
 	for _, ev := range rec.Events {
 		if ev.Type == visit.CheckIn {
 			page.Digest = ev.DetailDigest

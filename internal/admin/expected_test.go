@@ -279,7 +279,7 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	}
 	// Events name the check-in's kiosk, and none for the staff event.
 	for _, event := range []string{
-		"<td>Checked in; agreed to the NDA</td><td>Dec 10, 2026, 12:00:00 PM</td><td>Kiosk 1</td>",
+		"<td>Checked in; accepted the Agreement</td><td>Dec 10, 2026, 12:00:00 PM</td><td>Kiosk 1</td>",
 		"<td>Closed by staff (guest left without checking out)</td><td>Dec 10, 2026, 12:10:00 PM</td><td></td>",
 	} {
 		if !strings.Contains(page, event) {

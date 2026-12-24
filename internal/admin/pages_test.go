@@ -532,7 +532,7 @@ func TestPublishNDAWhenTheCurrentTextIsNotRead(t *testing.T) {
 		versions int
 	}{
 		{"the current text cannot be read", errors.New("disk I/O error"), 500, "The request could not be completed.", 1},
-		{"no text is published yet", store.ErrNotFound, 200, `role="status">Successfully published NDA version 2. Kiosks update within one minute.`, 2},
+		{"no text is published yet", store.ErrNotFound, 200, `role="status">Successfully published Agreement version 2. Kiosks update within one minute.`, 2},
 	} {
 		f.admin.store = current{Store: real, err: test.err}
 		w := f.request("POST", "/admin/nda", session, url.Values{"text": {"Tell nobody."}})

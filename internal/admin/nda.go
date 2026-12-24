@@ -95,7 +95,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	case line > 0:
 		problem = "Text contains a non-printing character on line " + strconv.Itoa(line) + "."
 	case err == nil && current.Body == text:
-		problem = "This text is already the current NDA version."
+		problem = "This text is already the current Agreement version."
 	}
 	if problem != "" {
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Draft = text })
@@ -107,7 +107,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	web.Note(r.Context(), slog.Int64("nda", published.ID))
-	h.showNDA(w, r, user, http.StatusOK, "Successfully published NDA version "+strconv.FormatInt(published.ID, 10)+". Kiosks update within one minute.", nil)
+	h.showNDA(w, r, user, http.StatusOK, "Successfully published Agreement version "+strconv.FormatInt(published.ID, 10)+". Kiosks update within one minute.", nil)
 }
 
 // saveHeading saves the heading shown above the agreement on the kiosk; an

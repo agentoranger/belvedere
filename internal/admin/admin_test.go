@@ -1036,13 +1036,13 @@ func TestVisitRecordPage(t *testing.T) {
 	w := f.request("GET", "/admin/visits/"+storetest.VisitID(1), session, nil)
 	body := w.Body.String()
 	for _, want := range []string{
-		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026, 12:00:00 PM.",
+		"Jane Doe of Acme accepted Agreement version 1 at NYC on Dec 10, 2026, 12:00:00 PM.",
 		"<p>Keep it confidential.</p>", "<p>All of it.</p>",
 		f.nda.SHA256, "first@example.com",
 		"guest@example.org", "Sam Host", "Meeting", "Front lobby (Kiosk 1)",
 		"Checked out, Dec 10, 2026, 2:00:00 PM",
 		record.Events[0].RowHash, record.Events[1].RowHash, record.Events[0].DetailDigest,
-		"Checked in; agreed to the NDA",
+		"Checked in; accepted the Agreement",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the visit record page does not contain %q", want)
@@ -1072,7 +1072,7 @@ func TestVisitRecordPage(t *testing.T) {
 	if strings.Contains(purged, "Jane") || strings.Contains(purged, "Acme") || strings.Contains(purged, "guest@example.org") {
 		t.Errorf("the record page of a purged visit contains guest details: %s", purged)
 	}
-	for _, want := range []string{"A guest (details purged) agreed to NDA version 1", "Guest details purged (retention period ended)", record.Events[0].RowHash} {
+	for _, want := range []string{"A guest (details purged) accepted Agreement version 1", "Guest details purged (retention period ended)", record.Events[0].RowHash} {
 		if !strings.Contains(purged, want) {
 			t.Errorf("the record page of a purged visit does not contain %q", want)
 		}
@@ -1192,7 +1192,7 @@ func TestPublishNDAText(t *testing.T) {
 
 	refused := map[string]string{
 		"   \r\n ": "Text is required",
-		"Keep it confidential.\r\n\r\nAll of it.\r\n": "This text is already the current NDA version",
+		"Keep it confidential.\r\n\r\nAll of it.\r\n": "This text is already the current Agreement version",
 	}
 	for text, want := range refused {
 		w := f.request("POST", "/admin/nda", session, url.Values{"text": {text}})
@@ -1203,8 +1203,8 @@ func TestPublishNDAText(t *testing.T) {
 
 	f.now = start.Add(10 * time.Minute)
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {"  A newer text.\r\n\r\n<i>Second</i> paragraph.  "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully published NDA version 2.`) {
-		t.Fatalf("publishing a new text: status %d, body %s, want 200 and \"Successfully published NDA version 2.\"", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully published Agreement version 2.`) {
+		t.Fatalf("publishing a new text: status %d, body %s, want 200 and \"Successfully published Agreement version 2.\"", w.Code, w.Body)
 	}
 	current, err := f.store.CurrentNDA(t.Context())
 	if err != nil || current.ID != 2 || current.Body != "A newer text.\n\n<i>Second</i> paragraph." || current.PublishedBy != "admin@example.com" {
