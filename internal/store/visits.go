@@ -621,28 +621,36 @@ const visitJoins = `
 const visitFrom = ` FROM event c` + visitJoins + `
 	WHERE c.type = 'check_in'`
 
-func scanVisit(row scanner) (Visit, error) {
-	var (
-		v                                   Visit
-		kioskID, ndaVersion, us, seq        sql.NullInt64
-		checkedIn, latestType, latestAt     string
-		name, company, email, host, purpose sql.NullString
-		err                                 error
-	)
-	err = row.Scan(&v.ID, &v.Site, &kioskID, &ndaVersion, &checkedIn, &latestType, &latestAt,
-		&v.Purged, &name, &company, &email, &host, &purpose, &us, &seq)
+func scanVisit(row scanner) (Visit, error) { return new(visitRow).read(row) }
+
+// visitRow holds what Scan fills for one visit. A search reads every row
+// through one: destinations made per row would each be allocated.
+type visitRow struct {
+	id, site                            string
+	kioskID, ndaVersion, us, seq        sql.NullInt64
+	checkedIn, latestType, latestAt     string
+	purged                              bool
+	name, company, email, host, purpose sql.NullString
+	into                                []any
+}
+
+func (c *visitRow) read(row scanner) (Visit, error) {
+	if c.into == nil {
+		c.into = []any{&c.id, &c.site, &c.kioskID, &c.ndaVersion, &c.checkedIn, &c.latestType, &c.latestAt,
+			&c.purged, &c.name, &c.company, &c.email, &c.host, &c.purpose, &c.us, &c.seq}
+	}
+	err := row.Scan(c.into...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Visit{}, ErrNotFound
 	}
 	if err != nil {
 		return Visit{}, err
 	}
-	v.KioskID = kioskID.Int64
-	v.NDAVersion = ndaVersion.Int64
-	if v.CheckedIn, err = parseTime(checkedIn); err != nil {
+	v := Visit{ID: c.id, Site: c.site, KioskID: c.kioskID.Int64, NDAVersion: c.ndaVersion.Int64, Purged: c.purged}
+	if v.CheckedIn, err = parseTime(c.checkedIn); err != nil {
 		return Visit{}, err
 	}
-	switch visit.EventType(latestType) {
+	switch visit.EventType(c.latestType) {
 	case visit.CheckOut:
 		v.State = StateCheckedOut
 	case visit.StaffCheckOut:
@@ -653,18 +661,18 @@ func scanVisit(row scanner) (Visit, error) {
 		v.State = StateOpen
 	}
 	if v.State != StateOpen {
-		if v.Ended, err = parseTime(latestAt); err != nil {
+		if v.Ended, err = parseTime(c.latestAt); err != nil {
 			return Visit{}, err
 		}
 	}
 	v.Detail = visit.Detail{
 		VisitID:  v.ID,
-		Name:     name.String,
-		Company:  company.String,
-		Email:    email.String,
-		Host:     host.String,
-		Purpose:  purpose.String,
-		USPerson: us.Int64 == 1,
+		Name:     c.name.String,
+		Company:  c.company.String,
+		Email:    c.email.String,
+		Host:     c.host.String,
+		Purpose:  c.purpose.String,
+		USPerson: c.us.Int64 == 1,
 	}
 	return v, nil
 }
@@ -699,8 +707,9 @@ func (s *Store) EachVisit(ctx context.Context, f Filter, fn func(Visit) error) e
 		return err
 	}
 	defer rows.Close()
+	var row visitRow
 	for rows.Next() {
-		v, err := scanVisit(rows)
+		v, err := row.read(rows)
 		if err != nil {
 			return err
 		}
