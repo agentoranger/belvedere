@@ -50,12 +50,14 @@ stamp() {
   date -u -d "@$(($(date +%s) + $1 * 86400))" +%Y%m%d%H%M%SZ
 }
 
-# proxies ADDRESS: the lab's two module proxies, as folders of files that
-# the driver serves at ADDRESS, and the seed file that names the first.
+# proxies ADDRESS PREVIOUS: the lab's two module proxies, as folders of
+# files that the driver serves at ADDRESS, and the seed file that names the
+# first.
 #
 # proxy holds every file that a kiosk's update run asks a proxy for, as the
-# real proxy has them now, and lists that name no other version: a module's
-# newest release is the same for the whole run.
+# real proxy has them now, and lists that name nothing newer: a module's
+# newest release is the same for the whole run. The release in PREVIOUS
+# asks for its own modules, which a module update since then left behind.
 #
 # newer holds four releases of rsc.io/qr that nobody published, for the
 # one kiosk that asks it before the other (the updates story). Each is the
@@ -65,17 +67,20 @@ stamp() {
 # first three are in $lab/state/go.sum for the lab's releases, as a real
 # release is in Go's checksum database. Nothing vouches for the fourth.
 proxies() {
-  mkdir "$lab/newest"
-  tar -C /src --exclude=./vendor -cf - . | tar -xf - -C "$lab/newest"
   # The two questions of the update run: the release's own modules, then
   # the newest. Go's module cache keeps each answer as the proxy gave it.
-  (cd "$lab/newest" && export GOFLAGS=-mod=mod GOMODCACHE="$lab/mod" &&
-    go list -deps ./cmd/visitor && go get -u ./cmd/visitor) >"$lab/proxies.log" 2>&1 || {
-    cat "$lab/proxies.log"
-    return 1
-  }
+  for tree in "$2" /src; do
+    mkdir "$lab/newest"
+    tar -C "$tree" --exclude=./vendor -cf - . | tar -xf - -C "$lab/newest"
+    (cd "$lab/newest" && export GOFLAGS=-mod=mod GOMODCACHE="$lab/mod" &&
+      go list -deps ./cmd/visitor && go get -u ./cmd/visitor) >"$lab/proxies.log" 2>&1 || {
+      cat "$lab/proxies.log"
+      return 1
+    }
+    rm -rf "$lab/newest"
+  done
   mv "$lab/mod/cache/download" "$lab/proxy"
-  rm -rf "$lab/newest" "$lab/mod"
+  rm -rf "$lab/mod"
   # A list names releases only, never a version made from a commit's time
   # and hash.
   find "$lab/proxy" -name '@v' -type d | while read -r folder; do
@@ -130,7 +135,7 @@ prepare)
   mkdir -p "$lab/pki" "$lab/seed" "$lab/state"
   # The driver is built once and plays every part.
   go build -o "$lab/driver" ./scripts/lab/driver
-  proxies "$2"
+  proxies "$2" "$3"
 
   openssl req -quiet -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3 \
     -subj '/CN=visitor-kiosk lab authority' -addext 'basicConstraints=critical,CA:TRUE' \
