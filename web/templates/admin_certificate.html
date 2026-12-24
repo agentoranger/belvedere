@@ -16,8 +16,7 @@
   <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
   <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
   <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable{{else}}Unavailable. Requires the issuer and an OCSP responder.{{end}}</dd>
-  {{/* Four lines of eight bytes beside Copy, which takes them as one. */ -}}
-  <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint"><span>{{slice .Fingerprint 0 24}}</span><span>{{slice .Fingerprint 24 48}}</span><span>{{slice .Fingerprint 48 72}}</span><span>{{slice .Fingerprint 72}}</span></code> {{template "copy" "fingerprint"}}</dd>
+  <dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
 </dl>
 {{else}}
 <p class="note">The active certificate is displayed here within one minute.</p>
@@ -118,7 +117,7 @@ stay in the page, so a choice needs no script. */}}
     </div>{{end}}
   </div>
   <div class="span stack">
-    {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</label>
+    {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
     {{else}}<p class="note">The CA's subscriber agreement is shown here after the first test.</p>{{end}}
     <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
     <div class="actions">

@@ -19,7 +19,7 @@
     <dt>FIPS 140-3 support</dt><dd>{{if .Unavailable}}Unavailable{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
     <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
     {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}
-    <dt>SHA-256 fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>{{end}}
+    <dt>SHA-256 fingerprint</dt><dd><code class="print" id="fingerprint">{{.Print}}</code> {{template "copy" "fingerprint"}}</dd>{{end}}
   </dl>
   </section>
 
@@ -49,7 +49,7 @@
   </fieldset>
   <fieldset>
     <legend>Timeouts</legend>
-    <label>Request headers <select name="header_timeout">{{range .Headers}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label>Request headers <select name="header_timeout" aria-describedby="timeouts-hint">{{range .Headers}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <label>Idle connections <select name="idle_timeout" aria-describedby="timeouts-hint">{{range .Idles}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <p class="note" id="timeouts-hint">Uploads and downloads keep their own limits.</p>
   </fieldset>

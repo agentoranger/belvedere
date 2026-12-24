@@ -635,7 +635,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		}
 		b.Click(`[data-copy="fingerprint"]`)
 		b.Wait("the Copy button to say "+want, `document.querySelector('[data-copy="fingerprint"] span').textContent === '`+want+`'`, 5*time.Second)
-		if setting == "granted" && b.Do(`navigator.clipboard.readText()`) != strings.Repeat("C5", 32) {
+		if setting == "granted" && b.Do(`navigator.clipboard.readText()`) != "C5"+strings.Repeat(":C5", 31) {
 			t.Errorf("the clipboard holds %v, want the whole fingerprint", b.Do(`navigator.clipboard.readText()`))
 		}
 		b.Wait("the Copy button to say Copy again", `document.querySelector('[data-copy="fingerprint"] span').textContent === 'Copy'`, 5*time.Second)

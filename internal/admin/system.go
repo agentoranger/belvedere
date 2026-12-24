@@ -124,7 +124,10 @@ func timeouts(list []int, on int, standard string) []numberChoice {
 	for i, n := range list {
 		out[i] = numberChoice{Value: n, On: n == on, Label: standard}
 		if n != 0 {
-			out[i].Label = (time.Duration(n) * time.Second).String()
+			out[i].Label = counted(n, "second")
+			if n%60 == 0 {
+				out[i].Label = minutesWords(n / 60)
+			}
 		}
 	}
 	return out
@@ -134,6 +137,21 @@ func timeouts(list []int, on int, standard string) []numberChoice {
 type verified struct {
 	system.Verification
 	When string
+	// Print is the fingerprint as the TLS Certificate page writes it.
+	Print string
+}
+
+// pairs writes a fingerprint's digits in pairs with colons between, the
+// form a certificate's own description has.
+func pairs(digits string) string {
+	var b strings.Builder
+	for i := 0; i < len(digits); i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		b.WriteString(digits[i:min(i+2, len(digits))])
+	}
+	return b.String()
 }
 
 // webData builds the page for the stored settings or the ones a form sent.
@@ -174,7 +192,7 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		}
 	}
 	if v := reported.Verified; v != nil {
-		page.Verified = &verified{Verification: *v, When: h.when(r, v.At)}
+		page.Verified = &verified{Verification: *v, When: h.when(r, v.At), Print: pairs(v.Fingerprint)}
 	}
 	return page
 }

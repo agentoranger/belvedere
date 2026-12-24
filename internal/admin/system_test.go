@@ -105,6 +105,9 @@ func TestWebServerPage(t *testing.T) {
 	for _, want := range []string{
 		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1" data-off=`,
 		`name="compress" value="zstd" checked`, `<dt>Current</dt><dd><code>visitor.example.com</code></dd>`, "Status is not available yet",
+		// A timeout reads in seconds below a minute and in minutes from there.
+		`<option value="0" selected>Caddy default (1 minute)</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option>`,
+		`<option value="30">30 seconds</option><option value="120">2 minutes</option><option value="300">5 minutes</option>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -259,7 +262,7 @@ func TestCertificatePage(t *testing.T) {
 	}
 	f.rootAnswers("", served)
 	body := f.request("GET", certificatePath, session, nil).Body.String()
-	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "Does not cover <code>visitor.example.com</code>", "days remaining</span>", `<code id="fingerprint"><span>`,
+	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "Does not cover <code>visitor.example.com</code>", "days remaining</span>", `<code class="print" id="fingerprint">`,
 		`<dt>Renew by</dt>`, `name="source" value="import" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -887,8 +890,8 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 	for verified, wants := range map[*system.Verification][]string{
 		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", `<dt>Result</dt><dd><span class="pass">`, "Passed</span> &middot; 14 handshakes</dd>",
 			`<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`,
-			`<dt>SHA-256 fingerprint</dt><dd><code id="fingerprint">C599</code> <button type="button" data-copy="fingerprint">`},
-		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code id="fingerprint">C599</code>`},
+			`<dt>SHA-256 fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
+		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code class="print" id="fingerprint">C5:99</code>`},
 	} {
 		f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Verified: verified}})
 		body := f.request("GET", "/admin/web", session, nil).Body.String()

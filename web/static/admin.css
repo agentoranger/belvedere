@@ -385,9 +385,11 @@ main,
 }
 
 /* A SHA-256 fingerprint in four lines of eight bytes, so that its Copy
-   button fits beside it in a card that shares a laptop window. */
-#fingerprint:has(> span) {
+   button fits beside it in a card that shares a laptop window. A grid's
+   baseline is its first line's, where the term and the button stand. */
+.print {
   display: inline-grid;
+  inline-size: 24.5ch;
 }
 
 /* What applies to one choice shows only while it is chosen: the lockout
