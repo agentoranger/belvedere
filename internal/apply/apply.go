@@ -429,15 +429,17 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// what is then parsed.
 	offer, unfit := handed(data, filepath.Join(system.Folder, system.Offered))
 	offered := !errors.Is(unfit, fs.ErrNotExist) && st.Serial != request.Serial && system.Announced(offer) != request.Serial+1
-	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
-		// Nothing is requested and nothing was generated here, so no
-		// problem remains.
-		st.Problem = ""
-		return
-	}
 	// A count that started again forgets the retry of the earlier count.
 	if st.Retried > request.Serial {
 		st.Retried = 0
+	}
+	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
+		// Nothing is requested and nothing was generated here, so no
+		// problem remains. The missing request is answered all the same: the
+		// count of the one that follows starts again, and a certificate
+		// offered with a serial of the earlier count would be left unread.
+		st.Problem, st.Serial = "", request.Serial
+		return
 	}
 	// State without Active: a configuration generated here for a request
 	// answered without a problem is that request's.

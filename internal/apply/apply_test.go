@@ -530,6 +530,38 @@ func TestRemovedRequestLeavesNoProblemOfARefusedCertificate(t *testing.T) {
 	}
 }
 
+// A request file that was removed starts its count again, so the request
+// that follows may bear a serial this state answered before. A certificate
+// offered with it is still new: left alone, its key would wait in the
+// service's folder and the status would report nothing wrong.
+func TestCertificateOfferedAfterARemovedRequestIsInstalled(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	if err := b.desk.SaveUpdates(system.Updates{Hour: 2, Days: []string{"sat"}}); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon)
+	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(time.Minute))
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.desk.Offer(bundle); err != nil {
+		t.Fatal(err)
+	}
+	certificate, key, _ := bundle.PEM()
+	b.run(noon.Add(2 * time.Minute))
+	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) {
+		t.Error("the certificate offered with the first request of a new count was not installed")
+	}
+	if b.read(filepath.Join(b.paths.Data, system.Folder, system.Offered)) != "" {
+		t.Error("the offered file with the key is still in the service's folder")
+	}
+}
+
 func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
