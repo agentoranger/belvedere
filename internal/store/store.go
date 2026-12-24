@@ -42,7 +42,8 @@ type Store struct {
 	// dir holds the database; every file beside it is opened through dir so
 	// that no name can resolve outside it.
 	dir *os.Root
-	// staging is held while a restore or a reset is being staged.
+	// staging is held while a restore or a reset is being staged, and while
+	// the tuning is saved: two writers of one file would share its new copy.
 	staging sync.Mutex
 	// sweeping guards what the two per-minute jobs cache to stay cheap:
 	// swept, how far each site was scanned for the midnight close;

@@ -108,6 +108,8 @@ func (s *Store) SaveTuning(tuning Tuning) error {
 	if err != nil {
 		return err
 	}
+	s.staging.Lock()
+	defer s.staging.Unlock()
 	return atomicfile.Write(s.dir, tuningFile, append(text, '\n'))
 }
 
