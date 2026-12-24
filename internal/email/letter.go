@@ -15,12 +15,12 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // Look is the sender's branding for a message.
@@ -78,8 +78,6 @@ func Test() Letter {
 // message color it is neither pure white nor pure black, so the message stays
 // readable in a client that inverts colors for dark mode.
 const defaultAccent = "#15364F"
-
-var color = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
 // Conditional comments for classic Outlook (Word's engine), the only client
 // that reads them: they set the pixel density and a fixed-width table, as
@@ -174,7 +172,7 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 	if look.Organization = line(look.Organization); look.Organization == "" {
 		look.Organization = brand.Name
 	}
-	if !color.MatchString(look.Accent) {
+	if !web.ValidColor(look.Accent) {
 		look.Accent = defaultAccent
 	}
 	letter.Subject = line(letter.Subject)
