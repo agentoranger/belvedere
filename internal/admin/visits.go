@@ -98,11 +98,15 @@ type visitsPage struct {
 	Rows   []visitRow
 	More   bool   // more visits match than the page lists
 	Export string // set only when the search is valid
+	// Unassigned is true for a Host no site is assigned to, whose empty
+	// list would read as an empty log.
+	Unassigned bool
 }
 
 func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User) {
 	s, f, err := h.filter(r, user, h.settings.Get())
 	page := visitsPage{Search: s, Sites: h.sitesOf(user)}
+	page.Unassigned = !user.Administrator() && len(page.Sites) == 0
 	if err != nil {
 		h.reject(w, r, user, page, "Invalid search: "+err.Error()+".")
 		return

@@ -141,6 +141,13 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 		!strings.Contains(page.Body.String(), "No sites are assigned to your account.") || strings.Contains(page.Body.String(), "No sites configured.") {
 		t.Errorf("GET /admin/expected as a Host without a site: status %d, body %s; want 200, no registration form, \"No sites are assigned to your account.\" and not \"No sites configured.\"", page.Code, page.Body)
 	}
+	// The Visits page says the same in place of a search that finds nothing,
+	// and only to that Host.
+	for user, told := range map[string]bool{"nowhere": true, "here": false} {
+		if page := f.request("GET", "/admin/visits", f.as(user), nil).Body.String(); strings.Contains(page, "No sites are assigned to your account.") != told || strings.Contains(page, `name="q"`) == told {
+			t.Errorf("GET /admin/visits as the Host %s: \"No sites are assigned to your account.\" in place of the search must be %v:\n%s", user, told, page)
+		}
+	}
 
 	w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(0), "  Ada   Lovelace "))
 	list := expected()

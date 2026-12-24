@@ -1,4 +1,7 @@
 {{define "content"}}
+{{if .Unassigned}}
+<section class="card"><p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p></section>
+{{else}}
 <section class="card">
 <form method="get" action="/admin/visits" class="filters">
   <label>Start date <input type="date" name="from" value="{{.Search.From}}"></label>
@@ -40,5 +43,6 @@
 </section>
 {{else if .Export}}
 <section class="card"><p class="note">No matching visits.</p></section>
+{{end}}
 {{end}}
 {{end}}
