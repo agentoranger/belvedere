@@ -51,12 +51,12 @@
   <fieldset>
     <legend>SSH</legend>
     <div class="fields">
-      <label>Hostname <input name="ssh_host" maxlength="255" spellcheck="false" value="{{.Settings.SSHHost}}"></label>
-      <label>Port (optional) <input name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="{{.Settings.SSHPort}}"></label>
-      <label>Folder (optional) <input name="ssh_folder" maxlength="255" spellcheck="false" value="{{.Settings.SSHFolder}}"></label>
-      <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" value="{{.Settings.SSHUser}}"></label>
+      <label>Hostname <input name="ssh_host" maxlength="253" spellcheck="false" autocomplete="off" value="{{.Settings.SSHHost}}"></label>
+      <label>Port (optional) <input name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="{{.Settings.SSHPort}}" aria-describedby="ssh_port-hint"></label>
+      <label>Folder (optional) <input name="ssh_folder" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SSHFolder}}"></label>
+      <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SSHUser}}"></label>
     </div>
-    <p class="note">Default port: 22.</p>
+    <p class="note" id="ssh_port-hint">Default port: 22.</p>
     {{if .PublicKey}}
     <p class="note">Key authentication, no password. Add this public key to the authorized keys of the user on the target:</p>
     <p><code id="key">{{.PublicKey}}</code> {{template "copy" "key"}}</p>
@@ -76,14 +76,15 @@
   <fieldset>
     <legend>SMB</legend>
     <div class="fields">
-      <label>Server <input name="smb_server" maxlength="255" spellcheck="false" value="{{.Settings.SMBServer}}"></label>
-      <label>Share <input name="smb_share" maxlength="255" spellcheck="false" value="{{.Settings.SMBShare}}"></label>
-      <label>Folder (optional) <input name="smb_folder" maxlength="255" spellcheck="false" value="{{.Settings.SMBFolder}}"></label>
-      <label>Username <input name="smb_user" maxlength="255" spellcheck="false" value="{{.Settings.SMBUser}}"></label>
-      <label>Domain (optional) <input name="smb_domain" maxlength="255" spellcheck="false" value="{{.Settings.SMBDomain}}"></label>
-      <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"></label>
+      <label>Server <input name="smb_server" maxlength="253" spellcheck="false" autocomplete="off" value="{{.Settings.SMBServer}}"></label>
+      <label>Share <input name="smb_share" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBShare}}"></label>
+      <label>Folder (optional) <input name="smb_folder" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBFolder}}"></label>
+      <label>Username <input name="smb_user" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBUser}}"></label>
+      <label>Domain (optional) <input name="smb_domain" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBDomain}}"></label>
+      <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"{{if .HasPassword}} aria-describedby="smb_password-hint"{{end}}></label>
     </div>
-    {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it. A new server requires it again.</p>{{end}}
+    {{if .HasPassword}}<p class="note" id="smb_password-hint">A password is saved. Leave blank to keep it.</p>
+    <p class="note">A new server requires it again.</p>{{end}}
     <p class="note">The password is write-only and is not displayed after it is saved. Connections require SMB 3 or later and are encrypted.</p>
   </fieldset>
 
@@ -107,7 +108,8 @@
 </ul>
 <form method="post" action="/admin/backup/restore" enctype="multipart/form-data" class="stack">
   <label><span>Type <code>{{.Host}}</code> to confirm</span> <input name="confirm" required pattern="{{.HostPattern}}" autocomplete="off" spellcheck="false"></label>
-  <label>Snapshot file <input type="file" name="file" required></label>
+  <label>Snapshot file <input type="file" name="file" required accept=".db" aria-describedby="file-hint"></label>
+  <p class="note" id="file-hint">Maximum {{.Limit}}.</p>
   <button class="primary danger">{{icon "upload"}}<span>Restore database</span></button>
 </form>
 </section>

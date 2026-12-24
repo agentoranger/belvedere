@@ -57,6 +57,8 @@ type backupPage struct {
 	// it as a pattern the browser validates the field against.
 	Host        string
 	HostPattern string
+	// Limit is the largest snapshot a restore takes.
+	Limit string
 }
 
 var destinationWords = map[string]string{
@@ -67,6 +69,7 @@ var destinationWords = map[string]string{
 
 func (h *Handler) backupData(r *http.Request) backupPage {
 	page := backupPage{
+		Limit:       megabytes(maxUpload),
 		Settings:    h.backup.Settings(),
 		Zone:        h.settings.Get().Zone().String(),
 		HasPassword: h.backup.HasPassword(),
