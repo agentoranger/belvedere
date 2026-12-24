@@ -91,7 +91,7 @@ func (s *Store) Head(ctx context.Context) (Head, error) {
 // appendEvent links an event to the end of the chain inside the caller's
 // transaction. Every event is written through it; the single write
 // connection keeps two appends from interleaving.
-func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) (visit.Event, error) {
+func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) error {
 	return (&chainEnd{tx: tx}).append(ctx, ev)
 }
 
@@ -105,11 +105,11 @@ type chainEnd struct {
 	read bool
 }
 
-func (c *chainEnd) append(ctx context.Context, ev visit.Event) (visit.Event, error) {
+func (c *chainEnd) append(ctx context.Context, ev visit.Event) error {
 	if !c.read {
 		head, err := headIn(ctx, c.tx)
 		if err != nil {
-			return visit.Event{}, err
+			return err
 		}
 		c.head, c.read = head, true
 	}
@@ -122,10 +122,10 @@ func (c *chainEnd) append(ctx context.Context, ev visit.Event) (visit.Event, err
 		formatTime(ev.At), intOrNull(ev.NDAVersion), textOrNull(ev.DetailDigest),
 		textOrNull(ev.ReplacedHead), ev.PrevHash, ev.RowHash)
 	if err != nil {
-		return visit.Event{}, fmt.Errorf("append %s event: %w", ev.Type, err)
+		return fmt.Errorf("append %s event: %w", ev.Type, err)
 	}
 	c.head = Head{Seq: ev.Seq, Hash: ev.RowHash}
-	return ev, nil
+	return nil
 }
 
 // Report is the result of Verify.

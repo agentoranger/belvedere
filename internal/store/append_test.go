@@ -69,13 +69,13 @@ func TestACarriedHeadThatIsStaleFailsTheTransaction(t *testing.T) {
 	before := headOf(t, f.Store)
 	err := f.tx(ctx, func(tx *sql.Tx) error {
 		end := chainEnd{tx: tx}
-		if _, err := end.append(ctx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: f.nda.ID, DetailDigest: f.nda.SHA256}); err != nil {
+		if err := end.append(ctx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: f.nda.ID, DetailDigest: f.nda.SHA256}); err != nil {
 			return err
 		}
-		if _, err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: f.nda.ID, DetailDigest: f.nda.SHA256}); err != nil {
+		if err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: f.nda.ID, DetailDigest: f.nda.SHA256}); err != nil {
 			return err
 		}
-		_, err := end.append(ctx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: f.nda.ID, DetailDigest: f.nda.SHA256})
+		err := end.append(ctx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: f.nda.ID, DetailDigest: f.nda.SHA256})
 		return err
 	})
 	if err == nil || headOf(t, f.Store) != before {

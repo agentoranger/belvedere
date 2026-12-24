@@ -379,7 +379,7 @@ func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced
 			return err
 		}
 		if err != nil || lastKind != string(kind) || lastReplaced.String != replaced || replaced == visit.GenesisHash || replaced == "" {
-			if _, err := appendEvent(ctx, tx, visit.Event{Type: kind, At: now, ReplacedHead: replaced}); err != nil {
+			if err := appendEvent(ctx, tx, visit.Event{Type: kind, At: now, ReplacedHead: replaced}); err != nil {
 				return err
 			}
 		}

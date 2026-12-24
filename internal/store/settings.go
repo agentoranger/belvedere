@@ -79,7 +79,7 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 		}
 		end := chainEnd{tx: tx}
 		for _, id := range open {
-			if _, err := end.append(ctx, visit.Event{VisitID: id, Type: visit.AutoClose, Site: code, At: now}); err != nil {
+			if err := end.append(ctx, visit.Event{VisitID: id, Type: visit.AutoClose, Site: code, At: now}); err != nil {
 				return err
 			}
 		}

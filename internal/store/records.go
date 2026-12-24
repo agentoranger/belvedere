@@ -62,7 +62,7 @@ func (s *Store) PublishNDA(ctx context.Context, body, by string, now time.Time) 
 		if n.ID, err = result.LastInsertId(); err != nil {
 			return err
 		}
-		_, err = appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: now, NDAVersion: n.ID, DetailDigest: n.SHA256})
+		err = appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: now, NDAVersion: n.ID, DetailDigest: n.SHA256})
 		return err
 	})
 	if err != nil {
@@ -99,7 +99,7 @@ func (s *Store) RecordNDAs(ctx context.Context, now time.Time) (int, error) {
 		}
 		end := chainEnd{tx: tx}
 		for _, id := range slices.Sorted(maps.Keys(digests)) {
-			if _, err := end.append(ctx, visit.Event{Type: visit.Publish, At: now, NDAVersion: id, DetailDigest: digests[id]}); err != nil {
+			if err := end.append(ctx, visit.Event{Type: visit.Publish, At: now, NDAVersion: id, DetailDigest: digests[id]}); err != nil {
 				return err
 			}
 		}

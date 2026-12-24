@@ -105,7 +105,7 @@ func migratedDatabase(t *testing.T) string {
 			VALUES (?, ?, ?, ?, NULL, ?, ?, 1)`, first.VisitID, fmt.Sprintf("%x", first.Salt), first.Name, first.Company, first.Host, first.Purpose)
 	}
 	if err == nil {
-		_, err = appendEvent(ctx, tx, visit.Event{VisitID: first.VisitID, Type: visit.CheckIn, Site: "NYC", KioskID: 1,
+		err = appendEvent(ctx, tx, visit.Event{VisitID: first.VisitID, Type: visit.CheckIn, Site: "NYC", KioskID: 1,
 			At: t0.Add(-72 * time.Hour), NDAVersion: 1, DetailDigest: visit.DetailDigest(first)})
 	}
 	if err = errors.Join(err, tx.Commit(), db.Close()); err != nil {

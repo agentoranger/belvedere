@@ -104,7 +104,7 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 			d.Host, d.Purpose, d.USPerson); err != nil {
 			return fmt.Errorf("store visit details: %w", err)
 		}
-		_, err = appendEvent(ctx, tx, visit.Event{
+		err = appendEvent(ctx, tx, visit.Event{
 			VisitID:      d.VisitID,
 			Type:         visit.CheckIn,
 			Site:         k.Site,
@@ -216,7 +216,7 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 		if checkIn.Site != k.Site || checkIn.At.Before(since.Truncate(time.Second)) || !latest.Type.Opens() {
 			return ErrNotOpen
 		}
-		_, err = appendEvent(ctx, tx, visit.Event{
+		err = appendEvent(ctx, tx, visit.Event{
 			VisitID: id, Type: visit.CheckOut, Site: k.Site, KioskID: k.ID, At: now,
 		})
 		return err
@@ -237,7 +237,7 @@ func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.T
 		if latest.Type != visit.CheckOut || latest.KioskID != k.ID || now.Sub(latest.At) > UndoWindow {
 			return ErrUndo
 		}
-		_, err = appendEvent(ctx, tx, visit.Event{
+		err = appendEvent(ctx, tx, visit.Event{
 			VisitID: id, Type: visit.CheckOutUndone, Site: k.Site, KioskID: k.ID, At: now,
 		})
 		return err
@@ -259,7 +259,7 @@ func (s *Store) StaffCheckOut(ctx context.Context, id string, by User, now time.
 		if !latest.Type.Opens() {
 			return ErrNotOpen
 		}
-		_, err = appendEvent(ctx, tx, visit.Event{
+		err = appendEvent(ctx, tx, visit.Event{
 			VisitID: id, Type: visit.StaffCheckOut, Site: checkIn.Site, At: now,
 		})
 		return err
@@ -371,7 +371,7 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 			}
 			end := chainEnd{tx: tx}
 			for _, id := range ids {
-				if _, err := end.append(ctx, visit.Event{
+				if err := end.append(ctx, visit.Event{
 					VisitID: id, Type: visit.AutoClose, Site: site, At: now,
 				}); err != nil {
 					return err
@@ -508,7 +508,7 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 				if _, err := tx.ExecContext(ctx, "DELETE FROM visitor_detail WHERE visit_id = ?", v.id); err != nil {
 					return err
 				}
-				if _, err := end.append(ctx, visit.Event{
+				if err := end.append(ctx, visit.Event{
 					VisitID: v.id, Type: visit.Purge, Site: v.site, At: now,
 				}); err != nil {
 					return err

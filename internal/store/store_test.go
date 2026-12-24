@@ -666,10 +666,10 @@ func TestVerifyUsesFirstEventOfEachKind(t *testing.T) {
 		"DROP TRIGGER nda_version_no_update", "UPDATE nda_version SET body = 'Tell everyone.' WHERE id = 1",
 		"DROP INDEX event_check_in")
 	err := f.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: 1, DetailDigest: hashSecret("Tell everyone.")}); err != nil {
+		if err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: 1, DetailDigest: hashSecret("Tell everyone.")}); err != nil {
 			return err
 		}
-		_, err := appendEvent(ctx, tx, visit.Event{Type: visit.CheckIn, VisitID: storetest.VisitID(1), Site: "NYC", At: t0, NDAVersion: 1, DetailDigest: hashSecret("other details")})
+		err := appendEvent(ctx, tx, visit.Event{Type: visit.CheckIn, VisitID: storetest.VisitID(1), Site: "NYC", At: t0, NDAVersion: 1, DetailDigest: hashSecret("other details")})
 		return err
 	})
 	if err != nil {
