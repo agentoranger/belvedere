@@ -43,7 +43,7 @@
 </table>
 </div>
 {{with .Cut}}<p class="note">{{.}}</p>{{end}}
-<p class="actions"><a href="/admin/visits">View all visits</a></p>
+<p class="actions"><a class="button" href="/admin/visits" aria-label="View all visits">{{icon "visitor-log"}}<span>View all</span></a></p>
 {{else}}
 <p class="note">No visits or expected guests.</p>
 {{end}}
