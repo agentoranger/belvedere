@@ -2,6 +2,39 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.3 (2026-12-24)
+
+**A review of every page's layout and use: on the tablet a notice no longer covers the buttons and a full name finds its entry; on the staff pages nothing scrolls sideways in a laptop's window, and the list of pages shows where the reader is.** The update adds no migration.
+
+### Fixed
+
+- **Tablet:** A notice (a rejected field, a failed request, a new agreement text) stands above the screen. It lay over the buttons at the bottom of the window, where the on-screen keyboard also covers it.
+- **Tablet:** I agree is enabled as soon as the last line of the agreement is in view, and until then a line beside the guest's name says to scroll to the end. The button used to stay dimmed until the guest scrolled past the last line, with nothing to say so.
+- **Tablet:** In a list of more than twelve names, a guest who types the full name finds the entry. The search looked for the whole text in entries that read as a first name and an initial, and found nothing.
+- **Tablet:** An email address the server would refuse (one without a dot after the @) is refused in the form. It used to be refused after the guest had read the agreement and tapped I agree.
+- **Tablet:** A list of names stays as it is when an earlier, slower request for it fails late, and an answer that is no answer of the service (a network's sign-in page) shows the notice to try again. The first emptied the list; the second left the names unusable until the screen reset.
+- **Staff pages:** In a window 768 pixels high, the list of pages opens with the current page's entry in view. On the last nine pages the entry was below the window.
+- **Visits, Expected, Dashboard:** An email address or a purpose without a space breaks inside its card. It widened a visit's page to more than twice the window. A name, a company and a host wrap between their words, so the Registered Guests and Visits tables fit a window 1,366 pixels wide with their buttons in view.
+- **Printing:** A staff page prints in the light palette in every mode. In dark mode a visit's record was printed in pale ink.
+- **Screen readers:** An action that gives the same notice as the one before is announced again. A section the reader opened (Recovery instructions, Compile Options) stays open after an action on its page.
+- **High contrast:** With the system's forced colors, the chosen theme, the chosen mode and the chosen way to replace a certificate show as chosen, and a drop-down list shows its arrow.
+- **Users:** A Host with many sites no longer widens the table: the Sites button is cut with an ellipsis and the list opens as before. The buttons of a row that is being saved are dimmed.
+- **Kiosks:** A registration that is rejected keeps the label and the site that were entered.
+- **Buttons and fields:** A button that cannot be used no longer reacts to the pointer. A field left with a value its form refuses has a red border.
+
+### Changed
+
+- **Expected:** The table names who registered a guest under the host, and has no column for it.
+- **Visits:** A Host without a site reads that no site is assigned, in place of a search that finds nothing.
+- **Sites:** Remove is disabled for a site with a registered kiosk, which the server refuses to remove.
+- **Users:** The button that resets two-factor authentication is red, like the other actions that cannot be undone.
+- **Web Server:** The fingerprint is written as on the TLS Certificate page, in pairs separated by colons, and copied that way. A timeout reads 30 seconds or 2 minutes.
+- **Updates:** The next scheduled update is written in the format of every other time on the staff pages.
+- **Dashboard:** The three figures and the Site Summary have thousands separators.
+- **Backups:** The restore form says the largest file it takes and offers only `.db` files.
+- **Tablet:** The search box reads Type your first name. The names dim while a tap is answered.
+- **Development:** The check now proves in a browser, on every staff page at 1,366 by 768 pixels, that nothing scrolls sideways or reaches out of its card and that the current page's entry is in view; on the tablet, that every button and field is at least 48 pixels high on each screen.
+
 ## v0.28.2 (2026-12-24)
 
 **Fixes from a second review, cut across the whole code: a restore over an unreadable database no longer brings back a revoked tablet, and a fault in one notification no longer stops the service.** One behavior changes: removing the settings file to recover from a lockout starts the default update schedule the next night, not within the hour. The update adds no migration.
