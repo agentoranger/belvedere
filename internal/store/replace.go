@@ -351,6 +351,15 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 		return nil
 	})
 }
+// revokeTablets ends every enrollment in a restored snapshot. The database
+// it replaces could not be read, so nothing says which of them this
+// installation has revoked since the snapshot was taken.
+func (s *Store) revokeTablets(ctx context.Context, now time.Time) error {
+	_, err := s.write.ExecContext(ctx, `UPDATE kiosk SET revoked_at = COALESCE(revoked_at, ?),
+		token_hash = NULL, code_hash = NULL, code_expires_at = NULL, device_key = NULL`, formatTime(now))
+	return err
+}
+
 
 // markReplaced writes a replacing database's first event, a restore or
 // reset naming the replaced chain's head, so the chain shows where the
@@ -549,7 +558,12 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 	if err != nil {
 		return nil, err
 	}
-	if err = fresh.keepTablets(ctx, tablets); err == nil {
+	if result.Unread != nil && staged.Kind == visit.Restore {
+		err = fresh.revokeTablets(ctx, now)
+	} else {
+		err = fresh.keepTablets(ctx, tablets)
+	}
+	if err == nil {
 		result.Head, err = fresh.markReplaced(ctx, staged.Kind, result.Replaced.Hash, now)
 	}
 	if err = errors.Join(err, fresh.Close()); err != nil {

@@ -365,6 +365,13 @@ func TestRestoreReplacesUnreadableDatabase(t *testing.T) {
 	if kept, err := os.ReadFile(s.sibling(beforeRestore)); err != nil || !bytes.Equal(kept, damaged) {
 		t.Errorf("the safety copy: %q, error %v, want the bytes of the damaged file", kept, err)
 	}
+	// Whether the snapshot's tablet was revoked since, nothing can say.
+	if _, err := s.KioskByToken(ctx, f.token); !errors.Is(err, ErrNotFound) {
+		t.Errorf("KioskByToken for the snapshot's tablet after a restore over an unreadable database: error %v, want ErrNotFound", err)
+	}
+	if list, err := s.Kiosks(ctx); err != nil || len(list) != 1 || !list[0].RevokedAt.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the tablets after it: %+v, error %v; want the snapshot's one, revoked at the restore", list, err)
+	}
 }
 
 func TestReset(t *testing.T) {
