@@ -51,7 +51,9 @@ func (h *Handler) fresh(challenge string, now time.Time) bool {
 
 // reenroll exchanges a signature made with a tablet's key for a new cookie.
 // The body is the public key, the signature and the challenge. Both are
-// checked before any database query, so the route has no rate limit.
+// checked before any database query, and a key that no kiosk enrolled then
+// costs one read by a unique index, as an unknown cookie does, so the route
+// has no rate limit.
 //
 // An unknown key gets 404, and the browser makes a new key for its next
 // enrollment. A kiosk whose site is not configured gets 409 and no cookie
