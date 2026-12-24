@@ -863,6 +863,25 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	}
 }
 
+// A lookup refused with 401 or 403 is that of a registration without the
+// permission or the site's grant. For both the page must say what to grant:
+// the bare status of any other refusal would leave the reader to guess.
+func TestListRefusedForLackOfAccessSaysWhatToGrant(t *testing.T) {
+	t.Parallel()
+	const grant = " The app registration requires the Sites.Selected permission with admin consent, and a write grant on this site."
+	for status, want := range map[int]string{
+		http.StatusUnauthorized: "SharePoint: Access denied (401 Some_Code)." + grant,
+		http.StatusForbidden:    "SharePoint: Access denied (403 Some_Code)." + grant,
+		http.StatusBadRequest:   "SharePoint: Microsoft Graph returned 400 Some_Code.",
+		http.StatusConflict:     "SharePoint: Microsoft Graph returned 409 Some_Code.",
+	} {
+		err := unfound(&m365.Refused{Status: status, Code: "Some_Code", Detail: "Some words."})
+		if problem, is := errors.AsType[web.Problem](err); !is || string(problem) != want {
+			t.Errorf("the reason for the page when Microsoft Graph refuses the list's lookup with the status %d: %v, want the Problem %q", status, err, want)
+		}
+	}
+}
+
 func TestFollowCopiesAtMostTwoHundredChangesPerRun(t *testing.T) {
 	t.Parallel()
 	f := listed(t, true)

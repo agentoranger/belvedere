@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -676,6 +677,108 @@ func TestLineWriteDeadline(t *testing.T) {
 		if conn.by.Before(earliest) || conn.by.After(latest) {
 			t.Errorf("writing a line with %s: write deadline %v, want from %v to %v", name, conn.by, earliest, latest)
 		}
+	}
+}
+
+// A connection that has lasted five seconds took its lines and ended the
+// outage before it, whether or not anything read the state since. When it
+// fails, a new outage begins and no line goes again. A younger one continues
+// the outage it was made in, and its lines go again.
+func TestFailureOfAStableConnectionBeginsANewOutage(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		lasted time.Duration
+		stable bool
+	}{
+		{brief - time.Nanosecond, false},
+		{brief, true},
+	} {
+		at := &clock{now: time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)}
+		f := NewForwarder("belvedere", at.Now)
+		f.Set(Syslog{Way: TCP, Host: "logs.example.com", Port: 514})
+		f.mu.Lock()
+		turn := f.turn
+		f.mu.Unlock()
+		// An outage, then a connection as the sender records one, which
+		// carries a line.
+		f.failed(turn, errEnded)
+		began := at.Now()
+		at.add(time.Minute)
+		f.mu.Lock()
+		f.connected, f.up = true, at.Now()
+		f.mu.Unlock()
+		if _, err := f.Write([]byte("a line\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.drain(&deadlined{}, turn); err != nil {
+			t.Fatal(err)
+		}
+		at.add(tt.lasted)
+		f.failed(turn, errors.New("write: broken pipe"))
+		since, waiting := began, 1
+		if tt.stable {
+			since, waiting = at.Now(), 0
+		}
+		if status := f.Status(); status.Connected || !status.Away.Equal(since) || status.Waiting != waiting || status.Fault != "write: broken pipe" {
+			t.Errorf("status after a connection failed that had lasted %v and carried one line: %+v; want not connected, an outage since %v, %d lines waiting and the fault of the failed write", tt.lasted, status, since, waiting)
+		}
+	}
+}
+
+// The lines kept for a young connection fill the queue at most. Brought back
+// when it fails, they push no line out, and none is counted as lost.
+func TestLinesOfAYoungConnectionFitTheQueue(t *testing.T) {
+	t.Parallel()
+	f := NewForwarder("belvedere", nil)
+	f.Set(Syslog{Way: TCP, Host: "logs.example.com", Port: 514})
+	f.mu.Lock()
+	turn := f.turn
+	f.mu.Unlock()
+	// A full queue is sent, then one more line.
+	for _, lines := range []int{Waiting, 1} {
+		for range lines {
+			if _, err := f.Write([]byte("a line\n")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.drain(&deadlined{}, turn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.failed(turn, errEnded)
+	if status := f.Status(); status.Waiting != Waiting || status.Lost != 0 {
+		t.Errorf("status after a young connection failed that had carried %d lines: %d waiting and %d lost, want %d waiting and none lost", Waiting+1, status.Waiting, status.Lost, Waiting)
+	}
+}
+
+// broken is a connection that takes a deadline and fails every write, as one
+// that the collector has reset.
+type broken struct {
+	net.Conn
+}
+
+func (broken) SetWriteDeadline(time.Time) error {
+	return nil
+}
+
+func (broken) Write([]byte) (int, error) {
+	return 0, io.ErrClosedPipe
+}
+
+// A line counts as sent only once it was written. One whose write failed
+// stays in the queue, for the next connection.
+func TestLineWhoseWriteFailedStaysQueued(t *testing.T) {
+	t.Parallel()
+	f := NewForwarder("belvedere", nil)
+	f.Set(Syslog{Way: TCP, Host: "logs.example.com", Port: 514})
+	f.mu.Lock()
+	turn := f.turn
+	f.mu.Unlock()
+	if _, err := f.Write([]byte("a line\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.drain(broken{}, turn); !errors.Is(err, io.ErrClosedPipe) || f.Status().Waiting != 1 {
+		t.Errorf("sending the queue on a connection that fails the write: error %v, %d lines waiting; want the error of the write and the line still waiting", err, f.Status().Waiting)
 	}
 }
 

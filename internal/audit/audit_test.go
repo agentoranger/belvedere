@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
@@ -144,6 +145,46 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 	want.Syslog.Way = Off
 	if err := again.Save(t.Context(), want); err != nil || again.Forwarding().On || again.Settings().Syslog.Host != "logs.example.com" {
 		t.Errorf("after turning forwarding off: settings %+v, error %v; want forwarding off and the hostname kept", again.Settings(), err)
+	}
+}
+
+// A value exactly at a limit is valid and is stored. The first one beyond it
+// is refused with the message for that limit, not as a malformed value.
+func TestSaveAcceptsSettingsUpToTheirLimits(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t, t.TempDir())
+	const port = "Syslog: Port must be between 1 and 65535."
+	// A hostname in labels of 63 characters.
+	host := func(n int) string {
+		return strings.Repeat(strings.Repeat("a", 63)+".", n/64) + strings.Repeat("a", n%64)
+	}
+	site := func(n int) string { return "https://" + strings.Repeat("s", n-len("https://")) }
+	for _, tt := range []struct {
+		what, want string
+		to         Settings
+	}{
+		{"a hostname of 253 characters", "", Settings{Syslog: Syslog{Way: TCP, Host: host(253), Port: 514}}},
+		{"a hostname of 254 characters", "Syslog: Hostname is too long.", Settings{Syslog: Syslog{Way: TCP, Host: host(254), Port: 514}}},
+		{"CA text of exactly the largest size, while forwarding is off", "", Settings{Syslog: Syslog{CA: strings.Repeat("x", certs.MaxCA)}}},
+		{"CA text one character over the largest size, while forwarding is off", "Syslog: CA certificate is too large.", Settings{Syslog: Syslog{CA: strings.Repeat("x", certs.MaxCA+1)}}},
+		{"port 1", "", Settings{Syslog: Syslog{Way: UDP, Host: "logs.example.com", Port: 1}}},
+		{"port 65535", "", Settings{Syslog: Syslog{Way: UDP, Host: "logs.example.com", Port: 65535}}},
+		{"port 65536", port, Settings{Syslog: Syslog{Way: UDP, Host: "logs.example.com", Port: 65536}}},
+		{"a port below 1", port, Settings{Syslog: Syslog{Way: UDP, Host: "logs.example.com", Port: -1}}},
+		{"a site URL of 400 characters, while the visitor log is off", "", Settings{SharePoint: SharePoint{Site: site(400)}}},
+		{"a site URL of 401 characters, while the visitor log is off", "SharePoint: Site URL is too long.", Settings{SharePoint: SharePoint{Site: site(401)}}},
+		{"a list name of 255 characters, while the visitor log is off", "", Settings{SharePoint: SharePoint{List: strings.Repeat("l", 255)}}},
+		{"a list name of 256 characters, while the visitor log is off", "SharePoint: List name is too long.", Settings{SharePoint: SharePoint{List: strings.Repeat("l", 256)}}},
+	} {
+		was := s.Settings()
+		err := s.Save(t.Context(), tt.to)
+		problem, _ := errors.AsType[web.Problem](err)
+		switch {
+		case tt.want == "" && (err != nil || s.Settings() != tt.to):
+			t.Errorf("saving %s: error %v, stored as entered %v; want no error and the settings stored", tt.what, err, s.Settings() == tt.to)
+		case tt.want != "" && (string(problem) != tt.want || s.Settings() != was):
+			t.Errorf("saving %s: error %v, stored settings unchanged %v; want the Problem %q and nothing stored", tt.what, err, s.Settings() == was, tt.want)
+		}
 	}
 }
 

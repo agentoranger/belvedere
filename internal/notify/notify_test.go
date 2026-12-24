@@ -894,6 +894,31 @@ func TestInterruptedSendIsNoFailure(t *testing.T) {
 	}
 }
 
+// A channel turned off while a message was on its way owes nothing. A send
+// that failed meanwhile raises no alert, which would stand over a channel
+// that is off, and logs no failure.
+func TestSendThatFailsAsItsChannelIsTurnedOffIsNoFailure(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.deliver()
+	f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat})
+	f.server.RefuseAll("554 5.7.1 Relaying denied")
+	send := f.service.byMail.send
+	var refused error
+	f.service.byMail.send = func(ctx context.Context, to string, n notice) error {
+		refused = send(ctx, to, n)
+		// An Administrator saves the Notifications page with email off.
+		if err := f.mail.Save(email.Settings{}, ""); err != nil {
+			t.Error(err)
+		}
+		return refused
+	}
+	f.deliver()
+	if refused == nil || len(f.alerts.List()) != 0 || f.failures() != 0 {
+		t.Errorf("after email was turned off during a send that the server refused: the send's error %v, alerts %v, failures logged %d; want the refusal, no alert and none logged", refused, f.alerts.List(), f.failures())
+	}
+}
+
 // A panic while one channel delivers is that delivery's failure: the service
 // goes on, and the message goes out once the fault is gone.
 func TestPanicInADeliveryFailsOnlyTheDelivery(t *testing.T) {

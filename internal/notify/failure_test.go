@@ -46,3 +46,30 @@ func TestTeamsRejectionChangesNothingWhenTheListCannotBeRead(t *testing.T) {
 		t.Errorf("Missed after the rejection was repeated with a database that works: %d, want 2", missed)
 	}
 }
+
+// The scheduler logs a delivery's error, and a restore reports that of
+// clearing the positions. A record that cannot be read is such an error:
+// taken for one that holds nothing, the alert email would stay unsent, or a
+// restored alert list would stand as the current one, and nobody would know.
+func TestRecordThatCannotBeReadFailsTheSkipAndTheAlertEmail(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	db, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), store.OpenWith)
+	options := f.options
+	options.Store = db
+	service, err := New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("disk I/O error")
+	for name, run := range map[string]func() error{
+		"Skip":                         func() error { return service.Skip(ctx) },
+		"the check for an alert email": func() error { return service.tell(ctx, service.byMail, true, it) },
+	} {
+		faults.Fail("SELECT value FROM setting WHERE key = ?", 0, broken)
+		if err := run(); !errors.Is(err, broken) {
+			t.Errorf("%s while the stored alert list cannot be read: error %v, want the error of the failed read", name, err)
+		}
+	}
+}

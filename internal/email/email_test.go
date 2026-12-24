@@ -16,20 +16,24 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/mail"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/smtptest"
+	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 	frontend "github.com/agentoranger/belvedere/web"
 )
@@ -448,6 +452,34 @@ func TestLogoIsWrappedAtLineLength(t *testing.T) {
 	}
 }
 
+// A text part holds all of its text, also a last line that no line break
+// ends: a layout that ends that way must not lose the line.
+func TestTextPartKeepsALastLineWithoutALineBreak(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"that ends in a line break":      "Jane Doe has arrived.\nNothing needs to be done.\n",
+		"that ends without a line break": "Jane Doe has arrived.\nNothing needs to be done.",
+	} {
+		var b bytes.Buffer
+		whole := multipart.NewWriter(&b)
+		if err := printed(whole, "text/plain", []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if err := whole.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// The reader decodes quoted-printable by itself.
+		part, err := multipart.NewReader(&b, whole.Boundary()).NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(part)
+		if want := strings.ReplaceAll(text, "\n", "\r\n"); err != nil || string(got) != want {
+			t.Errorf("a part of a text %s: read back %q, error %v; want the whole text with CRLF line endings, %q", name, got, err, want)
+		}
+	}
+}
+
 func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -662,6 +694,48 @@ func TestSaveValidatesSettings(t *testing.T) {
 	}
 	if untidy := f.open(); untidy.Fault() == nil || untidy.Settings().Alerts != "" {
 		t.Errorf("startup with the stored alert address \" it@example.com\": settings %+v, fault %v; want a fault and no alert address", untidy.Settings(), untidy.Fault())
+	}
+}
+
+// A value exactly at a limit is valid and is stored. The first one beyond it
+// is refused with the message for that limit, not as a malformed value.
+func TestSaveAcceptsSettingsUpToTheirLimits(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, good := f.server(StartTLS)
+	good.CA, good.User = strings.TrimSpace(string(server.CA())), "relay"
+	const long, port = "From address, SMTP hostname, or SMTP username is too long.", "SMTP: Port must be between 1 and 65535."
+	// A hostname in labels of 63 characters, and an address at example.com.
+	host := func(n int) string {
+		return strings.Repeat(strings.Repeat("a", 63)+".", n/64) + strings.Repeat("a", n%64)
+	}
+	address := func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" }
+	for _, tt := range []struct {
+		what, want string
+		edit       func(*Settings)
+	}{
+		{"a From address of 254 characters", "", func(s *Settings) { s.From = address(visit.MaxEmail) }},
+		{"a From address of 255 characters", long, func(s *Settings) { s.From = address(visit.MaxEmail + 1) }},
+		{"a hostname of 253 characters", "", func(s *Settings) { s.Host = host(253) }},
+		{"a hostname of 254 characters", long, func(s *Settings) { s.Host = host(254) }},
+		{"a username of 255 characters", "", func(s *Settings) { s.User = strings.Repeat("u", 255) }},
+		{"a username of 256 characters", long, func(s *Settings) { s.User = strings.Repeat("u", 256) }},
+		{"CA text of exactly the largest size, while email is off", "", func(s *Settings) { s.Way, s.CA = Off, strings.Repeat("x", certs.MaxCA) }},
+		{"CA text one character over the largest size, while email is off", "SMTP: CA certificate is too large.", func(s *Settings) { s.Way, s.CA = Off, strings.Repeat("x", certs.MaxCA+1) }},
+		{"port 1", "", func(s *Settings) { s.Port = 1 }},
+		{"port 65535", "", func(s *Settings) { s.Port = 65535 }},
+		{"port 65536", port, func(s *Settings) { s.Port = 65536 }},
+		{"a port below 1", port, func(s *Settings) { s.Port = -1 }},
+	} {
+		settings, was := good, f.mail.Settings()
+		tt.edit(&settings)
+		err := f.mail.Save(settings, "a password")
+		switch {
+		case tt.want == "" && (err != nil || f.mail.Settings() != settings):
+			t.Errorf("saving %s: error %v, stored as entered %v; want no error and the settings stored", tt.what, err, f.mail.Settings() == settings)
+		case tt.want != "" && (errorText(err) != tt.want || f.mail.Settings() != was):
+			t.Errorf("saving %s: error %v, stored settings unchanged %v; want the Problem %q and nothing stored", tt.what, err, f.mail.Settings() == was, tt.want)
+		}
 	}
 }
 
@@ -1199,6 +1273,51 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 	}
 	if len(f.provider.Mail()) != 1 {
 		t.Errorf("Exchange Online received %d messages, want 1", len(f.provider.Mail()))
+	}
+}
+
+// Microsoft Graph refuses one message or its recipient with 400, 413 or 422,
+// and the next message may still go. Any other refusal concerns them all:
+// taken for one message's, it would skip and lose each message in turn.
+func TestGraphRefusalOfOneMessageDoesNotBlockTheNext(t *testing.T) {
+	t.Parallel()
+	// The tenant's Exchange Online refuses every message with this status.
+	var status atomic.Int32
+	f := &fixture{t: t, dir: t.TempDir()}
+	f.provider, f.idp, _ = m365test.Tenant(t, f.dir, func(tenant http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/sendMail") {
+				tenant.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(int(status.Load()))
+			_, _ = io.WriteString(w, `{"error":{"code":"Some_Code","message":"Some words."}}`)
+		})
+	}, true)
+	f.mail = f.open()
+	if err := f.mail.Save(Settings{Way: Graph, From: mailbox}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		status int
+		alone  bool
+	}{
+		{http.StatusBadRequest, true},
+		{http.StatusRequestEntityTooLarge, true},
+		{http.StatusUnprocessableEntity, true},
+		{http.StatusConflict, false},
+		{http.StatusGone, false},
+	} {
+		status.Store(int32(tt.status))
+		failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+		words := "Microsoft Graph returned Some_Code."
+		if tt.alone {
+			words = "Microsoft Graph rejected the message (Some_Code)."
+		}
+		if failed.Recipient != tt.alone || failed.Words != words {
+			t.Errorf("a message that Microsoft Graph refuses with the status %d: failure %+v; want Recipient %v and the Words %q", tt.status, failed, tt.alone, words)
+		}
 	}
 }
 

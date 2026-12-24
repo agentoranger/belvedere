@@ -439,6 +439,50 @@ func TestTokenIsCachedAndReportsGrantedPermissions(t *testing.T) {
 	}
 }
 
+// What Check reports is what the next call meets. After a check that
+// Microsoft refused, a token from before it is not used: the page would show
+// a rejected registration while its calls still went through.
+func TestRefusedCheckDiscardsTheCachedToken(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := setup(t, true)
+	if _, err := f.service.Token(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The certificate is removed from the registration in the tenant.
+	f.provider.Certificate = nil
+	if err := f.service.Check(ctx); refused(err) == "" {
+		t.Fatalf("Check after the tenant lost the certificate: error %v, want a rejection", err)
+	}
+	if token, err := f.service.Token(ctx); refused(err) == "" || token != "" || f.provider.Asked("refused") != 2 {
+		t.Errorf("Token after the check that was refused: error %v, a token returned %v, requests refused %d; want a rejection, no token and 2 refused requests", err, token != "", f.provider.Asked("refused"))
+	}
+}
+
+// A token answer without a token, or with one that lasts no time, is an
+// outage of Microsoft's. Sent to Graph, such a token would be refused, and
+// the refusal laid to the registration.
+func TestTokenAnswerNeedsATokenThatLasts(t *testing.T) {
+	t.Parallel()
+	f := script(t, func(*http.Request) (int, string) { return http.StatusAccepted, "" })
+	for _, tt := range []struct{ name, answer, want string }{
+		{"no token", `{"access_token":"","expires_in":3600}`, ""},
+		{"a token that lasts 0 seconds", `{"access_token":"a-token","expires_in":0}`, ""},
+		{"a token that lasts -1 seconds", `{"access_token":"a-token","expires_in":-1}`, ""},
+		{"neither a token nor a lifetime", `{}`, ""},
+		{"a token that lasts 1 second", `{"access_token":"a-token","expires_in":1}`, "a-token"},
+	} {
+		f.token = tt.answer
+		token, err := f.service.Token(t.Context())
+		switch {
+		case tt.want == "" && (token != "" || !errors.Is(err, ErrUnavailable) || refused(err) != ""):
+			t.Errorf("a token answer with %s: a token returned %v, error %v; want no token and ErrUnavailable, not a rejection", tt.name, token != "", err)
+		case tt.want != "" && (token != tt.want || err != nil):
+			t.Errorf("a token answer with %s: a token returned %v, error %v; want its token and no error", tt.name, token != "", err)
+		}
+	}
+}
+
 func TestConcurrentCallersShareOneTokenRequest(t *testing.T) {
 	t.Parallel()
 	f := setup(t, true)
@@ -828,6 +872,8 @@ type scripted struct {
 	calls []*http.Request
 	// retry, if set, is the Retry-After header of every Graph answer.
 	retry string
+	// token, if set, is the body of every answer to a token request.
+	token string
 }
 
 // script returns a registration with a certificate whose Graph calls graph
@@ -859,6 +905,9 @@ func script(t *testing.T, graph func(*http.Request) (int, string)) *scripted {
 			f.tokens++
 			if f.asked != nil {
 				f.asked()
+			}
+			if f.token != "" {
+				return reply(http.StatusOK, f.token)
 			}
 			return reply(http.StatusOK, fmt.Sprintf(`{"access_token":"token-%d","expires_in":3600}`, f.tokens))
 		}
