@@ -395,6 +395,9 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 // may find a year due; later minutes take the rest.
 const purgeAtOnce = 500
 
+// purgeWait is how long the purge's checkpoint waits for a reader.
+const purgeWait = 250 * time.Millisecond
+
 // purgeDue selects up to a number of visits with details checked in before
 // a time. It starts from the details (the retention period), not the
 // check-ins (the whole record), in visit id order: any other order would
@@ -525,7 +528,15 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 	if !owed {
 		return purged, nil
 	}
-	heldUp, err := s.checkpoint(ctx)
+	// Every check-in waits behind a checkpoint that waits for a reader, and
+	// one that is held up is owed to the next run anyway: this one gives up
+	// long before the busy timeout does.
+	brief, cancel := context.WithTimeout(ctx, purgeWait)
+	defer cancel()
+	heldUp, err := s.checkpoint(brief)
+	if err != nil && brief.Err() != nil && ctx.Err() == nil {
+		heldUp, err = true, nil
+	}
 	if err == nil && heldUp {
 		// The checkpoint is still owed; the next run retries it.
 		err = errors.New("a reader blocked it")

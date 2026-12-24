@@ -429,10 +429,8 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 		t.Fatalf("first Purge, with nothing to purge: checkpoint due %v, error %v, want false and no error", owed(), err)
 	}
 
-	// A reader that started before the purge blocks the checkpoint.
-	if _, err := f.write.Exec("PRAGMA busy_timeout = 100"); err != nil {
-		t.Fatal(err)
-	}
+	// A reader that started before the purge blocks the checkpoint, which
+	// gives up long before the busy timeout.
 	reader, err := f.read.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -441,12 +439,21 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	if err := reader.QueryRow("SELECT COUNT(*) FROM event").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
+	began := time.Now()
 	purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
 	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owed() {
 		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and an error that contains \"a reader blocked it\"", purged, owed(), err)
 	}
-	// The Checkpoint and Compact tasks report the reader too; Compact then
-	// has no sizes to compare.
+	if waited := time.Since(began); waited > 2*time.Second {
+		t.Errorf("Purge while a reader holds a transaction open took %v, with every check-in waiting behind it; want it to give up within %v", waited, purgeWait)
+	}
+	// The write connection is the same and works: a check-in follows.
+	f.checkIn(t, 3, "Guest Behind The Purge", t0)
+	// The Checkpoint and Compact tasks report the reader too, after the whole
+	// busy timeout; Compact then has no sizes to compare.
+	if _, err := f.write.Exec("PRAGMA busy_timeout = 100"); err != nil {
+		t.Fatal(err)
+	}
 	for _, task := range []string{Checkpoint, Compact} {
 		if did, err := f.Maintain(ctx, task); err != nil || !did.HeldUp || did.Before != 0 || did.After != 0 {
 			t.Errorf("Maintain(%s) while a reader holds a transaction open: %+v, error %v; want held up, no sizes and no error", task, did, err)
