@@ -343,7 +343,7 @@ honnef.co/go/tools/stylecheck/st1021
 honnef.co/go/tools/stylecheck/st1022
 honnef.co/go/tools/stylecheck/st1023
 honnef.co/go/tools/unused
-# modernc.org/libc v1.83.3
+# modernc.org/libc v1.83.4
 ## explicit; go 1.26.0
 modernc.org/libc
 modernc.org/libc/errno
