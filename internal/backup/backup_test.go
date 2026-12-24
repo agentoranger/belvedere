@@ -784,6 +784,21 @@ func TestDue(t *testing.T) {
 	}
 }
 
+// A copy stopped at its time limit says so: the program that was stopped
+// says only that it was killed.
+func TestCopyStoppedAtItsLimitSaysSo(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(overSSH, "")
+	f.fail, f.output = errors.New("signal: killed"), "visitor.db 12% 8MB"
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := f.Run(ctx, time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC))
+	if err == nil || !strings.Contains(err.Error(), "scp: the copy did not finish within 2 minutes: visitor.db 12% 8MB") {
+		t.Errorf("a copy stopped at its limit: error %v, want \"scp: the copy did not finish within 2 minutes\" and the program's last output", err)
+	}
+}
+
 // One backup runs at a time.
 func TestRunRejectsConcurrentBackup(t *testing.T) {
 	t.Parallel()

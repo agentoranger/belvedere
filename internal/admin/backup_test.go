@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -508,6 +509,16 @@ func TestRestoreFromFile(t *testing.T) {
 	}
 	if w := f.request("POST", restorePath, session, url.Values{"confirm": {host}}); w.Code != http.StatusBadRequest || f.restarts != 0 {
 		t.Errorf("restore form without a file: status %d, want 400 and no restart", w.Code)
+	}
+	// A file that ends before the form does is the transfer's fault, not the
+	// service's.
+	cut := "--x\r\nContent-Disposition: form-data; name=\"confirm\"\r\n\r\n" + host + "\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"visitor.db\"\r\n\r\nSQLite format 3"
+	short := f.request("POST", restorePath, session, nil, func(r *http.Request) {
+		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	})
+	if left := f.staged(); short.Code != http.StatusBadRequest || !strings.Contains(short.Body.String(), "Failed to read the upload: the transfer was incomplete.") || len(left) != 0 || f.restarts != 0 {
+		t.Errorf("restore with a file cut short: status %d, staged files %v, %d restarts, body %s; want 400, \"Failed to read the upload: the transfer was incomplete.\", no staged file and no restart", short.Code, left, f.restarts, short.Body)
 	}
 	if head, _ := f.store.Head(ctx); head != old {
 		t.Errorf("a rejected upload changed the database: the chain head is now %+v", head)

@@ -186,7 +186,7 @@ const (
 )
 
 const (
-	// copyTimeout ends a copy that hangs. A snapshot is a few megabytes.
+	// copyTimeout ends a copy that hangs.
 	copyTimeout = 2 * time.Minute
 	// retryAfter spaces the retries of a failed scheduled backup, so a
 	// destination that is down is tried hourly, not every minute.
@@ -585,6 +585,10 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 // path.
 func (s *Service) program(ctx context.Context, program string, args ...string) error {
 	out, err := s.run(ctx, s.abs(snapshots), program, args...)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// Stopped at the limit, the program says only that it was killed.
+		return fmt.Errorf("%s: the copy did not finish within %d minutes: %s", path.Base(program), int(copyTimeout/time.Minute), tail(out))
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w: %s", path.Base(program), err, tail(out))
 	}

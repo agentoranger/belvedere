@@ -151,8 +151,7 @@ func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, user st
 	}
 	web.Note(r.Context(), slog.Int64("bytes", info.Size()))
 	name := "visitor-" + h.now().In(h.settings.Get().Zone()).Format("2006-01-02-1504") + ".db"
-	w.Header().Set("Content-Type", "application/vnd.sqlite3")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	attach(w, "application/vnd.sqlite3", name)
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	// A write error means the client's connection is closed.
 	_, _ = io.Copy(w, file)
@@ -209,6 +208,9 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(maxUpload)+".")
 	case errors.Is(err, store.ErrPending):
 		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "Failed to "+kind+" the database: a restore or reset is already pending.")
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		// The file ended before the form did, which is a browser error.
+		h.respond(w, r, user, http.StatusBadRequest, h.backupData(r), incomplete)
 	case err != nil:
 		h.fail(w, r, user, err)
 	default:
