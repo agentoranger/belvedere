@@ -347,6 +347,11 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("a POST without a session changed the mode to %q, want \"dark\"", mode)
 	}
+	// The sign-in page is also used on a touch screen.
+	if small := b.Do(`[...document.querySelectorAll('main :is(button, .button, input:not([type=hidden]))')]
+		.filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 48).map((el) => el.outerHTML.slice(0, 80)).join('\n')`); small != "" {
+		t.Errorf("the sign-in page has touch targets under 48 pixels high:\n%v", small)
+	}
 }
 
 // Side-by-side buttons have one gap on every page. Five seconds per page is

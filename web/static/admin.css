@@ -1620,8 +1620,10 @@ code.key {
     font-size: var(--text-touch);
   }
 
+  /* Every button there is a touch target, as wide as the form. */
   & .stack > button,
-  & .button.wide {
+  & .button {
+    flex: 1;
     justify-self: stretch;
     min-block-size: 3.3rem;
     font-size: var(--text-door-large);
