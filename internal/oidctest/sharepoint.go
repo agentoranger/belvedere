@@ -104,7 +104,8 @@ func (p *Provider) sharepoint(w http.ResponseWriter, r *http.Request) {
 	if !p.allowed(w, r, SitesSelected) {
 		return
 	}
-	if p.unwell(w, r, p.Down, http.StatusServiceUnavailable, "serviceNotAvailable") {
+	down := p.Down || p.DownFor != "" && strings.Contains(r.URL.RawQuery, p.DownFor)
+	if p.unwell(w, r, down, http.StatusServiceUnavailable, "serviceNotAvailable") {
 		return
 	}
 	first, rest, _ := strings.Cut(r.PathValue("rest"), "/")

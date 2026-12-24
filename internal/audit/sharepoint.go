@@ -299,7 +299,7 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	seq, started := place.Seq, s.now()
+	seq, started, accepted := place.Seq, s.now(), false
 rounds:
 	for left := round; left > 0; {
 		changes, err := s.store.Changes(ctx, seq, min(batch, left))
@@ -326,6 +326,14 @@ rounds:
 							kept = s.failed(ctx, now, v, err)
 						}
 						return errors.Join(kept, place.Keep(ctx, seq))
+					}
+					// The list accepts visits again: one it refuses later
+					// in this run is a first failure, not an outage.
+					if !accepted {
+						accepted = true
+						if err := s.works(ctx); err != nil {
+							return errors.Join(err, place.Keep(ctx, seq))
+						}
 					}
 				}
 				written[c.VisitID] = true

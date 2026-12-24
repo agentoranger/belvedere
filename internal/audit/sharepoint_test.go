@@ -679,6 +679,30 @@ func TestSharePointWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 	}
 }
 
+// A visit the list accepts ends a failure. A catch-up that SharePoint stops
+// in every run, each time at a later visit, is accepting visits: no alert,
+// and nothing in the log.
+func TestSharePointStoppedAtALaterVisitEachRunIsNoOutage(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	for n, name := range []string{"Grace Hopper", "Ada Lovelace", "Katherine Johnson"} {
+		f.checkIn(n+1, name)
+	}
+	for n := 1; n <= 3; n++ {
+		f.provider.DownFor = storetest.VisitID(n)
+		f.follow()
+		if standing := f.audit.Listing(); f.failing || f.lines() != 0 || !standing.Since.Equal(f.now) || (n > 1 && f.item(n-1) == nil) || f.item(n) != nil {
+			t.Fatalf("the run that SharePoint stopped at visit %d: failing %v, status %+v, log %s; want no alert, an empty log, a failure since this run, and the visit before it listed", n, f.failing, standing, f.logs)
+		}
+	}
+	f.provider.DownFor = ""
+	f.follow()
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || f.item(3) == nil {
+		t.Errorf("once SharePoint answers for every visit: failing %v, status %+v; want no alert, no failure and the last visit listed", f.failing, standing)
+	}
+}
+
 // A SharePoint that never answers holds the list one visit's deadline; like
 // one timeout, the page shows it and no alert rises.
 func TestStalledSharePointIsGivenUpAtTheDeadline(t *testing.T) {

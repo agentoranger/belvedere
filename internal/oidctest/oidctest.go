@@ -78,9 +78,11 @@ type Provider struct {
 	// Busy makes Teams return 429 Too Many Requests while it is true.
 	Busy bool
 	// Sites are the tenant's SharePoint sites. Down makes SharePoint return
-	// 503 Service Unavailable while it is true.
-	Sites []*Site
-	Down  bool
+	// 503 Service Unavailable while it is true, and DownFor to each request
+	// whose query holds that text, such as the search for one visit's item.
+	Sites   []*Site
+	Down    bool
+	DownFor string
 	// RetryAfter, if set, is the Retry-After header of the answers of Busy
 	// and Down. Stalled makes Teams and SharePoint accept each call and
 	// never answer it, until the caller gives up; a handler still waiting
