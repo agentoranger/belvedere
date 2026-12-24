@@ -6,7 +6,7 @@
 Self-hosted guest management.<br>
 *At your service.*
 
-Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the NDA, and checks out with two taps. Staff search, export and manage visits in a browser. Optionally, Belvedere notifies the person a guest visits by email and in Teams, signs staff in through Entra ID and Active Directory, forwards its log to a syslog collector, and writes every visit to a SharePoint list.
+Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the Agreement, and checks out with two taps. Staff search, export and manage visits in a browser. Optionally, Belvedere notifies the person a guest visits by email and in Teams, signs staff in through Entra ID and Active Directory, forwards its log to a syslog collector, and writes every visit to a SharePoint list.
 
 Belvedere is a single static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release from this repository and rolls back to the previous release if the new one fails its health check.
 
@@ -46,7 +46,7 @@ The script installs the packages, builds the latest release and starts it. It ta
 2. On the **Account** page, enable two-factor authentication.
 3. **Sites**: add each site with its time zone. **Settings**: enter the organization name, the public address and the retention period.
 4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority.
-5. **Agreements**: publish the NDA that guests accept.
+5. **Agreements**: publish the Agreement that guests accept.
 6. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.
 7. **Backups**: scheduled backups are disabled until a schedule is set, and backups stay on the server until an SSH or SMB destination is configured. A notice on every Administrator page names whichever is missing.
 
