@@ -299,6 +299,17 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 	if k.Test > request.Serial || k.Renew > request.Serial {
 		k.Test, k.Renew = 0, 0
 	}
+	// A time kept while the clock was ahead would hold everything up until
+	// the clock reaches it. No result or start is newer than now, and no
+	// order waits longer than the week a CA may ask for.
+	for _, kept := range []*time.Time{&k.Collected, &k.Started} {
+		if kept.After(now.Add(time.Minute)) {
+			*kept = time.Time{}
+		}
+	}
+	if k.Next.After(now.Add(8 * 24 * time.Hour)) {
+		k.Next = now
+	}
 	c, why := readACMEConfig(p)
 	k.Ready, k.Binding = why, c.Binding != ""
 	if a.Name == "" {

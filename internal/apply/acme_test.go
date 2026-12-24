@@ -436,6 +436,44 @@ func TestACMEOrdersAtOnceAfterTheKeyTypeChanges(t *testing.T) {
 	}
 }
 
+// What was kept while the clock was a month ahead holds nothing up once the
+// clock is right: a new result is taken, and the next order is not a month
+// away.
+func TestACMEGoesOnAfterTheClockWasAhead(t *testing.T) {
+	t.Parallel()
+	b, ca := acmeBox(t)
+	on := system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"}
+	b.acme(on)
+	ahead := noon.AddDate(0, 1, 0)
+	b.run(ahead)
+	b.finish(acme.Result{At: ahead, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(ahead.Add(time.Second))
+	certificate, key := ca.issue(t, ecKey(t), acmeName)
+	b.finish(acme.Result{At: ahead.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
+	if b.run(ahead.Add(2 * time.Minute)); b.desk.Status().ACME.Installed.IsZero() {
+		t.Fatalf("the certificate was not installed: %+v", b.desk.Status().ACME)
+	}
+	// The last start is a month ahead too, and Renew when due waits ten
+	// minutes after a start.
+	if err := b.desk.RenewACME(); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon); !strings.Contains(ran, startedRun) || b.job().Mode != acme.ModeOrder {
+		t.Fatalf("with the clock set right, the renewal that was asked for did not start: %q", ran)
+	}
+	failed := acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}
+	failed.Problem = "The CA refused the order."
+	b.finish(failed, nil, nil)
+	b.run(noon.Add(3 * time.Minute))
+	s := b.desk.Status().ACME
+	if s.Ordered == nil || s.Ordered.Problem != failed.Problem {
+		t.Errorf("the order's result after the clock was set right: %+v, want the one the run wrote", s.Ordered)
+	}
+	if s.Next.After(noon.Add(8 * 24 * time.Hour)) {
+		t.Errorf("the next order is at %v, a month from %v", s.Next, noon)
+	}
+}
+
 // A kiosk that is turned on and can order nothing, because a test of its
 // choices has not passed or its setup broke, raises the alert after a day,
 // as failing orders do. Paused, or able to order again, it does not.

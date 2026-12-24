@@ -399,6 +399,11 @@ func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (st
 // staff page is a read, not a durable write on the single write connection.
 const seenEvery = time.Minute
 
+// sessionAhead is how far ahead of the clock a session's times may lie. One
+// made while the clock was ahead by more would outlive both lifetimes by as
+// much once the clock is set right, so it is no session.
+const sessionAhead = time.Minute
+
 // Session returns a session's user, current but with the session's role,
 // and marks it used. An unknown, idle (SessionIdle), old (SessionAbsolute)
 // or disabled user's session is ErrNotFound.
@@ -419,9 +424,10 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 	var user int64
 	var seen, via, role string
 	hash := hashSecret(id)
+	ahead := formatTime(now.Add(sessionAhead))
 	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at, source, role FROM admin_session
-		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ?`,
-		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute))).Scan(&user, &seen, &via, &role)
+		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ? AND last_seen_at <= ? AND created_at <= ?`,
+		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute)), ahead, ahead).Scan(&user, &seen, &via, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -453,10 +459,13 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	return err
 }
 
-// ExpireSessions deletes expired sessions.
+// ExpireSessions deletes expired sessions, and those from a time ahead of
+// the clock.
 func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
-	_, err := s.write.ExecContext(ctx, `DELETE FROM admin_session WHERE last_seen_at <= ? OR created_at <= ?`,
-		formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute)))
+	ahead := formatTime(now.Add(sessionAhead))
+	_, err := s.write.ExecContext(ctx, `DELETE FROM admin_session
+		WHERE last_seen_at <= ? OR created_at <= ? OR last_seen_at > ? OR created_at > ?`,
+		formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute)), ahead, ahead)
 	return err
 }
 

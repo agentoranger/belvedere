@@ -321,6 +321,47 @@ func TestSessionStoresLastUseOncePerMinute(t *testing.T) {
 	}
 }
 
+// A session made while the clock was three hours ahead would last three
+// hours longer than a session may once the clock is right: it is none, and
+// the expiry removes it. A minute ahead is a clock being corrected.
+func TestSessionFromAheadOfTheClockIsNone(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	id, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := s.User(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := s.read.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_session").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	near, err := s.CreateSession(ctx, through(host), t0.Add(sessionAhead))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Session(ctx, near, t0); err != nil {
+		t.Errorf("Session for one made a minute ahead of the clock: %v", err)
+	}
+	far, err := s.CreateSession(ctx, through(host), t0.Add(3*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Session(ctx, far, t0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Session for one made three hours ahead of the clock: error %v, want ErrNotFound", err)
+	}
+	if err := s.ExpireSessions(ctx, t0); err != nil || count() != 1 {
+		t.Errorf("ExpireSessions: error %v, %d sessions left; want only the one made a minute ahead", err, count())
+	}
+}
+
 func TestSeeSourceUserUpdatesNamesAndRole(t *testing.T) {
 	t.Parallel()
 	s := open(t)

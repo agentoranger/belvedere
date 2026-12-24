@@ -440,7 +440,7 @@ The second factor:
 
 Sessions and the log:
 
-- Sessions are stored server-side by the hash of the session id, expire after 30 minutes idle and 8 hours absolute, and are carried in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Lax`.
+- Sessions are stored server-side by the hash of the session id, expire after 30 minutes idle and 8 hours absolute, and are carried in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Lax`. A session dated more than a minute ahead of the clock is none.
 - A page's own refresh request (marked by the browser in `Sec-Fetch-Dest`, which no script can set) is served but is not session activity, so an open page signs out after 30 minutes idle.
 - A session holds the user, the source and, for a directory's person, the role this sign-in gave. Every request rereads the user's sites and disabled flag, and a local account's role. A directory session ends when the user no longer has an account in that directory (as when the SIDs separate the accounts).
 - Every staff action and every sign-in, refused ones included, is logged with the user's identity in the request log, which records the route pattern, never the URL. A refused sign-in names an existing account; a name that matches no account is not logged. A rejected form is logged with its reason; a notice quoting a mail server or Microsoft is shown, not logged.
