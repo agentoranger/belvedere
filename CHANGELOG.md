@@ -2,6 +2,37 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.1 (2026-12-24)
+
+**Fixes from a review of the whole code: only root can hold the update lock, a certificate client that can order nothing raises its alert, and a syslog collector that closes a connection early loses no line.** The update adds no migration.
+
+### Security
+
+- **Update run:** Only root can open the update lock's file, `/run/visitor-update.lock`. Any user in the container could open it for reading and hold the lock, which stopped the root job and every update.
+
+### Fixed
+
+- **Update run:** The daily start, which searches for nothing newer, leaves `update_failed` raised when an earlier run raised it. It used to end as passed and clear the alert.
+- **TLS Certificate:** `acme_failed` is also raised when the client is turned on and nothing could be ordered for a day, because its setup is broken or no test of the saved choices has passed. Paused, it is not.
+- **TLS Certificate:** A certificate for another key type is ordered as soon as its test has passed, as one for another hostname is. It used to wait for the next daily run.
+- **TLS Certificate:** A certificate is not read while the client still writes it, and an expired one left by an earlier order raises no alert. A result file larger than 64 KB is not taken.
+- **TLS Certificate:** An entry of `RESOLVERS` without a port is asked on port 53. The message for a TXT record that is already there says what to do when an interrupted order left it.
+- **Auditing:** Log lines sent on a connection that the syslog collector closed within five seconds are sent again on the next one. They counted as delivered, and a collector that accepts a connection and drops it lost them. A collector may now receive such a line twice.
+- **Auditing:** `sharepoint_failed` is no longer raised while every run still writes visits to the list before it stops at one the list refuses.
+- **Email:** An SMTP server that refuses STARTTLS is reported as that. It was reported as a certificate that could not be verified.
+- **Backup:** A copy to the server that runs into its time limit says so, and a restore whose upload was cut short is refused as incomplete with status 400, not 500.
+- **Tablet:** After Undo, the Done screen waits for the answer and shows it for its full time. With a slow answer it returned to Welcome without one.
+- **Appearance:** With custom colors, text keeps a contrast of at least 4.5 on the page, on fields and on every tinted background; a pale text color fell to 3.7 on some. The built-in themes are unchanged.
+- **Staff pages:** While a form is being saved its own fields take no click, as its buttons do. On My account, a person who is in two directories keeps the navigation of the role they signed in with after a save, and a refused password change answers 429 after too many attempts and 503 while Active Directory is unavailable, not 400.
+- **System:** A file of web server settings that cannot be read stops a save with its error. It was taken for a damaged file and replaced with the defaults plus the one change.
+- **Media:** Every image and video has ten minutes to arrive. A small one on a slow connection was cut off at the server's write timeout.
+
+### Changed
+
+- **Speed:** A purge whose checkpoint is held up by a long read gives up after a quarter of a second and is tried again by the next run; check-ins waited up to five seconds behind it. A sync of the only directory looks nobody up in another one: an unchanged sync of 2,000 people takes 0.15 seconds, down from 0.7.
+- **Documentation:** The operator reference says why a private repository is followed with a deploy key: a password in an HTTPS address is on git's command line during every fetch.
+- **Development:** The check's search for dashes, private keys and access tokens fails when the search itself cannot run. The end-to-end run asserts the lock file's owner and mode, and that the daily start keeps a raised alert.
+
 ## v0.28.0 (2026-12-23)
 
 **A kiosk builds with the newest release of every Go module by itself, and one point needs attention: the container must reach `proxy.golang.org` and `sum.golang.org` over HTTPS.** A kiosk that cannot reach them still installs this release, but no later one, and raises `update_failed` each night until it can. A site with a module proxy of its own names it in `/etc/visitor/goproxy` (see Added). The update adds no migration.
