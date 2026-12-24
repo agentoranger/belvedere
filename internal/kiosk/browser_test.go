@@ -354,12 +354,17 @@ func agreementScene(t *testing.T) {
 
 // An Undo whose answer never arrives, as when the tablet loses its network:
 // the service undid the check-out, and the page, which cannot know, must not
-// say that the guest remains checked out.
+// say that the guest remains checked out. The connection stays open past the
+// Done screen's own time (10 seconds, here 1), which must not start the
+// page over unanswered. Only the first request is held: Chromium sends the
+// request again on each connection it kept open.
 func undoScene(t *testing.T) {
 	f := setup(t)
+	var held sync.Once
 	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/checkout/undo") {
 			f.handler.ServeHTTP(httptest.NewRecorder(), r)
+			held.Do(func() { time.Sleep(1500 * time.Millisecond) })
 			panic(http.ErrAbortHandler) // closes the connection with no response
 		}
 		f.handler.ServeHTTP(w, r)

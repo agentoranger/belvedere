@@ -329,17 +329,17 @@ function finish(title, text, undoable = null) {
   show('done');
 }
 
+// The screen waits for the answer, then shows it for its full time.
 undo.addEventListener('click', async () => {
   undo.hidden = true;
+  clearTimeout(idleTimer);
   const result = await call('POST', `/api/visits/${checkedOut}/checkout/undo`);
   if (current !== 'done') return;
   // No response leaves the outcome unknown: the server may have undone it.
   const [title, text] = result.ok ? ['Check-out undone.', 'You are still checked in.']
     : result.status ? ['Unable to undo the check-out.', 'You remain checked out.']
       : ['The undo could not be confirmed.', UNCONFIRMED];
-  $('#done-title').textContent = title;
-  $('#done-text').textContent = text;
-  arm();
+  finish(title, text);
 });
 
 for (const button of document.querySelectorAll('[data-go]')) {
