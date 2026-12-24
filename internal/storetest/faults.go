@@ -27,6 +27,7 @@ type Faults struct {
 	mu     sync.Mutex
 	plans  []*plan
 	counts []*count
+	watch  func(query string, args []driver.NamedValue)
 }
 
 // count is the number of statements that contained a fragment.
@@ -98,6 +99,15 @@ func (f *Faults) Count(fragment string) func() int {
 	}
 }
 
+// Watch calls see with every statement that reaches the driver from then
+// on, and with its arguments: what a test needs to read a statement's query
+// plan.
+func (f *Faults) Watch(see func(query string, args []driver.NamedValue)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watch = see
+}
+
 func (f *Faults) plant(p *plan) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -120,9 +130,12 @@ func (p *plan) acts(queried bool) bool {
 // take returns the fault that a statement meets, if any. A fault that cannot
 // act on the statement stays planted: taken, it would do nothing, and the
 // test would not learn that its fault reached no statement.
-func (f *Faults) take(query string, queried bool) *plan {
+func (f *Faults) take(query string, args []driver.NamedValue, queried bool) *plan {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.watch != nil {
+		f.watch(query, args)
+	}
 	for _, c := range f.counts {
 		if strings.Contains(query, c.fragment) {
 			c.seen++
@@ -225,7 +238,7 @@ type faulty struct {
 }
 
 func (c faulty) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	p := c.faults.take(query, false)
+	p := c.faults.take(query, args, false)
 	if p != nil && p.where == atStatement {
 		return nil, p.err
 	}
@@ -237,7 +250,7 @@ func (c faulty) ExecContext(ctx context.Context, query string, args []driver.Nam
 }
 
 func (c faulty) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	p := c.faults.take(query, true)
+	p := c.faults.take(query, args, true)
 	if p != nil && p.where == atStatement {
 		return nil, p.err
 	}

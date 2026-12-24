@@ -5,16 +5,15 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -72,76 +71,19 @@ func (c *capture) record(run func() error) ([]captured, error) {
 	return once, err
 }
 
-// captureDrivers numbers the capturing drivers of a test binary.
-var captureDrivers atomic.Int64
-
-// openCaptured opens a database file through a driver that records the
-// statements, and closes it when the test ends.
+// openCaptured opens a database file through the test driver, which shows
+// the capture every statement, and closes it when the test ends.
 func openCaptured(t *testing.T, file string) (*Store, *capture) {
 	t.Helper()
-	plain, err := sql.Open("sqlite", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	open, statements := storetest.Faulty(t, OpenWith)
 	c := &capture{}
-	name := fmt.Sprintf("capture-%d", captureDrivers.Add(1))
-	sql.Register(name, captureDriver{plain.Driver(), c})
-	plain.Close()
-	s, err := OpenWith(t.Context(), file, name)
+	statements.Watch(c.add)
+	s, err := open(t.Context(), file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
 	return s, c
-}
-
-type captureDriver struct {
-	driver.Driver
-	c *capture
-}
-
-// wholeConn is every interface of a SQLite connection that database/sql
-// uses, as in internal/storetest: a wrapper that lacked one would make
-// database/sql take another path than it takes in the service.
-type wholeConn interface {
-	driver.Conn
-	driver.ConnBeginTx
-	driver.ConnPrepareContext
-	driver.ExecerContext
-	driver.QueryerContext
-	driver.Pinger
-	driver.SessionResetter
-	driver.Validator
-}
-
-func (d captureDriver) Open(name string) (driver.Conn, error) {
-	c, err := d.Driver.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	whole, ok := c.(wholeConn)
-	if !ok {
-		c.Close()
-		return nil, errors.New("a connection of the SQLite driver lacks a method that the capture passes on")
-	}
-	return capturingConn{whole, d.c}, nil
-}
-
-// capturingConn passes everything on and records each statement. The store
-// prepares no statement, so these two methods see every one.
-type capturingConn struct {
-	wholeConn
-	c *capture
-}
-
-func (c capturingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	c.c.add(query, args)
-	return c.wholeConn.ExecContext(ctx, query, args)
-}
-
-func (c capturingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	c.c.add(query, args)
-	return c.wholeConn.QueryContext(ctx, query, args)
 }
 
 // hotPath is one request or job of the service and what its plans may do.
