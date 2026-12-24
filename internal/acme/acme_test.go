@@ -91,7 +91,7 @@ func setup(t *testing.T) (tools, *fakeDNS, *string, *ran) {
 	dns := &fakeDNS{cname: "kiosk.example.net.acme.example.net", caa: []dnsq.CAARecord{{Tag: "issue", Value: "letsencrypt.org"}},
 		addresses: []netip.Addr{netip.MustParseAddr("192.0.2.80")}}
 	said, got := "", &ran{}
-	return tools{home: home, lookup: dns,
+	return tools{lookup: dns,
 		fetch: func(context.Context, string, string) (string, time.Time, error) {
 			return terms, now.Add(30 * time.Second), nil
 		},
@@ -219,7 +219,7 @@ func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 			write(nil, j.Binding, "KID=a\nKID=b\n")
 		}},
 		{"unresolved", "Challenge name", "could not be resolved: timeout", func(_ *Job, _ *tools, d *fakeDNS) { d.cnameErr = "timeout" }},
-		{"foreign TXT", "Challenge name", "kiosk.example.net.acme.example.net holds TXT records that were not written by this kiosk",
+		{"foreign TXT", "Challenge name", "kiosk.example.net.acme.example.net holds a TXT record already, which an order would replace. If an order of this kiosk that was interrupted left it, delete it.",
 			func(_ *Job, _ *tools, d *fakeDNS) { d.txt = [][]string{{"other"}} }},
 		{"no name server", "Name server", "does not set DNSUPDATE_NAMESERVER", func(j *Job, _ *tools, _ *fakeDNS) {
 			write(nil, j.Credentials, "DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key\n")

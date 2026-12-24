@@ -165,7 +165,7 @@ Write the secrets readable by root only (`chmod 600`). Within a minute the root 
 
 | Setting in `acme.conf` | Meaning |
 | --- | --- |
-| `RESOLVERS` | Resolvers for the checks' and lego's queries, separated by spaces, as `host:port`. Default: the container's own. |
+| `RESOLVERS` | Resolvers for the checks' and lego's queries, separated by spaces, as `host` or `host:port`. Default: the container's own. |
 | `DIRECTORY`, `STAGING`, `CAA`, `TRUST`, `ROOTS` | An ACME CA other than Let's Encrypt: its directory and its directory for tests (`https://` only), its domain for CAA records, and the names of two PEM files beside `acme.conf`: the CAs that its directory's certificate chains to, and the roots an issued certificate must chain to. Leave them out for Let's Encrypt. |
 
 ### DNS-01 through RFC 2136

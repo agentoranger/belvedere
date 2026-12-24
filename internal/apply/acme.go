@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -131,7 +132,12 @@ func readACMEConfig(p Paths) (acmeConfig, string) {
 		}
 		values[key] = strings.Trim(strings.TrimSpace(value), `"`)
 	}
-	c.Resolvers = strings.Fields(values["RESOLVERS"])
+	for _, resolver := range strings.Fields(values["RESOLVERS"]) {
+		if _, _, err := net.SplitHostPort(resolver); err != nil {
+			resolver = net.JoinHostPort(resolver, "53")
+		}
+		c.Resolvers = append(c.Resolvers, resolver)
+	}
 	if v := values["DIRECTORY"]; v != "" {
 		c.Directory, c.Staging, c.Issuer = v, v, values["CAA"]
 	}
@@ -308,29 +314,36 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 		k.Next, k.Waiting = time.Time{}, ""
 		return
 	}
-	if why != "" {
-		return
-	}
 	for _, problem := range []func() string{
 		func() string { return k.client(ctx, p, tools) },
 		func() string { return secure(ctx, p, tools) },
 		func() string { return k.ready(ctx, p, tools, request) },
 	} {
-		if k.Ready = problem(); k.Ready != "" {
-			return
+		if k.Ready == "" {
+			k.Ready = problem()
 		}
 	}
-	home, err := os.OpenRoot(p.ACMEHome)
-	if err != nil {
-		k.Ready = "Failed to open " + p.ACMEHome + ": " + reason(err)
+	var home *os.Root
+	if k.Ready == "" {
+		var err error
+		if home, err = os.OpenRoot(p.ACMEHome); err != nil {
+			k.Ready = "Failed to open " + p.ACMEHome + ": " + reason(err)
+		}
+	}
+	if k.Ready != "" {
+		// Nothing can be ordered, and a run that started before still ends.
+		k.Running = running(p)
+		k.hold(a.On && !a.Paused, now)
 		return
 	}
 	defer home.Close()
 	k.Running = acme.Running(home)
 	k.collect(home, now)
+	k.hold(a.On && !a.Paused && !k.Tested.Passed(a), now)
 	if !a.On {
 		k.off()
-	} else if k.Tested.Passed(a) {
+	} else if k.Tested.Passed(a) && !k.Running {
+		// A run replaces the certificate and its key one after the other.
 		st.install(ctx, p, tools, home, request, c, now)
 	}
 	if k.Running {
@@ -354,7 +367,9 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 		if now.Sub(k.Started) >= renewDelay {
 			mode, k.Renew = acme.ModeOrder, a.Renew
 		}
-	case !a.Paused && !now.Before(k.Next):
+	case !a.Paused && (!now.Before(k.Next) || k.Ordered != nil && (k.Ordered.Name != a.Name || k.Ordered.Key != a.Key)):
+		// Another hostname or key type is another certificate, which does
+		// not wait for the schedule of the one before it.
 		mode = acme.ModeOrder
 	}
 	if mode != "" {
@@ -366,8 +381,19 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 // act on now, and the certificate handled last, so that one the client still
 // holds is installed again when it is turned on again.
 func (k *acmeKept) off() {
-	k.Failing, k.Backoff, k.Uninstalled = time.Time{}, 0, ""
+	k.Failing, k.Backoff, k.Uninstalled, k.Held = time.Time{}, 0, "", time.Time{}
 	k.Handled, k.Refused = "", time.Time{}
+}
+
+// hold notes since when nothing can be ordered although the client is turned
+// on, as when its setup is broken or a test of saved choices failed, so that
+// an Administrator is told before the certificate runs out.
+func (k *acmeKept) hold(held bool, now time.Time) {
+	if !held {
+		k.Held = time.Time{}
+	} else if k.Held.IsZero() {
+		k.Held = now
+	}
 }
 
 // running reports whether a run holds its lock, for a home that may be gone.
@@ -501,13 +527,19 @@ func day() time.Duration {
 	return 24*time.Hour + time.Duration(rand.Int64N(int64(time.Hour)))
 }
 
+// maxResult is the size up to which a run's result is taken. Its lines are
+// cut where they are written, so a real one is a few kilobytes; the status
+// that carries it to the service must stay under system.MaxFile, or the
+// service reads no status at all.
+const maxResult = 64 << 10
+
 // collect takes the result of a run that finished since the last look. The
 // ACME user wrote it, so it is read like the service's files and trusted no
 // further than a report.
 func (k *acmeKept) collect(home *os.Root, now time.Time) {
 	text, err := handed(home, acme.ResultFile)
 	var r acme.Result
-	if err != nil || json.Unmarshal(text, &r) != nil || !r.At.After(k.Collected) || r.At.After(now.Add(time.Minute)) {
+	if err != nil || len(text) > maxResult || json.Unmarshal(text, &r) != nil || !r.At.After(k.Collected) || r.At.After(now.Add(time.Minute)) {
 		return
 	}
 	k.Collected, k.Waiting = r.At, ""
@@ -553,6 +585,12 @@ func (st *state) install(ctx context.Context, p Paths, tools toolset, home *os.R
 	name := acme.CertName(a.Name, a.Key)
 	certificate, err := handed(home, filepath.Join(folder, name+".crt"))
 	if err != nil || st.Pending != nil {
+		return
+	}
+	// An expired certificate is what an earlier order left, as after the
+	// client was turned off for a time, and not what the order that now
+	// replaces it brings.
+	if chain, _ := certs.ReadChain(certificate); first(chain) != nil && now.After(first(chain).NotAfter) {
 		return
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(certificate))

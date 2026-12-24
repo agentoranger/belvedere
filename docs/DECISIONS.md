@@ -282,8 +282,8 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **Root provisions the credentials, and only the client's own user, `visitor-acme`, reads them.** A page that took a credential would put a secret in the service's reach for something set once.
 - **Nothing is accepted on the Administrator's behalf.** The subscriber agreement is the Administrator's to accept, so the first test stops at the CA and shows it.
 - **Renewal is lego's decision, once a day.** lego follows the CA's renewal information, and the random delay keeps kiosks from reaching the CA together.
-- **An ordered certificate is installed through the same path as an imported one, and the certificate in force is never discarded.** One path keeps the confirmation and the proof for every certificate.
-- **The alert waits a day.** A renewal is due with a third of the lifetime left, so a day of failures still leaves weeks, and a single failed run is usually the CA or the network.
+- **An ordered certificate is installed through the same path as an imported one, and the certificate in force is never discarded.** One path keeps the journal and the proof for every certificate. It waits for no browser, since a renewal at night has none: the chain was checked against the CA's roots and the name is the one entered.
+- **The alert waits a day.** A renewal is due with a third of the lifetime left, so a day of failures still leaves weeks, and a single failed run is usually the CA or the network. A client that is on and can order nothing, as after an upgrade of lego that this release does not know, counts the same way: without it only the expiry warning would tell.
 
 ### Updates and releases
 

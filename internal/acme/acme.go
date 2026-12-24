@@ -11,7 +11,6 @@
 package acme
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
@@ -140,7 +139,7 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("no job to run: %w", err)
 	}
-	result := job.run(ctx, tools{home: Home, lookup: dnsLookup{}, fetch: fetch, lego: lego, now: time.Now})
+	result := job.run(ctx, tools{lookup: dnsLookup{}, fetch: fetch, lego: lego, now: time.Now})
 	return atomicfile.WriteJSON(home, ResultFile, result)
 }
 
@@ -161,7 +160,6 @@ func Running(home *os.Root) bool {
 
 // tools let tests stand in for the DNS, the CA and lego.
 type tools struct {
-	home   string
 	lookup lookup
 	fetch  func(ctx context.Context, directory, trust string) (terms string, date time.Time, err error)
 	lego   func(ctx context.Context, job Job, env []string) (output string, err error)
@@ -285,8 +283,8 @@ func (j Job) updateChecks(ctx context.Context, t tools, resolvers, env []string)
 			return "The TXT records of " + target + " could not be read: " + err.Error()
 		}
 		if len(records) > 0 {
-			return "The name " + target + " holds TXT records that were not written by this kiosk. Point _acme-challenge." + j.Name +
-				" with a CNAME record at a name that nothing else uses."
+			return "The name " + target + " holds a TXT record already, which an order would replace. If an order of this kiosk that was " +
+				"interrupted left it, delete it. Otherwise point _acme-challenge." + j.Name + " with a CNAME record at a name that nothing else uses."
 		}
 		return ""
 	}}, {"Name server", func() string {
@@ -399,6 +397,9 @@ func lego(ctx context.Context, j Job, env []string) (string, error) {
 	if j.Trust != "" {
 		cmd.Env = append(cmd.Env, "LEGO_CA_CERTIFICATES="+j.Trust)
 	}
+	// A program the client started, such as a DNS provider's, may keep the
+	// output open after the client was stopped at the limit.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -496,7 +497,7 @@ func fetch(ctx context.Context, directory, trust string) (string, time.Time, err
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&dir); err != nil {
+	if err := json.Unmarshal(body, &dir); err != nil {
 		return "", time.Time{}, errors.New("the directory is not valid")
 	}
 	date, _ := http.ParseTime(response.Header.Get("Date"))

@@ -201,6 +201,9 @@ type ACMEState struct {
 	Installed time.Time `json:"installed,omitzero"`
 	// Failing is set while production runs fail, from the first failure.
 	Failing time.Time `json:"failing,omitzero"`
+	// Held is set while the client is turned on and nothing can be ordered,
+	// from the first minute of it.
+	Held time.Time `json:"held,omitzero"`
 	// Uninstalled is why the last certificate issued was not installed.
 	Uninstalled string `json:"uninstalled,omitempty"`
 	// Certificate is the SHA-256 fingerprint of the certificate last
@@ -245,9 +248,11 @@ func (a ACME) For(at time.Time, serial int64) ACMERun {
 }
 
 // Failed reports whether an Administrator should be told: production runs
-// have failed for a day, or a certificate was issued and not installed.
+// have failed for a day, none could be started for a day, or a certificate
+// was issued and not installed.
 func (s ACMEState) Failed(now time.Time) bool {
-	return !s.Failing.IsZero() && now.Sub(s.Failing) >= 24*time.Hour || s.Uninstalled != ""
+	late := func(since time.Time) bool { return !since.IsZero() && now.Sub(since) >= 24*time.Hour }
+	return late(s.Failing) || late(s.Held) || s.Uninstalled != ""
 }
 
 // on reports whether any choice is set, which needs request format 1.

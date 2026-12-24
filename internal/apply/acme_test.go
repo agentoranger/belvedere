@@ -393,6 +393,142 @@ func TestACMEBacksOffAfterFailures(t *testing.T) {
 	}
 }
 
+// Another key type is another certificate: once its test has passed it is
+// ordered at once, not at the time the schedule set for the one before it.
+func TestACMEOrdersAtOnceAfterTheKeyTypeChanges(t *testing.T) {
+	t.Parallel()
+	b, ca := acmeBox(t)
+	on := system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"}
+	b.acme(on)
+	b.run(noon)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(time.Second))
+	certificate, key := ca.issue(t, ecKey(t), acmeName)
+	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
+	ran := b.run(noon.Add(2 * time.Minute))
+	if b.desk.Status().ACME.Installed.IsZero() {
+		t.Fatalf("the first certificate was not installed: %+v", b.desk.Status().ACME)
+	}
+	if strings.Contains(ran+b.run(noon.Add(2*time.Minute+time.Second)), startedRun) {
+		t.Errorf("the certificate that was just installed was ordered again: %q", ran)
+	}
+	on.Key = system.KeyRSA
+	b.acme(on)
+	if ran := b.run(noon.Add(3 * time.Minute)); strings.Contains(ran, startedRun) {
+		t.Errorf("another key type was ordered before its test passed: %q", ran)
+	}
+	b.finish(acme.Result{At: noon.Add(4 * time.Minute), Name: acmeName, Key: system.KeyRSA, Mode: acme.ModeTest}, nil, nil)
+	if ran := b.run(noon.Add(5 * time.Minute)); !strings.Contains(ran, startedRun) || b.job().Mode != acme.ModeOrder || b.job().Key != system.KeyRSA {
+		t.Fatalf("after the test of another key type passed, the run ran %q for %+v; want an order for it at once", ran, b.job())
+	}
+	// A failed order of it waits as any failed order does.
+	failed := acme.Result{At: noon.Add(6 * time.Minute), Name: acmeName, Key: system.KeyRSA, Mode: acme.ModeOrder}
+	failed.Problem = "The CA refused the order."
+	b.finish(failed, nil, nil)
+	b.run(noon.Add(7 * time.Minute))
+	next := b.desk.Status().ACME.Next
+	if ran := b.run(noon.Add(8 * time.Minute)); strings.Contains(ran, startedRun) {
+		t.Errorf("a failed order of the new key type was started again within the hour: %q", ran)
+	}
+	// The result stays in its file: a later look must not count it again.
+	if again := b.desk.Status().ACME.Next; !again.Equal(next) {
+		t.Errorf("the next order moved from %v to %v with no new result", next, again)
+	}
+}
+
+// A kiosk that is turned on and can order nothing, because a test of its
+// choices has not passed or its setup broke, raises the alert after a day,
+// as failing orders do. Paused, or able to order again, it does not.
+func TestACMEThatCannotOrderRaisesTheAlertAfterADay(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	on := system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"}
+	b.acme(on)
+	b.run(noon)
+	if s := b.desk.Status().ACME; !s.Held.Equal(noon) || s.Failed(noon.Add(23*time.Hour)) || !s.Failed(noon.Add(24*time.Hour)) {
+		t.Errorf("turned on without a passed test: held since %v, want since noon and the alert a day later; %+v", s.Held, s)
+	}
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	if b.run(noon.Add(time.Minute)); !b.desk.Status().ACME.Held.IsZero() {
+		t.Errorf("after the test passed the kiosk still counts as held: %+v", b.desk.Status().ACME)
+	}
+	b.write(filepath.Join(b.paths.ACME, acmeConf), "PLUGIN=x\n")
+	b.run(noon.Add(time.Hour))
+	b.run(noon.Add(2 * time.Hour))
+	if s := b.desk.Status().ACME; !s.Held.Equal(noon.Add(time.Hour)) || !s.Failed(noon.Add(25*time.Hour)) {
+		t.Errorf("with a configuration that cannot be used: held since %v, want since the first run that found it; %+v", s.Held, s)
+	}
+	on.Paused = true
+	b.acme(on)
+	if b.run(noon.Add(3 * time.Hour)); !b.desk.Status().ACME.Held.IsZero() {
+		t.Errorf("paused, the kiosk counts as held: %+v", b.desk.Status().ACME)
+	}
+}
+
+// A result larger than any run writes is not taken: carried into the status,
+// it would make the status too large for the service to read at all. Nor is
+// one dated ahead of the clock, which would hide every result up to its date.
+func TestACMEResultTooLargeOrAheadIsNotTaken(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
+	b.run(noon)
+	huge := acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}
+	huge.Problem = strings.Repeat("x", maxResult)
+	b.finish(huge, nil, nil)
+	b.run(noon.Add(time.Minute))
+	if s := b.desk.Status().ACME; s.Tested != nil || s.Client == "" {
+		t.Errorf("status after a result of %d bytes: tested %+v, client %q; want no test taken and a status the service reads", maxResult, s.Tested, s.Client)
+	}
+	b.finish(acme.Result{At: noon.Add(time.Hour), Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	if b.run(noon.Add(2 * time.Minute)); b.desk.Status().ACME.Tested != nil {
+		t.Errorf("a result dated an hour ahead was taken: %+v", b.desk.Status().ACME.Tested)
+	}
+}
+
+// A certificate is not read while a run holds its lock, which replaces the
+// certificate and its key one after the other; and an expired one, left by
+// an order made before the client was turned off for a time, is not what
+// the next order brings, so it raises nothing.
+func TestACMEInstallsNothingHalfWrittenOrExpired(t *testing.T) {
+	t.Parallel()
+	b, ca := acmeBox(t)
+	on := system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"}
+	b.acme(on)
+	b.run(noon)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(time.Second))
+	certificate, key := ca.issue(t, ecKey(t), acmeName)
+	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
+	lock, err := os.OpenFile(filepath.Join(b.paths.ACMEHome, acme.LockFile), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := lockFile(lock); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(2 * time.Minute)); strings.Contains(ran, "validate") || !b.desk.Status().ACME.Running {
+		t.Errorf("while a run held its lock, the run ran %q; want nothing installed and the status Running", ran)
+	}
+	_ = lock.Close()
+	if ran := b.run(noon.Add(3 * time.Minute)); !strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != string(certificate) {
+		t.Errorf("after the run ended, the run ran %q; want the certificate installed", ran)
+	}
+	// Turned off, and on again long after the certificate expired, with the
+	// same file still there.
+	b.acme(system.ACME{Name: acmeName, Terms: on.Terms})
+	b.run(noon.Add(4 * time.Minute))
+	later := noon.Add(20 * 365 * 24 * time.Hour)
+	b.acme(on)
+	if ran := b.run(later); !strings.Contains(ran, startedRun) {
+		t.Errorf("turned on again, the run ran %q; want an order started", ran)
+	}
+	if s := b.desk.Status().ACME; s.Uninstalled != "" {
+		t.Errorf("an expired certificate left in the client's folder was reported: %q", s.Uninstalled)
+	}
+}
+
 // A run that was started and neither holds its lock nor reports within two
 // minutes is a failure, and a renewal asked for again within ten minutes of
 // the last start waits.
@@ -517,7 +653,7 @@ func TestACMEConfiguration(t *testing.T) {
 	}
 	b.write(conf, "DIRECTORY=\"https://ca/d\"\nRESOLVERS=192.0.2.53 192.0.2.54\n")
 	c, _ := readACMEConfig(b.paths)
-	if c.Directory != "https://ca/d" || c.Staging != c.Directory || c.Issuer != "" || len(c.Resolvers) != 2 || c.Binding != "" {
+	if c.Directory != "https://ca/d" || c.Staging != c.Directory || c.Issuer != "" || strings.Join(c.Resolvers, " ") != "192.0.2.53:53 192.0.2.54:53" || c.Binding != "" {
 		t.Errorf("a CA of its own: %+v", c)
 	}
 	// Without the file, Let's Encrypt with the system's resolvers; an
