@@ -18,7 +18,7 @@
 </form>
 <dl>
   <dt>Username</dt><dd>Lowercase letters, digits, periods, hyphens, and underscores.</dd>
-  <dt>Password</dt><dd>Minimum {{.MinPass}} characters, changed at first sign-in.</dd>
+  <dt>Temporary password</dt><dd>Minimum {{.MinPass}} characters, changed at first sign-in.</dd>
 </dl>
 <p class="note">A Host has no access until a site is assigned.</p>
 </section>
@@ -52,7 +52,7 @@
           <input type="hidden" name="action" value="edit">
           {{if and .Host .Sites}}<input type="hidden" name="host" value="1">
           <button type="button" class="pick" popovertarget="sites-{{.ID}}" aria-label="Sites of {{.Name}}: {{.SitesLabel}}"><span>{{.SitesLabel}}</span></button>
-          <div class="menu" id="sites-{{.ID}}" popover>
+          <div class="menu" id="sites-{{.ID}}" popover role="group" aria-label="Sites of {{.Name}}">
             {{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}"{{if .On}} checked{{end}}> {{.Code}}</label>{{end}}
           </div>
           {{else}}<button type="button" class="pick" disabled><span>{{.SitesLabel}}</span></button>
@@ -62,7 +62,7 @@
       <td>
         {{if .Factor}}<form method="post" action="{{.Action}}">
           <span class="state">On</span>
-          <button name="action" value="factor-off" aria-label="Reset two-factor authentication for {{.Name}}" data-confirm="Reset two-factor authentication for {{.Name}}? Codes from the account's current authenticator app are no longer accepted.">Reset</button>
+          <button class="danger" name="action" value="factor-off" aria-label="Reset two-factor authentication for {{.Name}}" data-confirm="Reset two-factor authentication for {{.Name}}? Codes from the account's current authenticator app are no longer accepted.">Reset</button>
         </form>{{else}}Off{{end}}
       </td>
       <td>
@@ -70,6 +70,7 @@
           {{if .Local}}<button type="button" class="opens" popovertarget="account-{{.ID}}" aria-label="Edit email and password of {{.Name}}">Edit</button>
           {{end}}{{if .Disabled}}<button name="action" value="enable" aria-label="Enable {{.Name}}">Enable</button>
           {{else}}<button name="action" value="disable"{{if .Self}} disabled{{end}} aria-label="Disable {{.Name}}">Disable</button>{{end}}
+          <button form="edit-{{.ID}}" aria-label="Save role and sites of {{.Name}}">Save</button>
         </form>
         {{if .Local}}<div class="menu panel" id="account-{{.ID}}" popover>
           <form method="post" action="{{.Action}}">
@@ -81,7 +82,7 @@
             <button name="action" value="password" aria-label="Set password for {{.Name}}">Set</button>
           </form>
         </div>
-        {{end}}<button form="edit-{{.ID}}" aria-label="Save role and sites of {{.Name}}">Save</button>
+        {{end}}
       </td>
     </tr>
     {{end}}

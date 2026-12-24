@@ -625,11 +625,12 @@ body > .ok {
 /* A form awaiting its response: its buttons, its fields and its table row's
    fields (some belong to it from outside) take no click, since the response
    replaces what a second change would have set. A list's button, which looks
-   like a field, is not dimmed. */
+   like a field, is not dimmed; a hidden form's button is beside it. */
 form[aria-busy] {
   cursor: progress;
 
-  & button:not(.pick) {
+  & button:not(.pick),
+  :has(> &[hidden]) button[form] {
     opacity: .45;
     pointer-events: none;
   }
