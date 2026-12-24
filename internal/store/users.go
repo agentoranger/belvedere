@@ -246,7 +246,7 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, moved Moved, err error) {
 	var id int64
 	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
-		if id, moved, err = place(ctx, tx, source, subject, said, now); err != nil {
+		if id, moved, err = place(ctx, &compiled{Tx: tx}, source, subject, said, now); err != nil {
 			return err
 		}
 		// Read in the transaction, so the role is this sign-in's.
@@ -538,18 +538,19 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		if err != nil {
 			return err
 		}
+		every := &compiled{Tx: tx}
 		for _, one := range unseen {
 			if _, listed := people[one.subject]; listed {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, one.subject); err != nil {
+			if _, err := every.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, one.subject); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM user WHERE id = ?1 AND source <> 'local'
+			if _, err := every.ExecContext(ctx, `DELETE FROM user WHERE id = ?1 AND source <> 'local'
 				AND NOT EXISTS (SELECT 1 FROM user_identity WHERE user_id = ?1)`, one.user); err != nil {
 				return err
 			}
-			if err := release(ctx, tx, source, one.subject); err != nil {
+			if err := release(ctx, every, source, one.subject); err != nil {
 				return err
 			}
 		}
@@ -565,7 +566,7 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		for _, subject := range slices.Sorted(maps.Keys(people)) {
 			said := people[subject]
 			said.only = !others
-			_, moved, err := place(ctx, tx, source, subject, said, now)
+			_, moved, err := place(ctx, every, source, subject, said, now)
 			if err != nil {
 				return err
 			}

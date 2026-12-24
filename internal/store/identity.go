@@ -64,7 +64,7 @@ func identities(text string) []Identity {
 //
 // moved says which other rows changed. A local account has no identity, so
 // none is ever placed in its row.
-func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed, now time.Time) (id int64, moved Moved, err error) {
+func place(ctx context.Context, tx *compiled, source, subject string, said Listed, now time.Time) (id int64, moved Moved, err error) {
 	upn, mail := strings.ToLower(said.UPN), strings.ToLower(said.Mail)
 	if said.Was != "" && said.Was != subject {
 		if moved.Joined, err = adopt(ctx, tx, source, said.Was, subject); err != nil {
@@ -178,7 +178,7 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 // row no longer has, onto one it has. Pairs are unique, so a row keeping it
 // would refuse a returning account a row of its own; that account must be
 // matched afresh like any unknown one.
-func release(ctx context.Context, tx *sql.Tx, source, subject string) error {
+func release(ctx context.Context, tx *compiled, source, subject string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE OR IGNORE user SET (source, subject) =
 			(SELECT i.source, i.subject FROM user_identity i WHERE i.user_id = user.id ORDER BY i.source, i.subject LIMIT 1)
 		WHERE source = ?1 AND subject = ?2
@@ -198,7 +198,7 @@ type Moved struct{ Joined, Unlinked int64 }
 // it protects that account). The new row copies name, role and disabled
 // until its directory says otherwise, with no sites and no sign-in; Entra ID
 // sessions end. Each row keeps its own account's address.
-func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int64, err error) {
+func unlink(ctx context.Context, tx *compiled, row int64, now time.Time) (made int64, err error) {
 	type account struct{ source, subject, mail string }
 	var address string
 	// Entra ID's account last.
@@ -270,7 +270,7 @@ func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int
 // adopt moves an identity from subject was to the subject its source now
 // uses; the source itself says they are one account. If a sync already made
 // a row under the new subject, the rows merge and joined is the one removed.
-func adopt(ctx context.Context, tx *sql.Tx, source, was, subject string) (joined int64, err error) {
+func adopt(ctx context.Context, tx *compiled, source, was, subject string) (joined int64, err error) {
 	var old, listed int64
 	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, was).Scan(&old)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -311,7 +311,7 @@ type names struct{ upn, mail, sid string }
 // mailbox is not taken for it). The other row must have no identity from
 // this directory and share none with own: one directory's two identities
 // are two people.
-func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int64, by names) (int64, error) {
+func samePerson(ctx context.Context, tx *compiled, source, subject string, own int64, by names) (int64, error) {
 	// alone reports that no second account here has the value in columns.
 	// It is asked only about a value that found someone.
 	alone := func(value string, columns []string) (bool, error) {
@@ -420,7 +420,7 @@ func samePersonQuery(column string, unlessSID bool) string {
 // else the older. It takes the other's identities and sites, its second
 // factor and address if it has none, and its disabled flag, so a disabled
 // account stays disabled. The other row's sessions end with it.
-func join(ctx context.Context, tx *sql.Tx, a, b int64) (keep, drop int64, err error) {
+func join(ctx context.Context, tx *compiled, a, b int64) (keep, drop int64, err error) {
 	var seenA, seenB bool
 	err = tx.QueryRowContext(ctx, `SELECT (SELECT seen_at IS NOT NULL FROM user WHERE id = ?),
 		(SELECT seen_at IS NOT NULL FROM user WHERE id = ?)`, a, b).Scan(&seenA, &seenB)

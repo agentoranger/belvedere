@@ -46,6 +46,48 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// compiled is a transaction that compiles each statement's text once, for
+// a loop that runs the same few statements for every person or visit:
+// SQLite takes longer to compile one than to run it. The transaction's end
+// closes them.
+type compiled struct {
+	*sql.Tx
+	made map[string]*sql.Stmt
+}
+
+func (c *compiled) statement(ctx context.Context, query string) (*sql.Stmt, error) {
+	if made, ok := c.made[query]; ok {
+		return made, nil
+	}
+	made, err := c.Tx.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	if c.made == nil {
+		c.made = map[string]*sql.Stmt{}
+	}
+	c.made[query] = made
+	return made, nil
+}
+
+func (c *compiled) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	made, err := c.statement(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	return made.ExecContext(ctx, args...)
+}
+
+// QueryRowContext leaves a text that does not compile to the transaction,
+// whose row carries the error.
+func (c *compiled) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	made, err := c.statement(ctx, query)
+	if err != nil {
+		return c.Tx.QueryRowContext(ctx, query, args...)
+	}
+	return made.QueryRowContext(ctx, args...)
+}
+
 // CheckIn stores a visit under the kiosk-chosen id, the visit's key: a
 // retry after a dropped connection returns repeat and writes nothing.
 //
@@ -369,7 +411,7 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 			if err != nil {
 				return err
 			}
-			end := chainEnd{tx: tx}
+			end := chainEnd{tx: &compiled{Tx: tx}}
 			for _, id := range ids {
 				if err := end.append(ctx, visit.Event{
 					VisitID: id, Type: visit.AutoClose, Site: site, At: now,
@@ -503,9 +545,10 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 			if err != nil {
 				return err
 			}
-			end := chainEnd{tx: tx}
+			every := &compiled{Tx: tx}
+			end := chainEnd{tx: every}
 			for _, v := range list {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM visitor_detail WHERE visit_id = ?", v.id); err != nil {
+				if _, err := every.ExecContext(ctx, "DELETE FROM visitor_detail WHERE visit_id = ?", v.id); err != nil {
 					return err
 				}
 				if err := end.append(ctx, visit.Event{

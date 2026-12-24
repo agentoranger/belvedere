@@ -133,6 +133,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 			return err
 		}
 		var left []string
+		every := &compiled{Tx: tx}
 		known := make(map[string]bool, len(stored))
 		for _, p := range stored {
 			known[p.Key] = true
@@ -141,7 +142,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 			case !still:
 				left = append(left, p.Key)
 			case now != p:
-				if _, err := tx.ExecContext(ctx, "UPDATE site_person SET name = ?, mail = ?, upn = ?, entra = ?, user_id = ? WHERE site = ? AND person = ?",
+				if _, err := every.ExecContext(ctx, "UPDATE site_person SET name = ?, mail = ?, upn = ?, entra = ?, user_id = ? WHERE site = ? AND person = ?",
 					now.Name, now.Mail, now.UPN, now.Entra, intOrNull(now.account), site, p.Key); err != nil {
 					return err
 				}
@@ -155,7 +156,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 			}
 		}
 		for _, key := range left {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM site_person WHERE site = ? AND person = ?", site, key); err != nil {
+			if _, err := every.ExecContext(ctx, "DELETE FROM site_person WHERE site = ? AND person = ?", site, key); err != nil {
 				return err
 			}
 		}
@@ -164,7 +165,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 				continue
 			}
 			p := listed[key]
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO site_person (site, person, name, mail, upn, entra, user_id)
+			if _, err := every.ExecContext(ctx, `INSERT OR IGNORE INTO site_person (site, person, name, mail, upn, entra, user_id)
 				VALUES (?, ?, ?, ?, ?, ?, ?)`, site, p.Key, p.Name, p.Mail, p.UPN, p.Entra, intOrNull(p.account)); err != nil {
 				return err
 			}

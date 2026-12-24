@@ -93,6 +93,12 @@ type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
+// runner is a write transaction, compiled or not.
+type runner interface {
+	queryer
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // Head returns the chain's head.
 func (s *Store) Head(ctx context.Context) (Head, error) {
 	return headIn(ctx, s.read)
@@ -101,7 +107,7 @@ func (s *Store) Head(ctx context.Context) (Head, error) {
 // appendEvent links an event to the end of the chain inside the caller's
 // transaction. Every event is written through it; the single write
 // connection keeps two appends from interleaving.
-func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) error {
+func appendEvent(ctx context.Context, tx runner, ev visit.Event) error {
 	return (&chainEnd{tx: tx}).append(ctx, ev)
 }
 
@@ -110,7 +116,7 @@ func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) error {
 // between would reuse a sequence number, which the primary key refuses, so a
 // misuse fails the transaction rather than forking the chain.
 type chainEnd struct {
-	tx   *sql.Tx
+	tx   runner
 	head Head
 	read bool
 }
