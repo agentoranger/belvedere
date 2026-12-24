@@ -566,7 +566,7 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 		started = updates.Unstarted(now)
 	}
 	if next, ok := updates.Next(now, started); ok {
-		page.Next = next.In(h.viewer(r)).Format("Mon, Jan 2, 3:04 PM")
+		page.Next = timeIn(h.viewer(r), next)
 	}
 	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
