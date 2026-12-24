@@ -72,6 +72,37 @@ func goldenEvent2() Event {
 	}
 }
 
+// canonicalDetail returns a detail row's serialization.
+func canonicalDetail(d Detail) []byte {
+	e := begin()
+	e.detail(d)
+	return e.buf
+}
+
+// A verification hashes every row of the record: a hash allocates its
+// result and nothing else, and checking a link allocates nothing.
+//
+// Not parallel: it counts allocations.
+func TestHashingAllocatesOnlyItsResult(t *testing.T) {
+	d, ev := goldenDetail2(), goldenEvent1()
+	for name, c := range map[string]struct {
+		most float64
+		do   func()
+	}{
+		"a detail's digest": {1, func() { DetailDigest(d) }},
+		"an event's hash":   {1, func() { RowHash(ev) }},
+		"a link's check": {0, func() {
+			if err := CheckLink(0, GenesisHash, ev); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		if got := testing.AllocsPerRun(100, c.do); got > c.most {
+			t.Errorf("%s makes %v allocations, want at most %v", name, got, c.most)
+		}
+	}
+}
+
 func TestGoldenBytes(t *testing.T) {
 	t.Parallel()
 	want := "v1" +

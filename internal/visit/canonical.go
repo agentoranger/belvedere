@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,13 +43,26 @@ type encoder struct {
 	buf []byte
 }
 
-func newEncoder() *encoder {
-	return &encoder{buf: []byte("v1")}
+// encoders keeps the buffers between serializations: a verification hashes
+// every event and every detail of the record, and the hash function keeps a
+// buffer from living in its caller's frame.
+var encoders = sync.Pool{New: func() any { return &encoder{buf: make([]byte, 0, 512)} }}
+
+// begin starts a serialization, which hash ends.
+func begin() *encoder {
+	e := encoders.Get().(*encoder)
+	e.buf = append(e.buf[:0], "v1"...)
+	return e
+}
+
+// length writes the prefix of a field of n bytes.
+func (e *encoder) length(n int) {
+	e.buf = strconv.AppendInt(e.buf, int64(n), 10)
+	e.buf = append(e.buf, ':')
 }
 
 func (e *encoder) text(s string) {
-	e.buf = strconv.AppendInt(e.buf, int64(len(s)), 10)
-	e.buf = append(e.buf, ':')
+	e.length(len(s))
 	e.buf = append(e.buf, s...)
 }
 
@@ -66,7 +80,10 @@ func (e *encoder) optText(s string) {
 }
 
 func (e *encoder) integer(n int64) {
-	e.text(strconv.FormatInt(n, 10))
+	var digits [20]byte
+	text := strconv.AppendInt(digits[:0], n, 10)
+	e.length(len(text))
+	e.buf = append(e.buf, text...)
 }
 
 // optInteger encodes zero as null.
@@ -79,7 +96,10 @@ func (e *encoder) optInteger(n int64) {
 }
 
 func (e *encoder) time(t time.Time) {
-	e.text(FormatTime(t))
+	var space [len(time.RFC3339)]byte
+	text := AppendTime(space[:0], t)
+	e.length(len(text))
+	e.buf = append(e.buf, text...)
 }
 
 // FormatTime returns a time as the record holds it: RFC 3339 in UTC, to the
@@ -87,6 +107,11 @@ func (e *encoder) time(t time.Time) {
 // hash covers the time exactly as its row stores it.
 func FormatTime(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
+}
+
+// AppendTime appends FormatTime's text to dst.
+func AppendTime(dst []byte, t time.Time) []byte {
+	return t.UTC().Truncate(time.Second).AppendFormat(dst, time.RFC3339)
 }
 
 func (e *encoder) boolean(b bool) {
@@ -98,16 +123,19 @@ func (e *encoder) boolean(b bool) {
 }
 
 func (e *encoder) bytes(b []byte) {
-	e.text(hex.EncodeToString(b))
+	e.length(hex.EncodedLen(len(b)))
+	e.buf = hex.AppendEncode(e.buf, b)
 }
 
-func (e *encoder) sum() string {
+// hash ends the serialization and writes its SHA-256 in lowercase hex.
+func (e *encoder) hash() (text [sha256.Size * 2]byte) {
 	sum := sha256.Sum256(e.buf)
-	return hex.EncodeToString(sum[:])
+	hex.Encode(text[:], sum[:])
+	encoders.Put(e)
+	return text
 }
 
-func canonicalDetail(d Detail) []byte {
-	e := newEncoder()
+func (e *encoder) detail(d Detail) {
 	e.text(d.VisitID)
 	e.bytes(d.Salt)
 	e.text(d.Name)
@@ -116,12 +144,10 @@ func canonicalDetail(d Detail) []byte {
 	e.text(d.Host)
 	e.text(d.Purpose)
 	e.boolean(d.USPerson)
-	return e.buf
 }
 
-// canonicalEvent excludes the row hash itself.
-func canonicalEvent(ev Event) []byte {
-	e := newEncoder()
+// event excludes the row hash itself.
+func (e *encoder) event(ev *Event) {
 	e.text(ev.PrevHash)
 	e.integer(ev.Seq)
 	e.optText(ev.VisitID)
@@ -132,20 +158,28 @@ func canonicalEvent(ev Event) []byte {
 	e.optInteger(ev.NDAVersion)
 	e.optText(ev.DetailDigest)
 	e.optText(ev.ReplacedHead)
-	return e.buf
 }
 
 // DetailDigest is the SHA-256, in lowercase hex, of the canonical detail
 // row. A check-in event stores it, so the chain commits to the details.
 func DetailDigest(d Detail) string {
-	e := encoder{buf: canonicalDetail(d)}
-	return e.sum()
+	e := begin()
+	e.detail(d)
+	hash := e.hash()
+	return string(hash[:])
+}
+
+// rowHash is the hash of the canonical event.
+func rowHash(ev *Event) [sha256.Size * 2]byte {
+	e := begin()
+	e.event(ev)
+	return e.hash()
 }
 
 // RowHash is the SHA-256, in lowercase hex, of the canonical event.
 func RowHash(ev Event) string {
-	e := encoder{buf: canonicalEvent(ev)}
-	return e.sum()
+	hash := rowHash(&ev)
+	return string(hash[:])
 }
 
 // ErrChain is wrapped by every broken-link error, for use with errors.Is.
@@ -159,7 +193,8 @@ func CheckLink(prevSeq int64, prevHash string, ev Event) error {
 		return fmt.Errorf("%w: event %d is out of sequence after event %d", ErrChain, ev.Seq, prevSeq)
 	case ev.PrevHash != prevHash:
 		return fmt.Errorf("%w: event %d does not link to the preceding event", ErrChain, ev.Seq)
-	case ev.RowHash != RowHash(ev):
+	}
+	if hash := rowHash(&ev); ev.RowHash != string(hash[:]) {
 		return fmt.Errorf("%w: event %d was modified after it was written", ErrChain, ev.Seq)
 	}
 	return nil
