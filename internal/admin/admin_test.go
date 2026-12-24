@@ -1186,7 +1186,7 @@ func TestPublishNDAText(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/nda", session, nil).Body.String()
-	if !strings.Contains(page, "NDA Version 1 (Current)") || !strings.Contains(page, "<p>All of it.</p>") || !strings.Contains(page, f.nda.SHA256) {
+	if !strings.Contains(page, "Agreement Version 1 (Current)") || !strings.Contains(page, "<p>All of it.</p>") || !strings.Contains(page, f.nda.SHA256) {
 		t.Errorf("the NDA page does not show version 1 as current with its text and its SHA-256: %s", page)
 	}
 
@@ -1211,7 +1211,7 @@ func TestPublishNDAText(t *testing.T) {
 		t.Errorf("the current NDA after publishing: %+v, error %v, want version 2 with the trimmed text and LF line breaks, published by admin@example.com", current, err)
 	}
 	page = f.request("GET", "/admin/nda", session, nil).Body.String()
-	for _, want := range []string{"NDA Version 2 (Current)", "&lt;i&gt;Second&lt;/i&gt; paragraph.", "first@example.com", "admin@example.com", f.nda.SHA256, current.SHA256} {
+	for _, want := range []string{"Agreement Version 2 (Current)", "&lt;i&gt;Second&lt;/i&gt; paragraph.", "first@example.com", "admin@example.com", f.nda.SHA256, current.SHA256} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the NDA page does not contain %q", want)
 		}
