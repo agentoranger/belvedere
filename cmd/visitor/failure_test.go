@@ -112,7 +112,7 @@ func TestRunWithFailingDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com", time.Now()), db.Close()); err != nil {
+		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com"), db.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}

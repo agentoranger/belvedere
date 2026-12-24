@@ -184,7 +184,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	case !h.confirmed(r, form.fields["confirm"]):
 		h.reject(w, r, user, h.backupData(r), "Failed to restore the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 	default:
-		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, h.now()))
+		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name))
 	}
 }
 
@@ -194,7 +194,7 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User)
 		h.reject(w, r, user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
-	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
+	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name))
 }
 
 // replaced answers a restore or reset and, once it is staged, restarts the

@@ -1042,7 +1042,7 @@ func BenchmarkRestore(b *testing.B) {
 		f := openScaled(b, sc.size)
 		logEnv(b, f.Store)
 		for b.Loop() {
-			if err := f.StageRestore(b.Context(), bytes.NewReader(sc.snapshot), "admin", t0); err != nil {
+			if err := f.StageRestore(b.Context(), bytes.NewReader(sc.snapshot), "admin"); err != nil {
 				b.Fatal(err)
 			}
 			b.StopTimer()
@@ -1061,7 +1061,7 @@ func BenchmarkRestore(b *testing.B) {
 		}
 		for b.Loop() {
 			b.StopTimer()
-			err := errors.Join(s.StageRestore(b.Context(), bytes.NewReader(sc.snapshot), "admin", t0), s.Close())
+			err := errors.Join(s.StageRestore(b.Context(), bytes.NewReader(sc.snapshot), "admin"), s.Close())
 			if err != nil {
 				b.Fatal(err)
 			}

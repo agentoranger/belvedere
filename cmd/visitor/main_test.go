@@ -490,7 +490,7 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StageReset(ctx, "admin@example.com", time.Now()); err != nil {
+	if err := db.StageReset(ctx, "admin@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -570,7 +570,7 @@ func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StageReset(ctx, "admin@example.com", time.Now()); err != nil {
+	if err := db.StageReset(ctx, "admin@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -811,7 +811,7 @@ func TestRunResumesOutagesUnlessReplaced(t *testing.T) {
 	if db, err = store.Open(ctx, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(db.StageReset(ctx, "admin@example.com", time.Now()), db.Close()); err != nil {
+	if err := errors.Join(db.StageReset(ctx, "admin@example.com"), db.Close()); err != nil {
 		t.Fatal(err)
 	}
 	if logs := served(t, p, nil); !strings.Contains(logs, `"msg":"the database was replaced"`) {
@@ -890,7 +890,7 @@ func TestRunReportsFailedReplacements(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com", time.Now()), db.Close()); err != nil {
+		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com"), db.Close()); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte(strings.Repeat("not a database ", 300)), 0o600); err != nil {

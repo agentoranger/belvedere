@@ -54,7 +54,6 @@ func (r Refused) Error() string { return string(r) }
 type pending struct {
 	Kind visit.EventType `json:"kind"` // restore or reset
 	By   string          `json:"by"`
-	At   time.Time       `json:"at"`
 }
 
 func (s *Store) sibling(name string) string {
@@ -130,8 +129,8 @@ func (s *Store) ExpireSafetyCopies(now time.Time) error {
 
 // stage writes the note, last and atomically: a staged file without its
 // note was never accepted.
-func (s *Store) stage(kind visit.EventType, by string, now time.Time) error {
-	body, err := json.Marshal(pending{Kind: kind, By: by, At: now.UTC()})
+func (s *Store) stage(kind visit.EventType, by string) error {
+	body, err := json.Marshal(pending{Kind: kind, By: by})
 	if err != nil {
 		return err
 	}
@@ -147,7 +146,7 @@ func (s *Store) notPending() error {
 
 // StageRestore checks an uploaded database and stages it for the next
 // start. A file that fails a check is deleted and the error is a Refused.
-func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string, now time.Time) error {
+func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
 	if err := s.notPending(); err != nil {
@@ -170,12 +169,12 @@ func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string, n
 	if err := s.dir.Rename(uploadFile, pendingFile); err != nil {
 		return err
 	}
-	return s.stage(visit.Restore, by, now)
+	return s.stage(visit.Restore, by)
 }
 
 // StageReset stages an empty database for the next start: no visits, NDA
 // texts, kiosks or accounts but the first. Sites and settings carry over.
-func (s *Store) StageReset(ctx context.Context, by string, now time.Time) error {
+func (s *Store) StageReset(ctx context.Context, by string) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
 	if err := s.notPending(); err != nil {
@@ -191,7 +190,7 @@ func (s *Store) StageReset(ctx context.Context, by string, now time.Time) error 
 	if err != nil {
 		return errors.Join(fmt.Errorf("make the empty database: %w", err), removeDatabase(s.dir, pendingFile))
 	}
-	return s.stage(visit.Reset, by, now)
+	return s.stage(visit.Reset, by)
 }
 
 // check runs every test a restore requires on an uploaded file, opened
@@ -351,6 +350,7 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 		return nil
 	})
 }
+
 // revokeTablets ends every enrollment in a restored snapshot. The database
 // it replaces could not be read, so nothing says which of them this
 // installation has revoked since the snapshot was taken.
@@ -359,7 +359,6 @@ func (s *Store) revokeTablets(ctx context.Context, now time.Time) error {
 		token_hash = NULL, code_hash = NULL, code_expires_at = NULL, device_key = NULL`, formatTime(now))
 	return err
 }
-
 
 // markReplaced writes a replacing database's first event, a restore or
 // reset naming the replaced chain's head, so the chain shows where the

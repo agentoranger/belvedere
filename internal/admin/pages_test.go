@@ -495,7 +495,7 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		t.Errorf("an export from a day that is no date: status %d, want 400 and a \"refused\" field that begins with \"Invalid search: \": %s", w.Code, logged)
 	}
 
-	if err := f.store.StageReset(t.Context(), "admin@example.com", f.now); err != nil {
+	if err := f.store.StageReset(t.Context(), "admin@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	refused("a reset while one is pending", 409, post("/admin/backup/reset", url.Values{"confirm": {host}}))

@@ -89,7 +89,7 @@ func stage(t *testing.T, s *Store, path string) error {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	return s.StageRestore(t.Context(), file, admin, t0)
+	return s.StageRestore(t.Context(), file, admin)
 }
 
 // beside lists the database's folder, except the database's own files.
@@ -258,7 +258,7 @@ func TestRestore(t *testing.T) {
 	if err := stage(t, f.Store, path); !errors.Is(err, ErrPending) {
 		t.Errorf("staging a second restore: error %v, want ErrPending", err)
 	}
-	if err := f.StageReset(ctx, admin, t0); !errors.Is(err, ErrPending) {
+	if err := f.StageReset(ctx, admin); !errors.Is(err, ErrPending) {
 		t.Errorf("staging a reset while a restore is pending: error %v, want ErrPending", err)
 	}
 	f.Close()
@@ -390,7 +390,7 @@ func TestReset(t *testing.T) {
 	if report, err := f.Verify(ctx, &Head{Seq: old.Seq, Hash: strings.Repeat("ab", 32)}); err != nil || report.OK() {
 		t.Fatalf("Verify against a head the chain lacks: %+v, error %v; want a problem", report, err)
 	}
-	if err := f.StageReset(ctx, admin, t0); err != nil {
+	if err := f.StageReset(ctx, admin); err != nil {
 		t.Fatal(err)
 	}
 	if err := stage(t, f.Store, snapshot(t, f.Store)); !errors.Is(err, ErrPending) {
@@ -468,7 +468,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin, t0); err != nil {
+		if err := f.StageReset(ctx, admin); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
@@ -504,7 +504,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 	t.Run("after the rename, before the pending note was removed", func(t *testing.T) {
 		f := setup(t)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin, t0); err != nil {
+		if err := f.StageReset(ctx, admin); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
@@ -580,7 +580,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin, t0); err != nil {
+		if err := f.StageReset(ctx, admin); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
