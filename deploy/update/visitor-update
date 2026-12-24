@@ -128,8 +128,10 @@ fi
 # One run at a time. Root's per-minute job holds the same lock briefly each
 # minute and during a web server change, so the run waits rather than give
 # up (it would not be started again that day). A service the run starts
-# must not inherit the lock (9>&-), or the supervisor would hold it.
+# must not inherit the lock (9>&-), or the supervisor would hold it. Only
+# root may open the file: whoever can open it can hold the lock.
 exec 9>/run/visitor-update.lock
+chmod 0600 /run/visitor-update.lock
 waited=0
 until flock -n 9; do
   if [ "$waited" -ge 300 ]; then

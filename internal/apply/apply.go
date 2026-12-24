@@ -319,6 +319,12 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 		return err
 	}
 	defer lock.Close()
+	// Whoever can open the file can hold the lock, and with it every update
+	// run and this job: a file that an earlier release's script made for
+	// all to read is closed here.
+	if err := lock.Chmod(0o600); err != nil {
+		return err
+	}
 	if err := lockFile(lock); err != nil {
 		return nil
 	}

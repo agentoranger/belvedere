@@ -294,6 +294,7 @@ link "$releases/current/visitor-update" /etc/periodic/daily/visitor-update
 # service that is not running reads the files when it starts.
 if [ -f /run/visitor-provision-visitor ] || [ -f /run/visitor-provision-caddy ]; then
   exec 9>/run/visitor-update.lock
+  chmod 0600 /run/visitor-update.lock
   waited=0
   until flock -n 9; do
     [ "$waited" -lt 300 ] ||
