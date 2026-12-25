@@ -4,6 +4,7 @@
 package scripts
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -67,8 +68,11 @@ echo "$(git rev-parse HEAD) $NOW" >".lab/passed-$run"
 	advisories = `[ ! -e "$STAND/unscanned" ] || exit 1
 echo "one advisory for $1"
 mkdir .lab/advisories
-printf 'Scanned.\n\n| "One" | a\\b |\n' >.lab/advisories/advisories.md
-echo "the parts of $1" >.lab/advisories/parts.cdx.json
+printf '> [!WARNING]\n> Do this.\n\n' >.lab/advisories/notice.md
+printf 'Scanned.\n\n| "One" | a\\b |\n' >.lab/advisories/assessment.md
+for kind in cdx openvex security; do
+  echo "the $kind of $1" >".lab/advisories/belvedere-$1.$kind.json"
+done
 `
 )
 
@@ -93,7 +97,7 @@ func newDesk(t *testing.T) *desk {
 	}
 	d.write(filepath.Join(d.tree, "scripts/lab/advisories"), advisories)
 	d.write(filepath.Join(d.tree, ".gitignore"), ".lab\n")
-	d.write(filepath.Join(d.tree, "CHANGELOG.md"), "# Changelog\n\n## v1.0.0 (2027-01-15)\n\nThe first.\n")
+	d.write(filepath.Join(d.tree, "CHANGELOG.md"), "# Changelog\n\n## v1.0.0 (2027-01-15)\n\nThe first.\n\n### Changes\n\n- One.\n")
 	d.write(filepath.Join(d.stand, "bin/curl"), "#!/bin/sh\n"+curl)
 	d.write(filepath.Join(d.stand, "bin/date"), "#!/bin/sh\n"+date)
 	for name, answer := range map[string]string{"rules/branches/main": branchRules, "rulesets": rulesets, "rulesets/11": branchSet, "rulesets/12": tagSet} {
@@ -176,10 +180,18 @@ func (d *desk) left(name string) string {
 
 // What a release changes on GitHub besides the tag, as curl records it.
 const (
-	made     = "repos_example_kiosk_releases\n"
-	updated  = "repos_example_kiosk_releases_77\n"
-	attached = "repos_example_kiosk_releases_77_assets_name_belvedere-v1.0.0.cdx.json\n"
+	made    = "repos_example_kiosk_releases\n"
+	updated = "repos_example_kiosk_releases_77\n"
 )
+
+// attached is what the upload of the three files changes.
+var attached = func() string {
+	var all strings.Builder
+	for _, kind := range []string{"cdx", "openvex", "security"} {
+		all.WriteString("repos_example_kiosk_releases_77_assets_name_belvedere-v1.0.0." + kind + ".json\n")
+	}
+	return all.String()
+}()
 
 // notes reads the text of the release page that was sent last.
 func (d *desk) notes() string {
@@ -195,30 +207,61 @@ func (d *desk) notes() string {
 	return page.Body
 }
 
-// A release tags the commit after both runs, tells the advisories, and makes
-// its page with them and with the file of its parts.
-func TestReleaseRunsTheLabAndPublishesTheAdvisories(t *testing.T) {
+// A release tags the commit after both runs, tells the assessment, and makes
+// its page with it: what an administrator must do first, and the files with
+// their digests.
+func TestReleaseRunsTheLabAndPublishesTheAssessment(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	out, ran, ok := d.release()
-	if !ok || ran != "check e2e" || !strings.Contains(out, "the advisories known for the parts of this release:\none advisory for v1.0.0\n") {
-		t.Errorf("released %v after the runs %q, want both runs and the advisories:\n%s", ok, ran, out)
+	if !ok || ran != "check e2e" || !strings.Contains(out, "the security assessment of this release:\none advisory for v1.0.0\n") {
+		t.Errorf("released %v after the runs %q, want both runs and the assessment:\n%s", ok, ran, out)
 	}
 	if got := d.left("changed"); got != made+attached {
-		t.Errorf("changed on GitHub: %q, want the new release page and its file", got)
+		t.Errorf("changed on GitHub: %q, want the new release page and its files", got)
 	}
-	if got := d.left("attached"); got != "the parts of v1.0.0\n" {
-		t.Errorf("attached %q, want the parts of the release", got)
+	if got := d.left("attached"); got != "the security of v1.0.0\n" {
+		t.Errorf("attached %q last, want the assessment", got)
 	}
 	notes := d.notes()
-	for _, want := range []string{"The first.\n\n### Known advisories\n\n", "(https://github.com/example/kiosk/blob/main/SECURITY.md)", "`belvedere-v1.0.0.cdx.json` below", "Scanned.\n\n| \"One\" | a\\b |\n"} {
+	const start = "The first.\n\n**Administrator action required:** Yes\n\n> [!WARNING]\n> Do this.\n\n### Changes\n\n- One.\n\n### Security assessment\n\nScanned.\n\n| \"One\" | a\\b |\n\n### Release assets\n"
+	if !strings.HasPrefix(notes, start) {
+		t.Errorf("the page does not begin with\n%s\nbut is\n%s", start, notes)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("| [belvedere-v1.0.0.cdx.json](https://github.com/example/kiosk/releases/download/v1.0.0/belvedere-v1.0.0.cdx.json) | Software bill of materials (CycloneDX) | `%x` |\n", sha256.Sum256([]byte("the cdx of v1.0.0\n"))),
+		"(https://github.com/example/kiosk/blob/main/SECURITY.md)",
+	} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("the page lacks %q:\n%s", want, notes)
 		}
 	}
-	// The page made again is the same, and its file is not sent again.
+	// The page made again is the same, and its files are not sent again.
 	if out, err := d.command("sh", "scripts/release.sh", "page", "v1.0.0"); err != nil || d.left("changed") != made+attached+updated || d.notes() != notes {
 		t.Errorf("the page made again: %v, changed %q, want the same page and nothing else:\n%s", err, d.left("changed"), out)
+	}
+	// A correction of the text on main reaches the page. A step that the
+	// changelog asks for is an action as well.
+	d.write(filepath.Join(d.tree, "CHANGELOG.md"), "## v1.0.0 (2027-01-15)\n\nCorrected.\n")
+	d.git("commit", "--quiet", "--all", "--message", "Correct")
+	d.git("push", "--quiet", "origin", "main")
+	if out, err := d.command("sh", "scripts/release.sh", "page", "v1.0.0"); err != nil || !strings.HasPrefix(d.notes(), "Corrected.\n\n**Administrator action required:** Yes\n") {
+		t.Errorf("the corrected page: %v, %s\n%s", err, d.notes(), out)
+	}
+}
+
+// Without a warning only a step in the changelog needs an administrator.
+func TestPageSaysWhetherAnActionIsRequired(t *testing.T) {
+	t.Parallel()
+	for heading, want := range map[string]string{"Changes": "No", "Required actions": "Yes"} {
+		d := newDesk(t)
+		d.write(filepath.Join(d.stand, "unscanned"), "")
+		d.write(filepath.Join(d.tree, "CHANGELOG.md"), "## v1.0.0 (2027-01-15)\n\nThe first.\n\n### "+heading+"\n\n- One.\n")
+		d.git("commit", "--quiet", "--all", "--message", "Another")
+		d.git("push", "--quiet", "origin", "main")
+		if out, _, ok := d.release(); !ok || !strings.Contains(d.notes(), "**Administrator action required:** "+want+"\n") {
+			t.Errorf("%s: released %v, want the action %s:\n%s\n%s", heading, ok, want, d.notes(), out)
+		}
 	}
 }
 
@@ -239,25 +282,25 @@ func TestPageIsCompletedFromWhatTheReleaseKept(t *testing.T) {
 	if out, err := page(); err != nil || d.left("changed") != made+attached || !strings.Contains(d.notes(), "Scanned.") {
 		t.Errorf("the page after the failure: %v, changed %q, want the page and its file:\n%s", err, d.left("changed"), out)
 	}
-	// Another file under the name is reported, not replaced.
+	// Another file under a name is reported, not replaced.
 	good := d.left("page")
 	d.write(filepath.Join(d.stand, "page"), strings.Replace(good, "sha256:", "sha256:0", 1))
 	if out, err := page(); err == nil || !strings.Contains(out, "on GitHub is not the one in") || strings.Count(d.left("changed"), attached) != 1 {
 		t.Errorf("with another file on GitHub: error %v, want a failure and no second file:\n%s", err, out)
 	}
-	// A computer without the kept advisories would publish the page without
-	// them.
-	d.write(filepath.Join(d.stand, "page"), good+"### Known advisories")
+	// A computer without the kept assessment would publish the page without
+	// it.
+	d.write(filepath.Join(d.stand, "page"), good+"### Security assessment")
 	if err := os.RemoveAll(filepath.Join(d.tree, ".lab/evidence")); err != nil {
 		t.Fatal(err)
 	}
 	before := d.left("changed")
-	if out, err := page(); err == nil || !strings.Contains(out, "does not have them") || d.left("changed") != before {
-		t.Errorf("without the kept advisories: error %v, want a failure that changes nothing:\n%s", err, out)
+	if out, err := page(); err == nil || !strings.Contains(out, "does not have it") || d.left("changed") != before {
+		t.Errorf("without the kept assessment: error %v, want a failure that changes nothing:\n%s", err, out)
 	}
 	// The page of a release from before there were any is made as it was.
 	d.write(filepath.Join(d.stand, "page"), "{\n  \"id\": 77,\n")
-	if out, err := page(); err != nil || strings.Contains(d.notes(), "advisories") {
+	if out, err := page(); err != nil || d.notes() != "The first.\n\n### Changes\n\n- One.\n" {
 		t.Errorf("the page of an earlier release: %v, want the changelog alone:\n%s", err, out)
 	}
 }
@@ -311,11 +354,11 @@ func TestReleaseGoesOnWithoutAScan(t *testing.T) {
 	d := newDesk(t)
 	d.write(filepath.Join(d.stand, "unscanned"), "")
 	out, _, ok := d.release()
-	if !ok || !strings.Contains(out, "NOT SCANNED") || d.left("changed") != made {
-		t.Errorf("released %v, changed %q, want the release, NOT SCANNED, and the page without a file:\n%s", ok, d.left("changed"), out)
+	if !ok || !strings.Contains(out, "could not be made") || d.left("changed") != made {
+		t.Errorf("released %v, changed %q, want the release, the failure told, and the page without a file:\n%s", ok, d.left("changed"), out)
 	}
-	if notes := d.notes(); !strings.Contains(notes, "### Known advisories\n\n") || !strings.Contains(notes, "**NOT SCANNED.**") || strings.Contains(notes, "cdx.json") {
-		t.Errorf("the page does not say NOT SCANNED, or names a file it does not have:\n%s", notes)
+	if notes := d.notes(); !strings.Contains(notes, "### Security assessment\n\n**Not scanned.**") || !strings.Contains(notes, "assessment incomplete") || strings.Contains(notes, "Release assets") {
+		t.Errorf("the page does not say that nothing was scanned, or lists files it does not have:\n%s", notes)
 	}
 }
 

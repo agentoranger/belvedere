@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -58,74 +59,126 @@ const build = `visitor: go1.27.5
 	build	CGO_ENABLED=0
 `
 
-// page is a SECURITY.md with three assessed rows: one found again, one whose
-// advisory is gone, and one of Alpine's.
-const page = "# Security\n\nBefore.\n\n" + begin + `Scanned on January 1, 2027:
+// page is a SECURITY.md with the place for the assessment.
+const page = "# Security\n\nBefore.\n\n" + begin + "An earlier one.\n" + end + "\nAfter.\n"
 
-| Advisory | Where | How close | Assessment |
-| --- | --- | --- | --- |
-| [GO-0000-0002](https://pkg.go.dev/vuln/GO-0000-0002) | Belvedere: example.com/used 0.0.3 | called | Not affected. It reads no files. |
-| [GO-0000-0009](https://pkg.go.dev/vuln/GO-0000-0009) | Caddy: example.com/gone 0.0.1 | called | Affected. An old one. |
-| [ALPINE-CVE-0000-0001](https://osv.dev/vulnerability/ALPINE-CVE-0000-0001)<br>Text | Alpine: openssl 3.5.9-r0 | installed | Affected. Wait for the package. |
-` + end + "\nAfter.\n"
+// judged is a dataset: two advisories that are found, one that is not found
+// again, one that was fixed, and one that affects a kiosk and is gone.
+const judged = `[
+{"id":"ALPINE-CVE-0000-0001","component":"Alpine Linux","status":"affected","assessed":"2027-01-10","title":"A title","impact":"Denial of service",
+ "summary":"A summary.","description":"A description.","mitigation":"Restrict access.","remediation":"Pending package","resolution":"It is pending."},
+{"id":"GO-0000-0002","component":"Belvedere","status":"not_affected","assessed":"2027-01-10","justification":"vulnerable_code_not_in_execute_path","statement":"No files are read."},
+{"id":"GO-0000-0007","component":"Caddy","status":"not_affected","assessed":"2027-01-10","justification":"vulnerable_code_not_present","statement":"It is not used."},
+{"id":"GO-0000-0008","component":"Caddy","status":"fixed","assessed":"2027-01-10","title":"An old one","statement":"Corrected in 0.0.3."},
+{"id":"GO-0000-0009","component":"Caddy","status":"affected","assessed":"2027-01-10","title":"A lost one","impact":"Data loss",
+ "summary":"A second summary.","description":"More.","mitigation":"Do nothing.","remediation":"Pending","resolution":"None yet."}
+]`
 
 // answered is OSV's answer for the packages of kiosk. The first result is
 // for the version known to have advisories.
 const answered = `{"results":[{"vulns":[{"id":"ALPINE-CVE-0000-0009"}],"next_page_token":"more"},{},{"vulns":[{"id":"ALPINE-CVE-0000-0002"},{"id":"ALPINE-CVE-0000-0001"}]},{}]}`
 
-// scene is the folder that the builder's script leaves, and OSV's answer.
+// records are the records of the public databases, by the request's path.
+// A path without one is answered with 404, and an empty one with 503.
+var records = map[string]string{
+	"/vulns/ALPINE-CVE-0000-0001": `{"summary":"Not shown"}`,
+	"/vulns/ALPINE-CVE-0000-0002": `{"upstream":["CVE-0000-0002"]}`,
+	"/vulns/GO-0000-0001":         `{"aliases":["GHSA-0000"]}`,
+	"/vulns/GO-0000-0002":         `{"aliases":["CVE-0000-0005"],"summary":"A <b>second</b>"}`,
+	"/vulns/GO-0000-0003":         `{}`,
+	// The authority's own score stands before another's, and the newer
+	// version of CVSS before the older.
+	"/cve/CVE-0000-0001": `{"containers":{"cna":{"providerMetadata":{"shortName":"GitHub_M"},"metrics":[
+		{"cvssV3_1":{"baseScore":1.1,"baseSeverity":"LOW","vectorString":"CVSS:3.1/AV:L/AC:L"}},
+		{"cvssV4_0":{"baseScore":8.7,"baseSeverity":"HIGH","vectorString":"CVSS:4.0/AV:N/AC:L"}}]},
+		"adp":[{"providerMetadata":{"shortName":"CISA-ADP"},"metrics":[{"cvssV3_1":{"baseScore":2.2,"baseSeverity":"LOW","vectorString":"CVSS:3.1/AV:L/AC:L"}}]}]}}`,
+	"/cve/CVE-0000-0002": `{"containers":{"cna":{"providerMetadata":{"shortName":"Go"}},"adp":[{"providerMetadata":{"shortName":"CISA-ADP"},"metrics":[
+		{"other":{"type":"ssvc"}},{"cvssV3_1":{"baseScore":7.5,"baseSeverity":"HIGH","vectorString":"CVSS:3.1/AV:A/AC:L"}}]}]}}`,
+	"/cve/CVE-0000-0005": "",
+}
+
+// scene is the folder that the builder's script leaves, the repository, and
+// what the public databases answer.
 type scene struct {
-	t      *testing.T
-	folder string
-	files  map[string]string
-	answer string
-	asked  []string
+	t            *testing.T
+	folder, tree string
+	files        map[string]string // in folder
+	page, judged string
+	answer       string
+	asked        []string
 }
 
 func newScene(t *testing.T) *scene {
-	return &scene{t: t, folder: t.TempDir(), answer: answered, files: map[string]string{
+	return &scene{t: t, folder: t.TempDir(), tree: t.TempDir(), page: page, judged: judged, answer: answered, files: map[string]string{
 		"kiosk.txt":   kiosk,
 		"build.txt":   build,
-		"page.md":     page,
+		"scanned.txt": "2027-01-15T07:59:00Z\n",
 		"source.json": strings.Join([]string{configSource, progress, modulesOf, text, inModule, inPackage}, "\n"),
 		"binary.json": strings.Join([]string{configBinary, modulesOf, text, inModule, inFunction}, "\n"),
 		"caddy.json":  strings.Join([]string{configSource, caddyModules, text, inCaddy}, "\n"),
 	}}
 }
 
-// run runs the command on the scene and returns what it printed.
-func (s *scene) run() string {
+func (s *scene) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/querybatch" {
+		body, ok := records[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+		} else if body == "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		io.WriteString(w, body)
+		return
+	}
+	var asked struct {
+		Queries []struct {
+			Package struct{ Name, Ecosystem string }
+			Version string
+		}
+	}
+	if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
+		s.t.Errorf("the request cannot be read: %v", err)
+	}
+	for _, q := range asked.Queries {
+		s.asked = append(s.asked, q.Package.Ecosystem+" "+q.Package.Name+" "+q.Version)
+	}
+	if s.answer == "" {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	io.WriteString(w, s.answer)
+}
+
+// try runs the command on the scene and returns what it printed.
+func (s *scene) try() (string, error) {
 	s.t.Helper()
-	for name, body := range s.files {
-		if err := os.WriteFile(filepath.Join(s.folder, name), []byte(body), 0o600); err != nil {
+	write := func(name, body string) {
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			s.t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			s.t.Fatal(err)
 		}
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var asked struct {
-			Queries []struct {
-				Package struct{ Name, Ecosystem string }
-				Version string
-			}
-		}
-		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
-			s.t.Errorf("the request cannot be read: %v", err)
-		}
-		for _, q := range asked.Queries {
-			s.asked = append(s.asked, q.Package.Ecosystem+" "+q.Package.Name+" "+q.Version)
-		}
-		if s.answer == "" {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-		io.WriteString(w, s.answer)
-	}))
+	for name, body := range s.files {
+		write(filepath.Join(s.folder, name), body)
+	}
+	write(filepath.Join(s.tree, "SECURITY.md"), s.page)
+	write(filepath.Join(s.tree, "security/assessments.json"), s.judged)
+	server := httptest.NewServer(s)
 	defer server.Close()
 	var out strings.Builder
 	at := time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)
-	if err := run(s.folder, "v1.2.3", filepath.Join(s.folder, "page.md"), server.URL, at, &out); err != nil {
+	err := run(s.folder, "v1.2.3", s.tree, addresses{osv: server.URL + "/", cve: server.URL + "/cve/"}, at, &out)
+	return out.String(), err
+}
+
+func (s *scene) run() string {
+	s.t.Helper()
+	out, err := s.try()
+	if err != nil {
 		s.t.Fatal(err)
 	}
-	return out.String()
+	return out
 }
 
 func (s *scene) left(name string) string {
@@ -137,6 +190,17 @@ func (s *scene) left(name string) string {
 	return string(body)
 }
 
+// read reads one of the files for publication, and fails on what its type
+// does not have.
+func (s *scene) read(kind string, into any) {
+	s.t.Helper()
+	dec := json.NewDecoder(strings.NewReader(s.left("belvedere-v1.2.3." + kind + ".json")))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		s.t.Fatalf("%s: %v", kind, err)
+	}
+}
+
 func contains(t *testing.T, what, body string, wanted ...string) {
 	t.Helper()
 	for _, want := range wanted {
@@ -146,83 +210,220 @@ func contains(t *testing.T, what, body string, wanted ...string) {
 	}
 }
 
-// Every part's advisories are in the table, once each and at the closest
-// level that a scan saw, and an assessment stays with its row.
-func TestTableHoldsEveryPartsAdvisoriesWithTheirAssessments(t *testing.T) {
+// Every advisory is reported once for each component, at the closest level
+// that a scan saw, with its published rating and the recorded assessment.
+func TestReportHasEveryAdvisoryWithItsAssessment(t *testing.T) {
 	t.Parallel()
 	s := newScene(t)
 	out := s.run()
 	contains(t, "the output", out,
-		"the source: govulncheck 1.11.0, Go 1.27.5, 3 modules, Go's advisory database of 2027-01-12: 2 advisories\n",
-		"  called    GO-0000-0001  Caddy: Go's standard library 1.27.4 (fixed in 1.27.5): net/http.Get\n",
-		"  present   GO-0000-0002  Belvedere: example.com/used 0.0.4 (fixed in 0.0.5): example.com/used/parse.*File.Read\n")
-	const want = `Scanned on January 15, 2027:
+		"Application source: govulncheck 1.11.0, Go 1.27.5, 3 modules: 2 advisories\n",
+		"under_investigation  Function reachable  CVE-0000-0001  Caddy: Go standard library 1.27.4: net/http.Get\n",
+		"not_affected         Function present    CVE-0000-0005  Belvedere: example.com/used 0.0.4: example.com/used/parse.*File.Read\n",
+		"severity unavailable: GO-0000-0002: 127.0.0.1", " answered 503",
+		"GO-0000-0007 in Caddy is no longer found: ", "GO-0000-0009 in Caddy is no longer found: ")
+	const want = `**8 advisories identified · 2 affected · 1 not affected · 4 under investigation · 1 fixed**
 
-- **The source:** govulncheck 1.11.0, Go 1.27.5, 3 modules, Go's advisory database of 2027-01-12. 2 advisories.
-- **The build:** govulncheck 1.11.0, Go 1.27.5, 3 modules, Go's advisory database of 2027-01-12. 2 advisories.
-- **Caddy:** govulncheck 1.11.0, Go 1.27.4, 4 modules, Go's advisory database of 2027-01-12. 1 advisory.
-- **Alpine's packages:** OSV, Alpine 3.25.1, 4 packages from 3 sources. 2 advisories.
+| Component | Advisories | Affected | Not affected | Under investigation | Fixed |
+| --- | --- | --- | --- | --- | --- |
+| Belvedere | 3 | 0 | 1 | 2 | 0 |
+| Caddy | 3 | 1 | 0 | 1 | 1 |
+| Alpine Linux | 2 | 1 | 0 | 1 | 0 |
+| **Total** | 8 | 2 | 1 | 4 | 1 |
 
-| Advisory | Where | How close | Assessment |
+Assessments reflect the standard Belvedere deployment configuration as of the scan date. Installed component versions may differ following automatic updates.
+
+#### Affected components
+
+**CVE-0000-0001: A title**
+
+| Property | Details |
+| --- | --- |
+| Status | Affected |
+| Component | Alpine Linux |
+| Severity | 8.7 High (CVSS 4.0, GitHub) |
+| Impact | Denial of service |
+| Exposure | Network |
+| Detection level | Package installed |
+| Advisory | [CVE-0000-0001](https://www.cve.org/CVERecord?id=CVE-0000-0001), [ALPINE-CVE-0000-0001](https://osv.dev/vulnerability/ALPINE-CVE-0000-0001) |
+| Remediation | Pending package |
+
+**Description:** A description.
+
+| Affected dependency | Installed version | Fixed version |
+| --- | --- | --- |
+| libssl3 | 3.5.10-r0 | None |
+| openssl | 3.5.10-r0 | None |
+
+**Mitigation:** Restrict access.
+
+**Resolution:** It is pending.
+
+**GO-0000-0009: A lost one**
+
+| Property | Details |
+| --- | --- |
+| Status | Affected |
+| Component | Caddy |
+| Severity | Unavailable |
+| Impact | Data loss |
+| Exposure | Not rated |
+| Detection level | Not detected |
+| Advisory | [GO-0000-0009](https://pkg.go.dev/vuln/GO-0000-0009) |
+| Remediation | Pending |
+
+**Description:** More.
+
+**Mitigation:** Do nothing.
+
+**Resolution:** None yet.
+
+#### Under investigation
+
+| Advisory | Component | Dependency | Detection level | Severity |
+| --- | --- | --- | --- | --- |
+| [CVE-0000-0001](https://www.cve.org/CVERecord?id=CVE-0000-0001)<br>[GO-0000-0001](https://pkg.go.dev/vuln/GO-0000-0001)<br>Made up | Belvedere | example.com/unused 0.0.1 | Module dependency | 8.7 High (CVSS 4.0, GitHub) |
+| [CVE-0000-0001](https://www.cve.org/CVERecord?id=CVE-0000-0001)<br>[GO-0000-0001](https://pkg.go.dev/vuln/GO-0000-0001)<br>Made up | Caddy | Go standard library 1.27.4 | Function reachable | 8.7 High (CVSS 4.0, GitHub) |
+| [CVE-0000-0002](https://www.cve.org/CVERecord?id=CVE-0000-0002)<br>[ALPINE-CVE-0000-0002](https://osv.dev/vulnerability/ALPINE-CVE-0000-0002)<br>ALPINE-CVE-0000-0002 | Alpine Linux | libssl3 3.5.10-r0<br>openssl 3.5.10-r0 | Package installed | 7.5 High (CVSS 3.1, CISA) |
+| [GO-0000-0003](https://pkg.go.dev/vuln/GO-0000-0003)<br>GO-0000-0003 | Belvedere | example.com/used 0.0.4 | Package imported | Not rated |
+
+#### Fixed
+
+| Advisory | Component | Severity | Resolution |
 | --- | --- | --- | --- |
-| [ALPINE-CVE-0000-0001](https://osv.dev/vulnerability/ALPINE-CVE-0000-0001) | Alpine: openssl 3.5.10-r0 | installed | Affected. Wait for the package. |
-| [ALPINE-CVE-0000-0002](https://osv.dev/vulnerability/ALPINE-CVE-0000-0002) | Alpine: openssl 3.5.10-r0 | installed | Under review. |
-| [GO-0000-0001](https://pkg.go.dev/vuln/GO-0000-0001) CVE-0000-0001<br>Made up | Belvedere: example.com/unused 0.0.1 (fixed in 0.0.2) | required | Under review. |
-| [GO-0000-0003](https://pkg.go.dev/vuln/GO-0000-0003) | Belvedere: example.com/used 0.0.4 | imported | Under review. |
-| [GO-0000-0001](https://pkg.go.dev/vuln/GO-0000-0001) CVE-0000-0001<br>Made up | Caddy: Go's standard library 1.27.4 (fixed in 1.27.5) | called | Under review. |
-| [GO-0000-0002](https://pkg.go.dev/vuln/GO-0000-0002) | Belvedere: example.com/used 0.0.4 (fixed in 0.0.5) | present | Not affected. It reads no files. |
+| [GO-0000-0008](https://pkg.go.dev/vuln/GO-0000-0008)<br>An old one | Caddy | Unavailable | Corrected in 0.0.3. |
+
+#### Unaffected components
+
+<details>
+<summary><strong>View 1 advisory assessed as not affected</strong></summary>
+
+| Advisory | Component | Dependency | Detection level | Severity | Justification |
+| --- | --- | --- | --- | --- | --- |
+| [CVE-0000-0005](https://www.cve.org/CVERecord?id=CVE-0000-0005)<br>[GO-0000-0002](https://pkg.go.dev/vuln/GO-0000-0002) | Belvedere | example.com/used 0.0.4 | Function present | Unavailable | No files are read. |
+
+</details>
+
+#### Scan coverage
+
+<details>
+<summary><strong>View scan targets, scanner versions and database dates</strong></summary>
+
+| Target | Scanner | Platform | Inventory | Advisories | Database last modified |
+| --- | --- | --- | --- | --- | --- |
+| Application source | govulncheck 1.11.0 | Go 1.27.5 | 3 modules | 2 | January 12, 2027 (3 days before the scan) |
+| Application binary | govulncheck 1.11.0 | Go 1.27.5 | 3 modules | 2 | January 12, 2027 (3 days before the scan) |
+| Caddy | govulncheck 1.11.0 | Go 1.27.4 | 4 modules | 1 | January 12, 2027 (3 days before the scan) |
+| Alpine Linux packages | OSV | Alpine Linux 3.25.1 | 4 packages | 2 | Queried at the time of the scan |
+
+Scan date: January 15, 2027 (UTC)
+
+</details>
 `
-	if got := s.left("advisories.md"); got != want {
-		t.Errorf("the table is\n%s\nwant\n%s", got, want)
+	if got := s.left("assessment.md"); got != want {
+		t.Errorf("the report is\n%s\nwant\n%s", got, want)
 	}
 	if got := s.left("SECURITY.md"); got != "# Security\n\nBefore.\n\n"+begin+want+end+"\nAfter.\n" {
-		t.Errorf("the document around the table changed:\n%s", got)
+		t.Errorf("the document around the assessment changed:\n%s", got)
+	}
+	if got, want := s.left("notice.md"), "> [!WARNING]\n> **CVE-0000-0001: Denial of service in Alpine Linux**\n>\n> A summary.\n>\n> Restrict access.\n\n"+
+		"> [!WARNING]\n> **GO-0000-0009: Data loss in Caddy**\n>\n> A second summary.\n>\n> Do nothing.\n\n"; got != want {
+		t.Errorf("the notice is\n%s\nwant\n%s", got, want)
 	}
 	if got := strings.Join(s.asked, ", "); got != "Alpine:v3.25 openssl 1.0.0-r0, Alpine:v3.25 busybox 1.38.0-r13, Alpine:v3.25 openssl 3.5.10-r0, Alpine:v3.25 openssh 10.6_p2-r0" {
 		t.Errorf("asked OSV for %q, want each source once, after the version known to have advisories", got)
 	}
-	// The table it wrote is one it can read: a second run changes nothing.
-	s.files["page.md"] = s.left("SECURITY.md")
+}
+
+// The three files say the same as the report, each in its own terms.
+func TestFilesAgreeWithTheReport(t *testing.T) {
+	t.Parallel()
+	s := newScene(t)
 	s.run()
-	if got := s.left("SECURITY.md"); got != s.files["page.md"] {
-		t.Errorf("a second run changed the document:\n%s", got)
+	var (
+		whole assessment
+		bill  document
+		open  vexDocument
+	)
+	s.read("security", &whole)
+	s.read("cdx", &bill)
+	s.read("openvex", &open)
+	if whole.Product.Version != "v1.2.3" || !whole.Complete || whole.ScannedAt.Format(time.RFC3339) != "2027-01-15T07:59:00Z" || whole.GeneratedAt.Format(time.RFC3339) != "2027-01-15T08:00:00Z" {
+		t.Errorf("the assessment is of %+v, scanned at %v, generated at %v", whole.Product, whole.ScannedAt, whole.GeneratedAt)
+	}
+	if want := repository + "/releases/download/v1.2.3/belvedere-v1.2.3.openvex.json"; open.ID != want {
+		t.Errorf("the OpenVEX document is %s, want its own address %s", open.ID, want)
+	}
+	if len(whole.Vulnerabilities) != 8 || len(bill.Vulnerabilities) != 8 || len(open.Statements) != 8 {
+		t.Fatalf("%d, %d and %d advisories, want 8 in each file", len(whole.Vulnerabilities), len(bill.Vulnerabilities), len(open.Statements))
+	}
+	for i, v := range whole.Vulnerabilities {
+		l, o := bill.Vulnerabilities[i], open.Statements[i]
+		if l.ID != v.ID || l.Analysis.State != statuses[rank(v.Status)].analysis || o.Vulnerability.Name != v.name() || o.Status != v.Status || o.Justification != v.Justification {
+			t.Errorf("%s is %s, in CycloneDX %s %s, in OpenVEX %s %s", v.ID, v.Status, l.ID, l.Analysis.State, o.Vulnerability.Name, o.Status)
+		}
+		if (o.Action != "") != (v.Status == affected) || (o.Impact != "") != (v.Status == notAffected) {
+			t.Errorf("%s is %s, with the action %q and the impact %q", v.ID, v.Status, o.Action, o.Impact)
+		}
+		if len(l.Ratings) != 0 != (v.Severity.Status == "rated") {
+			t.Errorf("%s is %s, with %d ratings", v.ID, v.Severity.Status, len(l.Ratings))
+		}
+	}
+	first := bill.Vulnerabilities[0]
+	if got := fmt.Sprint(first.Ratings, first.Affects, first.Workaround); got != "[{{GitHub_M https://www.cve.org/CVERecord?id=CVE-0000-0001} 8.7 high CVSSv4 CVSS:4.0/AV:N/AC:L}] [{Alpine/libssl3} {Alpine/openssl}]Restrict access." {
+		t.Errorf("the first advisory in CycloneDX is %s", got)
+	}
+	if got := open.Statements[0].Products[0].Subcomponents; len(got) != 2 || got[0].ID != "pkg:apk/alpine/libssl3@3.5.10-r0?arch=x86_64&distro=alpine-3.25.1&upstream=openssl" {
+		t.Errorf("the first statement of OpenVEX is about %v", got)
 	}
 }
 
-func TestNothingFoundLeavesNoTable(t *testing.T) {
+func TestNothingFoundIsSaid(t *testing.T) {
 	t.Parallel()
 	s := newScene(t)
 	s.files["source.json"] = configSource + modulesOf
 	s.files["binary.json"] = configBinary + modulesOf
 	s.files["caddy.json"] = configSource + caddyModules
-	s.answer = `{"results":[{"vulns":[{"id":"ALPINE-CVE-0000-0009"}]},{},{},{}]}`
+	s.answer, s.judged = `{"results":[{"vulns":[{"id":"ALPINE-CVE-0000-0009"}]},{},{},{}]}`, "[]"
 	s.run()
-	if table := s.left("advisories.md"); strings.Count(table, ". No advisories.\n") != 4 || strings.Contains(table, "|") {
-		t.Errorf("want four scans without an advisory and no table:\n%s", table)
+	if body := s.left("assessment.md"); !strings.HasPrefix(body, "**No known vulnerabilities detected**\n") || strings.Contains(body, "####") && !strings.Contains(body, "#### Scan coverage") {
+		t.Errorf("want no known vulnerabilities, and the coverage:\n%s", body)
 	}
-	contains(t, "the parts list", s.left("parts.cdx.json"), `"vulnerabilities": []`)
+	if body := s.left("notice.md"); body != "" {
+		t.Errorf("a notice without a reason:\n%s", body)
+	}
+	contains(t, "the bill of materials", s.left("belvedere-v1.2.3.cdx.json"), `"vulnerabilities": []`)
+	contains(t, "the assessment", s.left("belvedere-v1.2.3.security.json"), `"vulnerabilities": []`)
+	// OpenVEX requires a statement.
+	if _, err := os.Stat(filepath.Join(s.folder, "belvedere-v1.2.3.openvex.json")); !os.IsNotExist(err) {
+		t.Errorf("an OpenVEX document without a statement: %v", err)
+	}
 }
 
-// The scan of a part that did not run says so, keeps what was known of the
-// part, and publishes no reason, which can name the lab's addresses.
-func TestScanThatDidNotRunKeepsTheRowsBefore(t *testing.T) {
+// A component that was not scanned is reported as that, with what was known
+// of it before, and without the reason, which can name the lab's addresses.
+func TestIncompleteScanIsReported(t *testing.T) {
 	t.Parallel()
 	s := newScene(t)
 	s.files["caddy.json"] = ""
 	s.answer = ""
 	out := s.run()
-	contains(t, "the output", out, "NOT SCANNED: Caddy: it has no configuration message\n", "NOT SCANNED: Alpine's packages: OSV answered 503")
-	table := s.left("advisories.md")
-	contains(t, "the table", table, "- **Caddy: NOT SCANNED.** ", "- **Alpine's packages: NOT SCANNED.** ",
-		"| Caddy: example.com/gone 0.0.1 | called | Affected. An old one. |\n",
-		"<br>Text | Alpine: openssl 3.5.9-r0 | installed | Affected. Wait for the package. |\n")
-	if strings.Contains(table, "503") || strings.Contains(table, "configuration") {
-		t.Errorf("the table gives the reason:\n%s", table)
-	}
-	parts := s.left("parts.cdx.json")
-	contains(t, "the parts list", parts, `"value": "NOT SCANNED"`, `"purl": "pkg:apk/alpine/libssl3@3.5.10-r0?arch=x86_64`)
-	if strings.Contains(parts, "GO-0000-0009") || strings.Contains(parts, "503") {
-		t.Errorf("the parts list has a finding of an earlier scan, or the reason:\n%s", parts)
+	contains(t, "the output", out, "Caddy: NOT SCANNED: it has no configuration message\n", "Alpine Linux packages: NOT SCANNED: OSV answered 503")
+	contains(t, "the notice", s.left("notice.md"), "> **Security assessment incomplete**\n>\n> Not scanned: Caddy, Alpine Linux packages. The absence of findings")
+	body := s.left("assessment.md")
+	contains(t, "the report", body, "| Caddy | **Not scanned** | - | - | - | - |\n", "| Alpine Linux packages | **Not scanned** | - | - | - | - |\n",
+		"| **Total** | **Not scanned** |", "| Detection level | Not scanned |\n", " | Caddy | - | Not scanned | Unavailable | It is not used. |\n")
+	bill := s.left("belvedere-v1.2.3.cdx.json")
+	contains(t, "the bill of materials", bill, `"value": "Not scanned"`, `"purl": "pkg:apk/alpine/libssl3@3.5.10-r0?arch=x86_64`)
+	contains(t, "the assessment", s.left("belvedere-v1.2.3.security.json"), `"complete": false`, `"detection": "Not scanned"`)
+	for name, text := range map[string]string{"report": body, "bill of materials": bill, "assessment": s.left("belvedere-v1.2.3.security.json"), "OpenVEX document": s.left("belvedere-v1.2.3.openvex.json")} {
+		if strings.Contains(text, "503") || strings.Contains(text, "configuration message") {
+			t.Errorf("the %s gives the reason:\n%s", name, text)
+		}
+		// Which version a kiosk has is not known, so a tool is told nothing.
+		if name != "report" && name != "assessment" && strings.Contains(text, "GO-0000-0009") {
+			t.Errorf("the %s has an advisory of a component that was not scanned:\n%s", name, text)
+		}
 	}
 }
 
@@ -239,14 +440,14 @@ func TestScanOfAnotherCaddyDoesNotCount(t *testing.T) {
 			t.Parallel()
 			s := newScene(t)
 			s.files["caddy.json"] = strings.Replace(s.files["caddy.json"], test.old, test.new, 1)
-			contains(t, "the output", s.run(), "NOT SCANNED: Caddy: built again it "+test.want)
+			contains(t, "the output", s.run(), "Caddy: NOT SCANNED: built again it "+test.want)
 		})
 	}
 	t.Run("replaced on the kiosk", func(t *testing.T) {
 		t.Parallel()
 		s := newScene(t)
 		s.files["kiosk.txt"] = strings.Replace(kiosk, "v0.0.3+incompatible\t\n", "v0.0.3+incompatible\t\n=>\texample.com/fork\tv0.0.9\t\n", 1)
-		contains(t, "the output", s.run(), "NOT SCANNED: Caddy: built again it has example.com/Used")
+		contains(t, "the output", s.run(), "Caddy: NOT SCANNED: built again it has example.com/Used")
 	})
 }
 
@@ -266,6 +467,7 @@ func TestReportThatIsNotWholeReadsNotScanned(t *testing.T) {
 		"a scan of the binary":        {[]string{configBinary, modulesOf}, `in mode "binary"`},
 		"a scan of modules only":      {[]string{levelModule, modulesOf}, `at the "module" level, not at the "symbol" level`},
 		"no date of the database":     {[]string{undated, modulesOf}, "how old the advisory database was"},
+		"an unreadable date":          {[]string{strings.Replace(configSource, "2027-01-12T10:00:00Z", "January", 1), modulesOf}, "cannot be read"},
 		"no list of modules":          {[]string{configSource, inModule}, "does not list the Go version"},
 		"a list without modules":      {[]string{configSource, `{"SBOM":{"go_version":"go1.27.5"}}`}, "does not list the Go version"},
 		"a list without Go version":   {[]string{configSource, `{"SBOM":{"modules":[{"path":"example.com/kiosk"}]}}`}, "does not list the Go version"},
@@ -280,10 +482,10 @@ func TestReportThatIsNotWholeReadsNotScanned(t *testing.T) {
 			s.files["source.json"] = strings.Join(test.lines, "\n")
 			out := s.run()
 			line, _, _ := strings.Cut(out, "\n")
-			if !strings.HasPrefix(line, "NOT SCANNED: the source: ") || !strings.Contains(line, test.want) {
+			if !strings.HasPrefix(line, "Application source: NOT SCANNED: ") || !strings.Contains(line, test.want) {
 				t.Errorf("the output begins with %q, want NOT SCANNED with the reason %q", line, test.want)
 			}
-			contains(t, "the table", s.left("advisories.md"), "- **The source: NOT SCANNED.** ")
+			contains(t, "the report", s.left("assessment.md"), "| Application source | **Not scanned** |")
 		})
 	}
 }
@@ -304,7 +506,7 @@ func TestLookupWithoutAWholeAnswerReadsNotScanned(t *testing.T) {
 			s := newScene(t)
 			s.files["kiosk.txt"], s.answer = test.list, test.answer
 			out := s.run()
-			_, line, _ := strings.Cut(out, "NOT SCANNED: Alpine's packages: ")
+			_, line, _ := strings.Cut(out, "Alpine Linux packages: NOT SCANNED: ")
 			if line, _, _ = strings.Cut(line, "\n"); !strings.Contains(line, test.want) {
 				t.Errorf("the reason is %q, want %q:\n%s", line, test.want, out)
 			}
@@ -312,26 +514,64 @@ func TestLookupWithoutAWholeAnswerReadsNotScanned(t *testing.T) {
 	}
 }
 
-// A document without the place for the table is left as it is.
-func TestDocumentWithoutAPlaceForTheTableFails(t *testing.T) {
+// Without the place for the assessment, or with a dataset that says less
+// than a reader is owed, nothing is written.
+func TestUnusableRepositoryFails(t *testing.T) {
 	t.Parallel()
-	for name, document := range map[string]string{"none": "# Security\n", "no end": "# Security\n" + begin} {
-		if _, _, _, err := split(document); err == nil {
-			t.Errorf("%s: no error", name)
+	for name, test := range map[string]struct{ page, old, new, want string }{
+		"no place":                   {"# Security\n", "", "", "no place for the assessment"},
+		"no end":                     {"# Security\n" + begin, "", "", "no place for the assessment"},
+		"no JSON":                    {page, "[", "", "cannot unmarshal"},
+		"more than one list":         {page, "]", "] []", "something follows the list"},
+		"a field nobody knows":       {page, `"impact"`, `"imapct"`, "unknown field"},
+		"a component nobody knows":   {page, `"Belvedere"`, `"Belveder"`, "no component"},
+		"a status nobody knows":      {page, `"fixed"`, `"resolved"`, `the status "resolved"`},
+		"no date":                    {page, `"2027-01-10","title":"An old`, `"soon","title":"An old`, "no date"},
+		"affected, no mitigation":    {page, "Restrict access.", "", "every text"},
+		"affected and justified":     {page, `"title":"A title"`, `"title":"A title","justification":"vulnerable_code_not_present"`, "no justification"},
+		"no justification":           {page, `"justification":"vulnerable_code_not_present",`, "", "a justification of OpenVEX"},
+		"a justification of its own": {page, `"vulnerable_code_not_present"`, `"harmless"`, "a justification of OpenVEX"},
+		"no statement":               {page, "It is not used.", "", "a statement"},
+		"fixed, no statement":        {page, "Corrected in 0.0.3.", "", "a statement"},
+		"a table's bar":              {page, "It is not used.", "It is | not used.", "vertical bar"},
+		"recorded twice":             {page, `"GO-0000-0007"`, `"GO-0000-0009"`, "recorded twice"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScene(t)
+			s.page, s.judged = test.page, strings.Replace(judged, test.old, test.new, 1)
+			if _, err := s.try(); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error %v, want one with %q", err, test.want)
+			}
+			if _, err := os.Stat(filepath.Join(s.folder, "assessment.md")); !os.IsNotExist(err) {
+				t.Errorf("a report was written: %v", err)
+			}
+		})
+	}
+}
+
+// An advisory that comes back after its fix needs a new judgment.
+func TestFixedAdvisoryFoundAgainIsUnderInvestigation(t *testing.T) {
+	t.Parallel()
+	s := newScene(t)
+	s.judged = strings.Replace(judged, "GO-0000-0008", "GO-0000-0001", 1)
+	s.run()
+	var whole assessment
+	s.read("security", &whole)
+	for _, v := range whole.Vulnerabilities {
+		if v.ID == "GO-0000-0001" && v.Status != underStudy {
+			t.Errorf("GO-0000-0001 in %s is %s", v.Component, v.Status)
 		}
 	}
 }
 
-// The parts list ties each advisory to the components it names, with the
-// assessment as CycloneDX calls it.
-func TestPartsListNamesEveryPartAndItsAdvisories(t *testing.T) {
+// The bill of materials names every part once, by its package URL.
+func TestBillOfMaterialsNamesEveryPart(t *testing.T) {
 	t.Parallel()
 	s := newScene(t)
 	s.run()
 	var list document
-	if err := json.Unmarshal([]byte(s.left("parts.cdx.json")), &list); err != nil {
-		t.Fatal(err)
-	}
+	s.read("cdx", &list)
 	if list.Format != "CycloneDX" || list.Spec != "1.6" || list.Metadata.Component.Version != "v1.2.3" || list.Metadata.Timestamp != "2027-01-15T08:00:00Z" {
 		t.Errorf("the head is %+v, want CycloneDX 1.6 for v1.2.3 at the time of the run", list.Metadata)
 	}
@@ -359,50 +599,34 @@ func TestPartsListNamesEveryPartAndItsAdvisories(t *testing.T) {
 	if seen != len(purls) || purls["Belvedere/example.com/earlier"] != "" {
 		t.Errorf("%d components under %d names, want each name once and none from the kiosk's own build", seen, len(purls))
 	}
-	states := map[string]string{}
-	for _, v := range list.Vulnerabilities {
-		var refs []string
-		for _, a := range v.Affects {
-			if _, ok := purls[a.Ref]; !ok && a.Ref != "Belvedere/example.com/unused" {
-				t.Errorf("%s names %s, which is not in the list", v.ID, a.Ref)
+	// An advisory names a part by the same reference and the same package
+	// URL. Only a module that no package comes from is in no program.
+	var whole assessment
+	s.read("security", &whole)
+	for i, v := range whole.Vulnerabilities {
+		for j, on := range v.Dependencies {
+			ref := list.Vulnerabilities[i].Affects[j].Ref
+			if purls[ref] != on.PURL && ref != "Belvedere/example.com/unused" {
+				t.Errorf("%s is about %s, which is %q in the list, and %q in the assessment", v.ID, ref, purls[ref], on.PURL)
 			}
-			refs = append(refs, a.Ref)
-		}
-		states[v.ID+" "+strings.Join(refs, " ")] = v.Analysis.State + ": " + v.Analysis.Detail
-	}
-	for key, want := range map[string]string{
-		"GO-0000-0002 Belvedere/example.com/used":            "not_affected: It reads no files.",
-		"GO-0000-0001 Caddy/stdlib":                          "in_triage: ",
-		"ALPINE-CVE-0000-0001 Alpine/libssl3 Alpine/openssl": "exploitable: Wait for the package.",
-	} {
-		if states[key] != want {
-			t.Errorf("%s is assessed as %q, want %q; all: %v", key, states[key], want, states)
 		}
 	}
 }
 
-// The repository's own table is edited by hand in its last column. A row
-// that cannot be read would lose its assessment at the next scan.
-func TestSecurityPageCanBeRead(t *testing.T) {
+// The repository's own dataset and page can be used.
+func TestRepositoryCanBeRead(t *testing.T) {
 	t.Parallel()
-	body, err := os.ReadFile("../../../SECURITY.md")
+	body, err := os.ReadFile("../../../security/assessments.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, table, _, err := split(string(body))
-	if err != nil {
+	if _, err := readRecords(body); err != nil {
+		t.Error(err)
+	}
+	if body, err = os.ReadFile("../../../SECURITY.md"); err != nil {
 		t.Fatal(err)
 	}
-	found := rows(table)
-	if lines := strings.Count(table, "\n| ["); lines != len(found) {
-		t.Errorf("%d of the table's %d rows can be read", len(found), lines)
-	}
-	for _, r := range found {
-		if !strings.HasPrefix(r.assessment, states[r.state()].words) {
-			t.Errorf("%s of %s: the assessment %q begins with none of the three words", r.id, r.part, r.assessment)
-		}
-		if r.state() != underReview && r.assessment == states[r.state()].words {
-			t.Errorf("%s of %s: the assessment gives no reason", r.id, r.part)
-		}
+	if _, _, _, err := split(string(body)); err != nil {
+		t.Error(err)
 	}
 }

@@ -102,46 +102,54 @@ type (
 		Name string `json:"name"`
 		URL  string `json:"url"`
 	}
-	analysis struct {
-		State  string `json:"state"`
-		Detail string `json:"detail,omitempty"`
+	reference struct {
+		ID     string `json:"id"`
+		Source source `json:"source"`
 	}
-	affected struct {
+	rating struct {
+		Source   source  `json:"source"`
+		Score    float64 `json:"score"`
+		Severity string  `json:"severity"`
+		Method   string  `json:"method"`
+		Vector   string  `json:"vector"`
+	}
+	analysis struct {
+		State         string `json:"state"`
+		Justification string `json:"justification,omitempty"`
+		Detail        string `json:"detail,omitempty"`
+	}
+	target struct {
 		Ref string `json:"ref"`
 	}
-	vulnerability struct {
-		ID             string     `json:"id"`
-		Source         source     `json:"source"`
-		Description    string     `json:"description,omitempty"`
-		Recommendation string     `json:"recommendation,omitempty"`
-		Analysis       analysis   `json:"analysis"`
-		Affects        []affected `json:"affects"`
-		Properties     []property `json:"properties"`
+	listed struct {
+		ID             string      `json:"id"`
+		Source         source      `json:"source"`
+		References     []reference `json:"references,omitempty"`
+		Ratings        []rating    `json:"ratings,omitempty"`
+		Description    string      `json:"description,omitempty"`
+		Recommendation string      `json:"recommendation,omitempty"`
+		Workaround     string      `json:"workaround,omitempty"`
+		Analysis       analysis    `json:"analysis"`
+		Affects        []target    `json:"affects"`
+		Properties     []property  `json:"properties"`
 	}
 	document struct {
-		Format          string          `json:"bomFormat"`
-		Spec            string          `json:"specVersion"`
-		Version         int             `json:"version"`
-		Metadata        metadata        `json:"metadata"`
-		Components      []component     `json:"components"`
-		Vulnerabilities []vulnerability `json:"vulnerabilities"`
+		Format          string      `json:"bomFormat"`
+		Spec            string      `json:"specVersion"`
+		Version         int         `json:"version"`
+		Metadata        metadata    `json:"metadata"`
+		Components      []component `json:"components"`
+		Vulnerabilities []listed    `json:"vulnerabilities"`
 	}
 )
 
-// partsList writes the parts and their advisories as a CycloneDX document.
-// Like the table it is published, so it says of a scan that did not run
-// only that.
-func partsList(p parts, results []result, all []row, version string, now time.Time) ([]byte, error) {
-	service := component{Type: "application", Ref: partService, Name: "belvedere", Version: version,
-		PURL: "pkg:github/agentoranger/belvedere@" + url.PathEscape(version)}
-	d := document{Format: "CycloneDX", Spec: "1.6", Version: 1, Vulnerabilities: []vulnerability{},
-		Metadata: metadata{Timestamp: now.UTC().Format(time.RFC3339), Component: service}}
-	for _, r := range results {
-		said := "NOT SCANNED"
-		if r.err == nil {
-			said = r.known + ": " + counted(len(r.found))
-		}
-		d.Metadata.Properties = append(d.Metadata.Properties, property{"belvedere:scan:" + r.of, said})
+// partsList writes the parts and the assessment as a CycloneDX document.
+func partsList(p parts, a assessment) ([]byte, error) {
+	service := component{Type: "application", Ref: partService, Name: "belvedere", Version: a.Product.Version, PURL: a.Product.PURL}
+	d := document{Format: "CycloneDX", Spec: "1.6", Version: 1, Vulnerabilities: []listed{},
+		Metadata: metadata{Timestamp: a.GeneratedAt.Format(time.RFC3339), Component: service}}
+	for _, s := range a.Coverage {
+		d.Metadata.Properties = append(d.Metadata.Properties, property{"belvedere:scan:" + s.Target, s.said()})
 	}
 	d.Components = modules(partService, p.service, p.serviceGo)
 	if p.caddyVersion != "" {
@@ -153,37 +161,56 @@ func partsList(p parts, results []result, all []row, version string, now time.Ti
 		d.Components = append(d.Components, caddy)
 	}
 	if p.release != "" {
-		d.Components = append(d.Components, component{Type: "operating-system", Ref: partAlpine, Name: "alpine", Version: p.release})
+		d.Components = append(d.Components, component{Type: "operating-system", Ref: alpineRef, Name: "alpine", Version: p.release})
 	}
 	for _, one := range p.packages {
-		d.Components = append(d.Components, component{Type: "library", Ref: packageRef(one), Name: one.name, Version: one.version,
-			PURL: fmt.Sprintf("pkg:apk/alpine/%s@%s?arch=%s&distro=alpine-%s&upstream=%s",
-				url.PathEscape(one.name), url.PathEscape(one.version), one.arch, p.release, url.QueryEscape(one.source))})
+		d.Components = append(d.Components, component{Type: "library", Ref: packageRef(one), Name: one.name, Version: one.version, PURL: packageURL(p, one)})
 	}
-	for _, r := range all {
-		v := vulnerability{ID: r.id, Source: source{"OSV", link(r.id)}, Description: r.summary,
-			Analysis:   analysis{State: states[r.state()].analysis},
-			Properties: []property{{"belvedere:found", levels[r.level]}}}
-		if strings.HasPrefix(r.id, "GO-") {
-			v.Source.Name = "Go Vulnerability Database"
+	for _, v := range a.Vulnerabilities {
+		// Without a scan nobody knows which version the advisory names.
+		if v.Detection != notScanned {
+			d.Vulnerabilities = append(d.Vulnerabilities, v.listed())
 		}
-		if r.state() != underReview {
-			v.Analysis.Detail = strings.TrimSpace(strings.TrimPrefix(r.assessment, states[r.state()].words))
-		}
-		var fixes []string
-		for _, at := range r.places {
-			v.Affects = append(v.Affects, refs(p, r.part, at)...)
-			if at.fixed != "" {
-				fixes = append(fixes, at.name+" "+at.fixed)
-			}
-		}
-		if len(fixes) > 0 {
-			v.Recommendation = "Fixed in " + strings.Join(fixes, ", ")
-		}
-		d.Vulnerabilities = append(d.Vulnerabilities, v)
 	}
 	body, err := json.MarshalIndent(d, "", "  ")
 	return append(body, '\n'), err
+}
+
+// listed is the advisory in CycloneDX's terms.
+func (v vulnerability) listed() listed {
+	l := listed{ID: v.ID, Source: source{"OSV", v.URL}, Description: v.Title, Workaround: v.Mitigation,
+		Analysis:   analysis{statuses[rank(v.Status)].analysis, justifications[v.Justification], strings.TrimSpace(v.Statement + " " + v.Description)},
+		Properties: []property{{"belvedere:found", v.Detection}}}
+	if strings.HasPrefix(v.ID, "GO-") {
+		l.Source.Name = "Go Vulnerability Database"
+	}
+	for _, alias := range v.Aliases {
+		of := source{"OSV", link(alias)}
+		if cveID.MatchString(alias) {
+			of = source{"CVE Program", cveLink(alias)}
+		} else if strings.HasPrefix(alias, "GHSA-") {
+			of = source{"GitHub Advisory Database", "https://github.com/advisories/" + alias}
+		}
+		l.References = append(l.References, reference{alias, of})
+	}
+	if s := v.Severity; s.Status == "rated" {
+		method := map[string]string{"4.0": "CVSSv4", "3.1": "CVSSv31", "3.0": "CVSSv3"}[s.CVSSVersion]
+		l.Ratings = []rating{{source{s.Issuer, s.Source}, s.Score, strings.ToLower(s.Rating), method, s.Vector}}
+	}
+	var fixes []string
+	for _, on := range v.Dependencies {
+		l.Affects = append(l.Affects, target{on.ref})
+		if on.FixedVersion != "" {
+			fixes = append(fixes, on.Name+" "+on.FixedVersion)
+		}
+	}
+	if l.Affects == nil {
+		l.Affects = []target{{strings.Replace(v.Component, partAlpine, alpineRef, 1)}}
+	}
+	if len(fixes) > 0 {
+		l.Recommendation = "Fixed in " + strings.Join(fixes, ", ")
+	}
+	return l
 }
 
 // modules lists a Go program's modules and the standard library it has.
@@ -193,32 +220,59 @@ func modules(part string, all []place, goVersion string) []component {
 		all = append(slices.Clone(all), place{name: "stdlib", version: strings.TrimPrefix(goVersion, "go")})
 	}
 	for _, m := range all {
-		// The package URL of a Go module is in lower case.
-		purl := "pkg:golang/" + strings.ToLower(m.name) + "@" + url.PathEscape(m.version)
-		if m.name == "stdlib" {
-			purl = "pkg:golang/std@" + m.version
-		}
-		list = append(list, component{Type: "library", Ref: moduleRef(part, m.name), Name: m.name, Version: m.version, PURL: purl})
+		list = append(list, component{Type: "library", Ref: moduleRef(part, m.name), Name: m.name, Version: m.version, PURL: moduleURL(m)})
 	}
 	return list
 }
 
+// alpineRef is Alpine's name in the document's references.
+const alpineRef = "Alpine"
+
 func moduleRef(part, module string) string { return part + "/" + module }
 
-func packageRef(p alpinePackage) string { return partAlpine + "/" + p.name }
+func packageRef(p alpinePackage) string { return alpineRef + "/" + p.name }
 
-// refs names the components that an advisory's place stands for: a module of
-// the part, or every package built from the source that Alpine's advisory
-// names.
-func refs(p parts, part string, at place) []affected {
-	if part != partAlpine {
-		return []affected{{moduleRef(part, at.name)}}
+// moduleURL is a Go module's package URL, which is in lower case.
+func moduleURL(m place) string {
+	if m.name == "stdlib" {
+		return "pkg:golang/std@" + m.version
 	}
-	var all []affected
+	return "pkg:golang/" + strings.ToLower(m.name) + "@" + url.PathEscape(m.version)
+}
+
+func packageURL(p parts, one alpinePackage) string {
+	return fmt.Sprintf("pkg:apk/alpine/%s@%s?arch=%s&distro=alpine-%s&upstream=%s",
+		url.PathEscape(one.name), url.PathEscape(one.version), one.arch, p.release, url.QueryEscape(one.source))
+}
+
+// built are the packages that a kiosk has from an Alpine source, which is
+// what Alpine's advisories name.
+func (p parts) built(source, version string) []alpinePackage {
+	var all []alpinePackage
 	for _, one := range p.packages {
-		if one.source == at.name && one.version == at.version {
-			all = append(all, affected{packageRef(one)})
+		if one.source == source && one.version == version {
+			all = append(all, one)
 		}
+	}
+	return all
+}
+
+// dependencies are what a kiosk has of the place that an advisory names: a
+// module, or every package built from an Alpine source.
+func (p parts) dependencies(part string, at place) []dependency {
+	if part != partAlpine {
+		name, version := at.name, strings.TrimPrefix(at.version, "v")
+		if name == "stdlib" {
+			name = "Go standard library"
+		} else {
+			// The scanner's report has the version without the letter.
+			at.version = "v" + version
+		}
+		return []dependency{{name, version, at.fixed, moduleURL(at), moduleRef(part, at.name)}}
+	}
+	var all []dependency
+	for _, one := range p.built(at.name, at.version) {
+		all = append(all, dependency{one.name, one.version, at.fixed, packageURL(p, one), packageRef(one)})
 	}
 	return all
 }

@@ -10,15 +10,24 @@
 // of what it runs (kiosk.txt). Alpine's packages are looked up in OSV
 // (packages.go).
 //
-// It writes three files into FOLDER: advisories.md, the table; SECURITY.md,
-// the repository's own with that table in place of its last one (table.go);
-// and parts.cdx.json, the parts of VERSION with the same advisories, for
-// tools (parts.go). It prints the scans and each advisory with the
-// functions found, for whoever assesses it.
+// It joins the findings with the maintainer's judgments in
+// security/assessments.json (records.go) and the published severity ratings
+// (severity.go) into one assessment, and writes everything from that into
+// FOLDER:
 //
-// Of a scan without a whole result it says NOT SCANNED: nothing is known
-// then, which is not the same as nothing found. Advisories gate nothing, so
-// the exit status is 1 only when the files cannot be written.
+//	belvedere-VERSION.security.json  the assessment itself
+//	belvedere-VERSION.openvex.json   its statuses, for scanners (vex.go)
+//	belvedere-VERSION.cdx.json       the software bill of materials (parts.go)
+//	notice.md, assessment.md         its two parts of a release page (page.go)
+//	SECURITY.md                      the repository's own, with it brought up to date
+//
+// It prints the scans and each advisory with the functions found, for
+// whoever assesses it, and which records no longer match a finding.
+//
+// Of a scan without a whole result it says that the target was not scanned:
+// nothing is known then, which is not the same as nothing found. Advisories
+// gate nothing, so the exit status is 1 only when the files cannot be
+// written, or the records cannot be used.
 package main
 
 import (
@@ -27,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,23 +49,27 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: vulnreport FOLDER VERSION")
 		os.Exit(1)
 	}
-	if err := run(os.Args[1], os.Args[2], "SECURITY.md", osv, time.Now(), os.Stdout); err != nil {
+	if err := run(os.Args[1], os.Args[2], ".", public, time.Now(), os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "vulnreport:", err)
 		os.Exit(1)
 	}
 }
 
-// The parts of a kiosk that advisories are listed under.
+const repository = "https://github.com/agentoranger/belvedere"
+
+// The components of a kiosk that advisories are listed under.
 const (
 	partService = "Belvedere"
 	partCaddy   = "Caddy"
-	partAlpine  = "Alpine"
+	partAlpine  = "Alpine Linux"
 )
 
-// How close an advisory comes, the closest last: a module is required, one
-// of its packages is imported, a function with the flaw is in the binary, or
-// something calls that function. For an Alpine package only the version is
-// compared.
+var components = []string{partService, partCaddy, partAlpine}
+
+// The detection levels, the closest last: a module is required, one of its
+// packages is imported, a function with the vulnerability is in the binary,
+// or something calls that function, in whatever configuration. For an Alpine
+// package only the version is compared.
 const (
 	required = iota
 	imported
@@ -64,7 +78,7 @@ const (
 	installed
 )
 
-var levels = [...]string{"required", "imported", "present", "called", "installed"}
+var levels = [...]string{"Module dependency", "Package imported", "Function present", "Function reachable", "Package installed"}
 
 // place is a module or a package at a version that an advisory names, and
 // the version that fixes it, if there is one.
@@ -79,16 +93,52 @@ type advisory struct {
 	functions         []string
 }
 
-// result is what one scan found. known describes the scan and the data it
-// used; err says why nothing is known instead.
-type result struct {
-	part, of, known string
-	found           []advisory
-	err             error
+// scan describes a scan and the data it used, as it is published.
+type scan struct {
+	Target           string     `json:"target"`
+	Component        string     `json:"component"`
+	Complete         bool       `json:"complete"`
+	Scanner          string     `json:"scanner,omitempty"`
+	ScannerVersion   string     `json:"scannerVersion,omitempty"`
+	Platform         string     `json:"platform,omitempty"`
+	Inventory        int        `json:"inventory,omitempty"`
+	InventoryType    string     `json:"inventoryType,omitempty"`
+	Database         string     `json:"database,omitempty"`
+	DatabaseModified *time.Time `json:"databaseLastModified,omitempty"`
+	Advisories       int        `json:"advisories"`
 }
 
-// run is the command, with OSV's address and the time as the tests set them.
-func run(folder, version, document, address string, now time.Time, stdout io.Writer) error {
+func (s scan) scanner() string { return strings.TrimSpace(s.Scanner + " " + s.ScannerVersion) }
+
+func (s scan) inventory() string { return fmt.Sprintf("%d %s", s.Inventory, s.InventoryType) }
+
+// said is the scan in one line.
+func (s scan) said() string {
+	if !s.Complete {
+		return notScanned
+	}
+	return fmt.Sprintf("%s, %s, %s: %s", s.scanner(), s.Platform, s.inventory(), counted(s.Advisories))
+}
+
+// result is what one scan found; err says why nothing is known instead.
+type result struct {
+	scan  scan
+	found []advisory
+	err   error
+}
+
+// done completes a result, whose scan is described but for what it found.
+func (r result) done(found []advisory) result {
+	r.found, r.scan.Complete, r.scan.Advisories = found, true, len(found)
+	return r
+}
+
+// fileName is the name of a release's file of one kind.
+func fileName(version, kind string) string { return "belvedere-" + version + "." + kind + ".json" }
+
+// run is the command on the repository in tree, with the databases and the
+// time as the tests set them.
+func run(folder, version, tree string, at addresses, now time.Time, stdout io.Writer) error {
 	kiosk, err := os.ReadFile(filepath.Join(folder, "kiosk.txt"))
 	if err != nil {
 		return err
@@ -97,44 +147,92 @@ func run(folder, version, document, address string, now time.Time, stdout io.Wri
 	if err != nil {
 		return err
 	}
-	text, err := os.ReadFile(document)
+	when, err := os.ReadFile(filepath.Join(folder, "scanned.txt"))
 	if err != nil {
 		return err
 	}
+	scannedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(string(when)))
+	if err != nil {
+		return err
+	}
+	document, err := os.ReadFile(filepath.Join(tree, "SECURITY.md"))
+	if err != nil {
+		return err
+	}
+	before, _, after, err := split(string(document))
+	if err != nil {
+		return fmt.Errorf("SECURITY.md: %w", err)
+	}
+	judged, err := os.ReadFile(filepath.Join(tree, "security/assessments.json"))
+	if err != nil {
+		return err
+	}
+	records, err := readRecords(judged)
+	if err != nil {
+		return fmt.Errorf("security/assessments.json: %w", err)
+	}
+
 	parts := inventory(string(kiosk), string(build))
 	results := []result{
-		scanned(folder, "source", "the source", partService, nil),
-		scanned(folder, "binary", "the build", partService, nil),
+		scanned(folder, "source", "Application source", partService, nil),
+		scanned(folder, "binary", "Application binary", partService, nil),
 		scanned(folder, "caddy", "Caddy", partCaddy, parts.caddy),
-		lookup(parts, address),
+		lookup(parts, at.osv+"querybatch"),
 	}
 	for _, r := range results {
 		if r.err != nil {
-			fmt.Fprintf(stdout, "NOT SCANNED: %s: %v\n", r.of, r.err)
+			fmt.Fprintf(stdout, "%s: NOT SCANNED: %v\n", r.scan.Target, r.err)
 			continue
 		}
-		fmt.Fprintf(stdout, "%s: %s: %d advisories\n", r.of, r.known, len(r.found))
+		fmt.Fprintf(stdout, "%s: %s\n", r.scan.Target, r.scan.said())
 	}
-	found := merged(results)
-	for _, a := range found {
-		fmt.Fprintf(stdout, "  %-9s %s  %s: %s", levels[a.level], a.id, a.part, places(a.places))
-		if len(a.functions) > 0 {
-			fmt.Fprintf(stdout, ": %s", strings.Join(a.functions, ", "))
+	asked := merged(results)
+	for _, r := range records {
+		asked = append(asked, advisory{id: r.ID})
+	}
+	about, trouble := details(at, asked)
+	for _, err := range trouble {
+		fmt.Fprintf(stdout, "severity unavailable: %v\n", err)
+	}
+	a, left := assess(parts, results, records, about, assessment{
+		Schema:        "https://raw.githubusercontent.com/agentoranger/belvedere/main/security/assessment.schema.json",
+		SchemaVersion: "1.0",
+		Product:       product{"Belvedere", version, "pkg:github/agentoranger/belvedere@" + url.PathEscape(version), repository},
+		ScannedAt:     scannedAt.UTC(), GeneratedAt: now.UTC().Truncate(time.Second),
+	})
+	for _, v := range a.Vulnerabilities {
+		fmt.Fprintf(stdout, "  %-19s  %-18s  %s  %s: %s", v.Status, v.Detection, v.name(), v.Component, strings.ReplaceAll(v.on(), "<br>", ", "))
+		if len(v.Functions) > 0 {
+			fmt.Fprintf(stdout, ": %s", strings.Join(v.Functions, ", "))
 		}
 		fmt.Fprintln(stdout)
 	}
-	before, old, after, err := split(string(text))
-	if err != nil {
-		return fmt.Errorf("%s: %w", document, err)
+	for _, r := range left {
+		fmt.Fprintf(stdout, "%s in %s is no longer found: remove its record, or record it as fixed\n", r.ID, r.Component)
 	}
-	table := write(results, assessed(found, rows(old), results), now)
-	parted, err := partsList(parts, results, assessed(found, rows(old), nil), version, now)
+
+	whole, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return err
 	}
+	materials, err := partsList(parts, a)
+	if err != nil {
+		return err
+	}
+	statements, err := vex(a)
+	if err != nil {
+		return err
+	}
+	text := report(a)
 	for name, body := range map[string]string{
-		"advisories.md": table, "SECURITY.md": before + table + after, "parts.cdx.json": string(parted),
+		"notice.md": notice(a), "assessment.md": text, "SECURITY.md": before + text + after,
+		fileName(version, "security"): string(whole) + "\n",
+		fileName(version, "cdx"):      string(materials),
+		fileName(version, "openvex"):  string(statements),
 	} {
+		if body == "" && name != "notice.md" {
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(folder, name), []byte(body), 0o644); err != nil {
 			return err
 		}
@@ -211,8 +309,8 @@ type (
 
 // scanned reads the report NAME.json. A report made from other modules than
 // those in want, where it is given, says nothing about what is installed.
-func scanned(folder, name, of, part string, want []place) result {
-	r := result{part: part, of: of}
+func scanned(folder, name, target, part string, want []place) result {
+	r := result{scan: scan{Target: target, Component: part}}
 	file, err := os.Open(filepath.Join(folder, name+".json"))
 	if err != nil {
 		r.err = err
@@ -239,11 +337,16 @@ func scanned(folder, name, of, part string, want []place) result {
 			found[i].level = closest
 		}
 	}
-	day, _, _ := strings.Cut(cfg.DBModified, "T")
-	r.known = fmt.Sprintf("%s %s, %s, %d modules, Go's advisory database of %s",
-		cfg.Scanner, strings.TrimPrefix(cfg.Version, "v"), strings.Replace(list.Go, "go", "Go ", 1), len(list.Modules), day)
-	r.found = found
-	return r
+	modified, err := time.Parse(time.RFC3339, cfg.DBModified)
+	if err != nil {
+		r.err = errors.New("the date of its advisory database cannot be read")
+		return r
+	}
+	r.scan.Scanner, r.scan.ScannerVersion = cfg.Scanner, strings.TrimPrefix(cfg.Version, "v")
+	r.scan.Platform = strings.Replace(list.Go, "go", "Go ", 1)
+	r.scan.Inventory, r.scan.InventoryType = len(list.Modules), "modules"
+	r.scan.Database, r.scan.DatabaseModified = "Go Vulnerability Database", &modified
+	return r.done(found)
 }
 
 // same returns an error unless the scanned program consists of exactly the

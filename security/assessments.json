@@ -1,0 +1,143 @@
+[
+  {
+    "id": "GO-2026-7051",
+    "component": "Caddy",
+    "status": "affected",
+    "assessed": "2026-12-24",
+    "title": "Excessive CPU consumption during IDNA processing",
+    "impact": "Denial of service",
+    "summary": "A vulnerability in Caddy may allow remote clients to cause excessive CPU utilization and degrade service availability.",
+    "description": "Excessive CPU consumption during internationalized domain name processing may degrade service availability. The identified impact is limited to availability.",
+    "mitigation": "Restrict inbound HTTPS access to authorized kiosk and staff networks until an updated Caddy package is available.",
+    "remediation": "Pending updated Caddy package",
+    "resolution": "The upstream correction is pending distribution through Alpine Linux. Installations with automatic updates enabled will receive the corrected package when available."
+  },
+  {
+    "id": "GO-2026-5932",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_present",
+    "statement": "Affected package is not used."
+  },
+  {
+    "id": "GO-2026-6810",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Internal certificate authority is not configured."
+  },
+  {
+    "id": "GO-2026-6811",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Internal certificate authority is not configured."
+  },
+  {
+    "id": "GO-2026-6812",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Internal certificate authority is not configured."
+  },
+  {
+    "id": "GO-2026-6813",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Internal certificate authority is not configured."
+  },
+  {
+    "id": "GO-2026-6824",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_present",
+    "statement": "Affected package is not used."
+  },
+  {
+    "id": "GO-2026-6860",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Affected functions are not invoked."
+  },
+  {
+    "id": "GO-2026-6865",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Affected decompression functionality is not used."
+  },
+  {
+    "id": "GO-2026-6866",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Affected functions are not invoked."
+  },
+  {
+    "id": "GO-2026-6974",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Distributed tracing is not configured."
+  },
+  {
+    "id": "GO-2026-6975",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Distributed tracing is not configured."
+  },
+  {
+    "id": "GO-2026-7037",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "statement": "Affected parsing receives only application-controlled input."
+  },
+  {
+    "id": "GO-2026-7038",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "statement": "JSON decoding is limited to local configuration."
+  },
+  {
+    "id": "GO-2026-7039",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Multipart form processing is not used."
+  },
+  {
+    "id": "GO-2026-7049",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "statement": "Outbound proxy functionality is not used."
+  },
+  {
+    "id": "GO-2026-7052",
+    "component": "Caddy",
+    "status": "not_affected",
+    "assessed": "2026-12-24",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "statement": "The upstream application does not send HTTP trailers."
+  }
+]

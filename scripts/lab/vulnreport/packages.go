@@ -12,20 +12,16 @@ import (
 	"time"
 )
 
-// osv is where OSV, the database that collects Alpine's advisories among
-// others, answers for a list of packages in one request.
-const osv = "https://api.osv.dev/v1/querybatch"
-
 // OSV answers for an Alpine release it does not know as it does for a
 // package without an advisory. So the request also asks about a version
 // known to have advisories, and an answer without any for it says nothing
 // about the others.
 var known = place{name: "openssl", version: "1.0.0-r0"}
 
-// lookup finds the advisories known to OSV for a kiosk's Alpine packages.
-// They name the source package, not the packages built from it.
+// lookup finds the advisories known to OSV, the database that collects
+// Alpine's among others, for a kiosk's Alpine packages. They name the source package, not the packages built from it.
 func lookup(p parts, address string) result {
-	r := result{part: partAlpine, of: "Alpine's packages"}
+	r := result{scan: scan{Target: "Alpine Linux packages", Component: partAlpine}}
 	asked := []place{known}
 	for _, one := range p.packages {
 		asked = union(asked, []place{{name: one.source, version: one.version}})
@@ -44,13 +40,15 @@ func lookup(p parts, address string) result {
 		r.err = err
 		return r
 	}
+	var all []advisory
 	for i, ids := range found[1:] {
 		for _, id := range ids {
-			r.found = append(r.found, advisory{id: id, part: partAlpine, level: installed, places: []place{asked[i+1]}})
+			all = append(all, advisory{id: id, part: partAlpine, level: installed, places: []place{asked[i+1]}})
 		}
 	}
-	r.known = fmt.Sprintf("OSV, Alpine %s, %d packages from %d sources", p.release, len(p.packages), len(asked)-1)
-	return r
+	r.scan.Scanner, r.scan.Platform, r.scan.Database = "OSV", "Alpine Linux "+p.release, "OSV"
+	r.scan.Inventory, r.scan.InventoryType = len(p.packages), "packages"
+	return r.done(all)
 }
 
 // ask returns the advisories of each package, in the order asked. An answer

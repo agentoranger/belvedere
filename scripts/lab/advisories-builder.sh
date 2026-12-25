@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs in the builder, from /src, for scripts/lab/advisories: scans the
 # service and Caddy, and leaves the reports and what vulnreport makes of
-# them in FOLDER.
+# them in FOLDER. It fails when a file for publication does not match the
+# schema of its format.
 #
 #   advisories-builder.sh FOLDER VERSION
 #
@@ -64,6 +65,19 @@ GO
   scan caddy .
 }
 
+# valid SCHEMA KIND: checks a file against its published schema. The validator
+# is a tool of this step alone, and no part of the module.
+valid() {
+  file=belvedere-$version.$2.json
+  # OpenVEX has no document without a statement.
+  [ -f "$folder/$file" ] || return 0
+  (cd "$folder" && GOFLAGS=-mod=mod go run github.com/santhosh-tekuri/jsonschema/cmd/jv@latest \
+    --assert-format "$1" "$file") >"$folder/$2.log" 2>&1 && return
+  grep -v '^go: downloading ' "$folder/$2.log" >&2
+  return 1
+}
+
+date -u +%Y-%m-%dT%H:%M:%SZ >"$folder/scanned.txt"
 : >"$folder/build.txt"
 : >"$folder/binary.json"
 service 2>"$folder/service.log" &
@@ -78,3 +92,9 @@ for part in service caddy; do
   grep -v '^go: downloading ' "$folder/$part.log" >&2 || true
 done
 go run ./scripts/lab/vulnreport "$folder" "$version"
+
+cp security/assessment.schema.json "$folder/schema.json"
+valid schema.json security
+valid http://cyclonedx.org/schema/bom-1.6.schema.json cdx
+valid https://raw.githubusercontent.com/openvex/spec/main/openvex_json_schema.json openvex
+echo 'every file matches the schema of its format'

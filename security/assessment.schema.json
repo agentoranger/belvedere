@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/agentoranger/belvedere/main/security/assessment.schema.json",
+  "title": "Belvedere security assessment",
+  "description": "The published advisories for the components of a Belvedere release, each with its severity and its applicability to the standard deployment configuration.",
+  "type": "object",
+  "required": ["$schema", "schemaVersion", "product", "scannedAt", "generatedAt", "complete", "summary", "coverage", "vulnerabilities"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "format": "uri" },
+    "schemaVersion": { "const": "1.0" },
+    "product": {
+      "type": "object",
+      "required": ["name", "version", "purl", "repository"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "purl": { "type": "string", "pattern": "^pkg:" },
+        "repository": { "type": "string", "format": "uri" }
+      }
+    },
+    "scannedAt": { "description": "When the scans ran.", "type": "string", "format": "date-time" },
+    "generatedAt": { "description": "When this document was written.", "type": "string", "format": "date-time" },
+    "complete": { "description": "Whether every scan has a result. If not, the absence of a finding means nothing.", "type": "boolean" },
+    "summary": {
+      "description": "The number of advisories of each component, by status. For a component whose scan is not complete, only what is known is counted.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["component", "complete", "advisories", "affected", "underInvestigation", "notAffected", "fixed"],
+        "additionalProperties": false,
+        "properties": {
+          "component": { "$ref": "#/$defs/component" },
+          "complete": { "type": "boolean" },
+          "advisories": { "$ref": "#/$defs/count" },
+          "affected": { "$ref": "#/$defs/count" },
+          "underInvestigation": { "$ref": "#/$defs/count" },
+          "notAffected": { "$ref": "#/$defs/count" },
+          "fixed": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "component", "complete", "advisories"],
+        "additionalProperties": false,
+        "properties": {
+          "target": { "type": "string" },
+          "component": { "$ref": "#/$defs/component" },
+          "complete": { "type": "boolean" },
+          "scanner": { "type": "string" },
+          "scannerVersion": { "type": "string" },
+          "platform": { "type": "string" },
+          "inventory": { "$ref": "#/$defs/count" },
+          "inventoryType": { "enum": ["modules", "packages"] },
+          "database": { "type": "string" },
+          "databaseLastModified": { "description": "Absent for a database that was queried at the time of the scan.", "type": "string", "format": "date-time" },
+          "advisories": { "$ref": "#/$defs/count" }
+        },
+        "if": { "properties": { "complete": { "const": true } } },
+        "then": { "required": ["scanner", "platform", "inventory", "inventoryType", "database"] }
+      }
+    },
+    "vulnerabilities": { "type": "array", "items": { "$ref": "#/$defs/vulnerability" } }
+  },
+  "$defs": {
+    "component": { "enum": ["Belvedere", "Caddy", "Alpine Linux"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "vulnerability": {
+      "type": "object",
+      "required": ["id", "component", "status", "title", "url", "aliases", "detection", "dependencies", "severity"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "description": "The advisory's identifier in the scanner's database.", "type": "string" },
+        "component": { "$ref": "#/$defs/component" },
+        "status": { "description": "Applicability to the standard deployment configuration, as OpenVEX names it.", "enum": ["affected", "under_investigation", "not_affected", "fixed"] },
+        "assessed": { "description": "The day of the assessment.", "type": "string", "format": "date" },
+        "justification": {
+          "enum": ["component_not_present", "vulnerable_code_not_present", "vulnerable_code_not_in_execute_path", "vulnerable_code_cannot_be_controlled_by_adversary", "inline_mitigations_already_exist"]
+        },
+        "statement": { "type": "string" },
+        "title": { "type": "string" },
+        "impact": { "type": "string" },
+        "summary": { "type": "string" },
+        "description": { "type": "string" },
+        "mitigation": { "type": "string" },
+        "remediation": { "type": "string" },
+        "resolution": { "type": "string" },
+        "url": { "type": "string", "format": "uri" },
+        "aliases": { "type": "array", "items": { "type": "string" } },
+        "detection": {
+          "description": "The closest that the scanner found the vulnerability, whatever the configuration.",
+          "enum": ["Module dependency", "Package imported", "Function present", "Function reachable", "Package installed", "Not detected", "Not scanned"]
+        },
+        "functions": { "description": "The vulnerable functions found.", "type": "array", "items": { "type": "string" } },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "version", "purl"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "version": { "type": "string" },
+              "fixedVersion": { "type": "string" },
+              "purl": { "type": "string", "pattern": "^pkg:" }
+            }
+          }
+        },
+        "severity": {
+          "description": "The published rating. It does not consider the deployment configuration.",
+          "type": "object",
+          "required": ["status"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "enum": ["rated", "not_rated", "unavailable"] },
+            "rating": { "enum": ["None", "Low", "Medium", "High", "Critical"] },
+            "score": { "type": "number", "minimum": 0, "maximum": 10 },
+            "cvssVersion": { "enum": ["3.0", "3.1", "4.0"] },
+            "vector": { "type": "string", "pattern": "^CVSS:" },
+            "issuer": { "description": "Who issued the score, by its short name in the CVE program.", "type": "string" },
+            "source": { "type": "string", "format": "uri" }
+          },
+          "if": { "properties": { "status": { "const": "rated" } } },
+          "then": { "required": ["rating", "cvssVersion", "vector", "issuer", "source"] }
+        },
+        "exposure": { "enum": ["Network", "Adjacent network", "Local", "Physical"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "affected" } } },
+          "then": { "required": ["impact", "description", "mitigation", "remediation", "resolution"] }
+        },
+        {
+          "if": { "properties": { "status": { "const": "not_affected" } } },
+          "then": { "required": ["justification", "statement"] }
+        }
+      ]
+    }
+  }
+}

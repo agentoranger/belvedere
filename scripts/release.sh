@@ -5,10 +5,10 @@
 #
 # On a clean tree identical to origin/main, whose branch and release tags
 # GitHub protects, it runs the check and the end-to-end run in the lab
-# (unless each passed on this commit within a day), lists the advisories known
-# for the release's parts, and only then pushes the annotated tag, which every
+# (unless each passed on this commit within a day), makes the security
+# assessment of the release, and only then pushes the annotated tag, which every
 # kiosk builds on its next update run. Last it creates the GitHub release page
-# from the release's changelog section, that list, and the file of its parts.
+# from the release's changelog section and the assessment, with its files.
 #
 #   scripts/release.sh page vMAJOR.MINOR.PATCH
 #
@@ -89,27 +89,72 @@ receipt() {
 }
 
 # kept: prints the newest folder in which a release of $tag's commit left its
-# advisories, or nothing.
+# security assessment, or nothing.
 kept() {
   for folder in .lab/evidence/release-"$(git rev-parse "$tag^{commit}")"-*; do
-    [ ! -f "$folder/advisories.md" ] || printf '%s\n' "$folder"
+    [ ! -f "$folder/assessment.md" ] || printf '%s\n' "$folder"
   done | sort | tail -n 1
 }
 
+# files: prints the path of each file that $told has for the release page.
+files() {
+  for file in "$told/belvedere-$tag".*.json; do
+    [ ! -f "$file" ] || printf '%s\n' "$file"
+  done
+}
+
+# compose: prints the release page: the changelog section, with what an
+# administrator must do above its first heading, the assessment kept in $told,
+# and the release's files. A change that needs a step of its own is listed in
+# the changelog under "Required actions".
+compose() {
+  action=No
+  case $(cat "$told/notice.md")$notes in *'[!WARNING]'* | *'### Required actions'*) action=Yes ;; esac
+  printf '%s\n' "$notes" | awk -v action="$action" -v notice="$told/notice.md" '
+    function head() {
+      print "**Administrator action required:** " action "\n"
+      while ((getline line <notice) > 0) print line
+      done = 1
+    }
+    /^### / && !done { head() }
+    { print }
+    END { if (!done) { print ""; head() } }'
+  printf '\n### Security assessment\n\n'
+  cat "$told/assessment.md"
+  site=https://github.com/${api#https://api.github.com/repos/}
+  if [ -n "$(files)" ]; then
+    printf '\n### Release assets\n\n| File | Purpose | SHA-256 |\n| --- | --- | --- |\n'
+    files | while read -r file; do
+      case $file in
+      *.cdx.json) purpose='Software bill of materials (CycloneDX)' ;;
+      *.openvex.json) purpose='Vulnerability applicability and justification (OpenVEX)' ;;
+      *) purpose='Complete security assessment (JSON)' ;;
+      esac
+      printf '| [%s](%s) | %s | %s |\n' "${file##*/}" "$site/releases/download/$tag/${file##*/}" \
+        "$purpose" "\`$(sha256sum <"$file" | cut -c1-64)\`"
+    done
+  fi
+  printf '\n### Security resources\n\n- [%s](%s)\n- [%s](%s)\n- [%s](%s)\n' \
+    'Current security assessment' "$site/blob/main/SECURITY.md#current-assessment" \
+    'Vulnerability management policy and terminology' "$site/blob/main/SECURITY.md" \
+    'Report a vulnerability' "$site/security/advisories/new"
+}
+
 # page: creates or updates $tag's GitHub release page from the changelog
-# section stored in the tag and the advisories kept at its release, and
-# attaches the file of its parts. git's own credential goes to curl on
-# standard input, never into a file or onto a command line.
+# section on GitHub's main, where a mistake in the text can still be
+# corrected, and the assessment kept at the release, and attaches its files.
+# git's own credential goes to curl on standard input, never into a file or
+# onto a command line.
 page() {
   # Asked for the page of a tag it does not have, GitHub creates the tag.
   git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null ||
     die "$tag is not a tag on GitHub"
-  # The local tags may be stale when the page is made on another day.
-  git fetch --quiet --tags origin || die 'cannot fetch the tags from GitHub'
-  notes=$(git show "$tag:CHANGELOG.md" | awk -v head="## $tag " '
+  # What is here may be stale when the page is made on another day.
+  git fetch --quiet --tags origin || die 'cannot fetch from GitHub'
+  notes=$(git show origin/main:CHANGELOG.md | awk -v head="## $tag " '
     /^## / { on = index($0, head) == 1; next }
     on && (some || NF) { some = 1; print }')
-  [ -n "$notes" ] || die "the CHANGELOG.md of $tag has no section for $tag"
+  [ -n "$notes" ] || die "the CHANGELOG.md on GitHub has no section for $tag"
 
   token=$(printf 'protocol=https\nhost=github.com\n\n' |
     GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | sed -n 's/^password=//p')
@@ -121,20 +166,11 @@ page() {
 
   release=$(github "$api/releases/tags/$tag")
   told=$(kept)
-  parts=belvedere-$tag.cdx.json
   if [ -n "$told" ]; then
-    notes="$notes
-
-### Known advisories
-
-What was known of this release's parts on the day it was made. [SECURITY.md](https://github.com/${api#https://api.github.com/repos/}/blob/main/SECURITY.md) has the current list, and explains it.$(
-      [ ! -f "$told/$parts" ] || printf ' The file %s below lists every part, for tools that read CycloneDX.' "\`$parts\`"
-    )
-
-$(cat "$told/advisories.md")"
+    notes=$(compose)
   else
     case $release in
-    *'### Known advisories'*) die "the page of $tag has advisories, and this computer does not have them to write it again" ;;
+    *'### Security assessment'*) die "the page of $tag has a security assessment, and this computer does not have it to write it again" ;;
     esac
   fi
 
@@ -164,22 +200,23 @@ $(cat "$told/advisories.md")"
   fi
   # A file there already is never replaced. GitHub says what it has: any
   # other content, or none, is not this release's file.
-  if [ -n "$told" ] && [ -f "$told/$parts" ]; then
+  [ -z "$told" ] || for file in $(files); do
+    name=${file##*/}
     release=$(github "$api/releases/tags/$tag")
     case $release in
-    *"\"name\": \"$parts\""*) ;;
+    *"\"name\": \"$name\""*) ;;
     *)
-      github --fail --output /dev/null --request POST --header 'Content-Type: application/json' --data-binary "@$told/$parts" \
-        "https://uploads.github.com/${api#https://api.github.com/}/releases/$(of_page)/assets?name=$parts" ||
-        die "GitHub rejected the file $parts"
+      github --fail --output /dev/null --request POST --header 'Content-Type: application/json' --data-binary "@$file" \
+        "https://uploads.github.com/${api#https://api.github.com/}/releases/$(of_page)/assets?name=$name" ||
+        die "GitHub rejected the file $name"
       release=$(github "$api/releases/tags/$tag")
       ;;
     esac
     case $release in
-    *"\"digest\": \"sha256:$(sha256sum <"$told/$parts" | cut -c1-64)\""*) ;;
-    *) die "the file $parts on GitHub is not the one in $told" ;;
+    *"\"digest\": \"sha256:$(sha256sum <"$file" | cut -c1-64)\""*) ;;
+    *) die "the file $name on GitHub is not the one in $told" ;;
     esac
-  fi
+  done
   printf 'release: the release page of %s is on GitHub\n' "$tag"
 }
 
@@ -237,18 +274,19 @@ for run in check e2e; do
   fi
 done
 
-# Advisories inform and gate nothing, nor does a scan that could not run. They
-# are kept beside the runs' records, so that the page can be made again as it
-# was.
+# Advisories inform and gate nothing, nor does an assessment that could not be
+# made. It is kept beside the runs' records, so that the page can be made
+# again as it was.
 told=.lab/evidence/release-$head-$(date +%s)
-printf '\nrelease: the advisories known for the parts of this release:\n'
+printf '\nrelease: the security assessment of this release:\n'
 if sh scripts/lab/advisories "$tag"; then
   mv .lab/advisories "$told"
-  mv "$told/parts.cdx.json" "$told/belvedere-$tag.cdx.json"
 else
+  echo 'release: the assessment could not be made, and the release page says so'
   mkdir -p "$told"
-  echo '**NOT SCANNED.** The scans could not run, so nothing is known, which is not the same as nothing found.' |
-    tee "$told/advisories.md"
+  printf '> [!IMPORTANT]\n> **Security assessment incomplete**\n>\n> %s\n\n' \
+    'Not scanned. The absence of findings does not indicate the absence of vulnerabilities.' >"$told/notice.md"
+  echo '**Not scanned.** No assessment is available for this release.' >"$told/assessment.md"
 fi
 printf '\n'
 

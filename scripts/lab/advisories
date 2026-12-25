@@ -3,13 +3,14 @@
 # source and build, Caddy, and Alpine's packages. It informs and gates
 # nothing.
 #
-#   scripts/lab/advisories         brings the table in SECURITY.md up to date
+#   scripts/lab/advisories         brings the assessment in SECURITY.md up to
+#                                  date
 #   scripts/lab/advisories TAG     leaves SECURITY.md alone: for the release
 #                                  TAG, whose page scripts/release.sh makes
 #
 # What Alpine installs, Caddy included, comes from the list that the last
-# end-to-end run to pass left of one of its kiosks (.lab/kiosk.txt). The table, the parts list and the
-# scanner's reports are left in .lab/advisories.
+# end-to-end run to pass left of one of its kiosks (.lab/kiosk.txt). The page,
+# the files of a release and the scanner's reports are left in .lab/advisories.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
