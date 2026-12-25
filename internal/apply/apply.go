@@ -5,15 +5,16 @@
 // starts within seconds.
 //
 // It trusts nothing the service wrote: the request is parsed strictly, every
-// choice is checked against the fixed lists again, and a certificate and key
-// are validated here as on the page. The web server's files are generated
-// from those values by this binary's own code; Caddy then validates them, is
-// restarted and is queried for the service's health check, and if any of
-// that fails, the previous state is restored.
+// choice is checked against the fixed lists and limits again, and a certificate
+// and key are validated here as on the page. The web server's files are
+// generated from those values by this binary's own code; Caddy then validates
+// them, is restarted and is queried for the service's health check, and if any
+// of that fails, the previous state is restored.
 package apply
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/acme"
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
@@ -64,6 +66,8 @@ type Paths struct {
 	// the repository it follows, if that is not the project's own.
 	Update     string
 	Repository string
+	// Log is the service log, and Runs the log of the update run's output.
+	Log, Runs logfile.Log
 	// Group is the group that can read the key, which is Caddy's group. If
 	// empty, the files' group is left unchanged.
 	Group string
@@ -88,6 +92,8 @@ var Production = Paths{
 	Watch:       "/run/visitor-system.lock",
 	Update:      "/etc/periodic/daily/visitor-update",
 	Repository:  "/etc/visitor/repository",
+	Log:         "/var/log/visitor/visitor.log",
+	Runs:        "/var/log/visitor-update.log",
 	Group:       "caddy",
 	ACME:        "/etc/visitor/acme",
 	ACMEHome:    acme.Home,
@@ -190,7 +196,17 @@ type state struct {
 	Pending *system.Pending `json:"-"`
 	// ACME is what the step of certificates from Let's Encrypt keeps.
 	ACME acmeKept `json:"acme,omitzero"`
+	// LogDays is how many days the logs are kept.
+	LogDays int `json:"log_days,omitempty"`
 }
+
+// The retention periods of the logs until one is requested, in days. Before
+// the period could be chosen, the service log was kept for two years and the
+// update log for one; no update shortens either.
+const (
+	newLogDays     = 90
+	earlierLogDays = 2 * 365
+)
 
 // The timings of the root job. span is how long one start watches for
 // requests, tick is the polling interval, and patience is the timeout of one
@@ -308,9 +324,9 @@ func fingerprint(data *os.Root) string {
 // load the previous state and the request, read what a replaced web server
 // can do, settle a change an earlier run left, change the web server, take
 // or order a certificate from Let's Encrypt, prove what it serves, copy the
-// certificate for the service, write the state for the next run and start
-// the update run (after releasing the lock), and write the status for the
-// pages.
+// certificate for the service, delete the expired logs, write the state for
+// the next run and start the update run (after releasing the lock), and write
+// the status for the pages.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -346,11 +362,12 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	st.acme(ctx, p, tools, request, problem != "", now)
 	st.check(ctx, p, tools, now)
 	served(p)
+	left := st.expire(p, request, now)
 	// The update run acquires the lock itself.
 	lock.Close()
 	gone := st.Asked && !asked
 	st.Asked = asked
-	failed := st.updateRun(p, tools, request, first || gone, problem != "", now)
+	failed := cmp.Or(st.updateRun(p, tools, request, first || gone, problem != "", now), left)
 	err = st.answer(p, request, failed, now)
 	if failed != "" {
 		err = errors.Join(err, errors.New(failed))
@@ -362,8 +379,16 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 // no saved state, or it cannot be read.
 func remembered(p Paths) (st *state, first bool) {
 	st, first = &state{}, true
-	if text, err := os.ReadFile(filepath.Join(p.Web, stateFile)); err == nil {
+	text, err := os.ReadFile(filepath.Join(p.Web, stateFile))
+	if err == nil {
 		first = json.Unmarshal(text, st) != nil
+	}
+	if st.LogDays == 0 {
+		st.LogDays = earlierLogDays
+		// Only a new installation has no state.
+		if errors.Is(err, fs.ErrNotExist) {
+			st.LogDays = newLogDays
+		}
 	}
 	// A state from before Updated was kept knows only the last start of
 	// either kind, which the page showed until then.
@@ -495,6 +520,18 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	}
 }
 
+// expire deletes the logs past their retention period and returns a failure
+// for this run's status to report. A request without a period leaves the one
+// in force.
+func (st *state) expire(p Paths, request system.Request, now time.Time) (failed string) {
+	st.LogDays = cmp.Or(request.LogDays, st.LogDays)
+	oldest := time.Date(now.Year(), now.Month(), now.Day()-st.LogDays, 0, 0, 0, 0, now.Location())
+	if err := cmp.Or(p.Log.Expire(oldest), p.Runs.Expire(oldest)); err != nil {
+		return "Failed to delete the expired logs: " + reason(err)
+	}
+	return ""
+}
+
 // updateRun saves the state and starts at most one update run: a requested
 // run first, else a requested check, else the scheduled run. The start is
 // saved before it is made: a state that cannot be saved would otherwise start
@@ -548,7 +585,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, failed string, now time.Time) error {
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
-		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState}
+		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState, LogDays: st.LogDays}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
 	}

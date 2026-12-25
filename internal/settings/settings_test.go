@@ -342,8 +342,8 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 	env := func(values map[string]string) func(string) string {
 		return func(key string) string { return values[key] }
 	}
-	if took, wrong := live.Seed(ctx, env(nil)); len(took) != 0 || len(wrong) != 0 {
-		t.Errorf("Seed without any values: applied %v, errors %v, want neither", took, wrong)
+	if took, wrong := live.Seed(ctx, env(nil)); len(took) != 0 || len(wrong) != 0 || live.Get().RetentionDays() != newRetention {
+		t.Errorf("Seed of a new installation without any values: applied %v, errors %v, a retention of %d days; want neither and %d days", took, wrong, live.Get().RetentionDays(), newRetention)
 	}
 
 	took, wrong := live.Seed(ctx, env(map[string]string{
@@ -392,6 +392,65 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 	if now = live.Get(); len(took) != 0 || len(wrong) != 0 || now.Address != nil || now.RetentionDays() != 0 {
 		t.Errorf("Seed after the address and the retention were cleared: applied %v, errors %v, settings %+v, want nothing applied and both still empty", took, wrong, now)
 	}
+}
+
+// A new installation starts with a period for guest details. Whatever names
+// another one or none keeps its own: an Administrator, a settings file, also
+// a later one, and an installation that is in use without a period.
+func TestNewInstallationStartsWithARetentionPeriod(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	file := func(days string) func(string) string {
+		return func(key string) string {
+			return map[string]string{"VISITOR_SITES": "NYC=America/New_York", "VISITOR_RETENTION_DAYS": days}[key]
+		}
+	}
+	none := func(string) string { return "" }
+	// start is a start of the service with a settings file.
+	start := func(db *store.Store, env func(string) string, refused, want int) *Live {
+		t.Helper()
+		live, err := Load(ctx, db, "v1.2.3", library(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, wrong := live.Seed(ctx, env); len(wrong) != refused || live.Get().RetentionDays() != want {
+			t.Errorf("a start: errors %v, a retention of %d days; want %d errors and %d days", wrong, live.Get().RetentionDays(), refused, want)
+		}
+		return live
+	}
+	_, db := load(t)
+	start(db, none, 0, 730)
+	start(db, none, 0, 730)
+	start(db, file("a year"), 1, 730)
+	start(db, file("365"), 0, 365)
+	start(db, file("30"), 0, 365)
+
+	// A file that names a period from the first start, or a wrong one.
+	_, db = load(t)
+	start(db, file("30"), 0, 30)
+	_, db = load(t)
+	start(db, file("a year"), 1, 730)
+
+	// An Administrator who saves the page keeps the period or clears it.
+	for typed, want := range map[string]int{"730": 730, "": 0} {
+		_, db = load(t)
+		if err := start(db, none, 0, 730).SaveGeneral(ctx, "", "", typed); err != nil {
+			t.Fatal(err)
+		}
+		start(db, file("30"), 0, want)
+	}
+
+	// An installation in use keeps every visit until a period is chosen.
+	live, db := load(t)
+	if err := live.SaveSite(ctx, "NYC", "", "America/New_York", ""); err != nil {
+		t.Fatal(err)
+	}
+	start(db, none, 0, 0)
+	live, db = load(t)
+	if err := live.SaveGeneral(ctx, "Example Aerospace", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	start(db, none, 0, 0)
 }
 
 // A value counts as set before it can be cleared, so the settings file

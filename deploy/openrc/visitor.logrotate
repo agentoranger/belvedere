@@ -1,19 +1,12 @@
-# Two years of the service's log (admin actions, daily chain head).
-# copytruncate: the supervisor's logger keeps the file open.
-/var/log/visitor/visitor.log {
-	weekly
-	rotate 104
-	compress
-	delaycompress
-	copytruncate
-	missingok
-	notifempty
-}
-
-# A year of the update run's log.
-/var/log/visitor-update.log {
-	monthly
-	rotate 12
+# The service's log and the update run's, put away once a day under that
+# day's date and compressed a day later. The root job deletes the files past
+# the retention period set on the Settings page, so none is deleted here. The
+# writers open the file by its name and create it when it is missing.
+/var/log/visitor/visitor.log /var/log/visitor-update.log {
+	daily
+	rotate -1
+	dateext
+	nocreate
 	compress
 	delaycompress
 	missingok

@@ -284,6 +284,42 @@ func TestRequestRecordsTheFormatItNeeds(t *testing.T) {
 	}
 }
 
+func TestLogRetentionPeriod(t *testing.T) {
+	t.Parallel()
+	desk := openDesk(t)
+	if days := desk.Look().LogDays(); days != 0 {
+		t.Errorf("the logs' retention period before the root job's first report is %d days, want 0", days)
+	}
+	for _, days := range []int{30, 3650} {
+		if err := desk.SaveLogDays(days); err != nil || desk.Look().LogDays() != days || desk.Request().Version != 2 {
+			t.Errorf("SaveLogDays with %d days: error %v, request %+v; want them stored in format 2", days, err, desk.Request())
+		}
+	}
+	for _, days := range []int{-1, 29, 3651} {
+		if err := desk.SaveLogDays(days); problem(err) != "Log retention period must be a whole number of days from 30 to 3,650." || desk.Request().LogDays != 3650 {
+			t.Errorf("SaveLogDays with %d days: error %v, stored period %d; want the problem and the period unchanged", days, err, desk.Request().LogDays)
+		}
+	}
+	// The root job checks the same limits, and another change keeps the
+	// period.
+	low := Defaults()
+	low.Version, low.LogDays = 2, 29
+	text, _ := json.Marshal(low)
+	if _, err := ReadRequest(text); err == nil {
+		t.Error("a request with a period of 29 days for the logs was read")
+	}
+	if err := desk.CheckNow(); err != nil || desk.Request().LogDays != 3650 {
+		t.Errorf("another request: error %v, period of the logs %d days; want it unchanged at 3650", err, desk.Request().LogDays)
+	}
+	// Without a requested period, the one the root job reports counts.
+	if days := (State{Status: Status{LogDays: 90}}).LogDays(); days != 90 {
+		t.Errorf("the period with only the root job's report of 90 days is %d", days)
+	}
+	if days := (State{Request: Request{LogDays: 30}, Status: Status{LogDays: 90}}).LogDays(); days != 30 {
+		t.Errorf("the period with a request of 30 days and a report of 90 is %d, want 30", days)
+	}
+}
+
 func openDesk(t *testing.T) *Desk {
 	t.Helper()
 	folder := t.TempDir()

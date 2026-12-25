@@ -2,6 +2,7 @@ package system
 
 import (
 	"bytes"
+	"cmp"
 	"crypto"
 	"crypto/x509"
 	"encoding/json"
@@ -90,6 +91,12 @@ func (d *Desk) Look() State {
 // Waiting reports whether root has not yet answered the current request.
 func (s State) Waiting() bool {
 	return s.Request.Serial > 0 && s.Status.Serial < s.Request.Serial
+}
+
+// LogDays returns the logs' retention period: the one requested, else the one
+// the root job reports, or 0 before its first report.
+func (s State) LogDays() int {
+	return cmp.Or(s.Request.LogDays, s.Status.LogDays)
 }
 
 // change applies edit to the request and stores it under the next serial.
@@ -186,6 +193,11 @@ func (d *Desk) UpdateNow() error {
 // CheckNow requests a check for a newer release, which changes nothing.
 func (d *Desk) CheckNow() error {
 	return d.change(func(r *Request) error { r.Check = r.Serial + 1; return nil })
+}
+
+// SaveLogDays requests the given retention period for the logs.
+func (d *Desk) SaveLogDays(days int) error {
+	return d.change(func(r *Request) error { r.LogDays = days; return nil })
 }
 
 // Offer hands a certificate and its key to root in one file, so root never

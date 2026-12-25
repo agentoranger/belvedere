@@ -1,12 +1,13 @@
 // Package system defines the container settings an Administrator can change
 // from the service: the web server's TLS settings and host names, the
-// certificate it serves, and when the update run starts.
+// certificate it serves, when the update run starts, and how long the logs
+// are kept.
 //
 // The service does not run as root and changes none of these itself. It
-// writes the choices, from fixed lists, to a folder in its data directory;
-// the root job (internal/apply, run by cron every minute) validates each one
-// again, generates the configuration and writes a status file the service
-// reads. No text an Administrator typed reaches the web server's
+// writes the choices, from fixed lists and limits, to a folder in its data
+// directory; the root job (internal/apply, run by cron every minute) validates
+// each one again, generates the configuration and writes a status file the
+// service reads. No text an Administrator typed reaches the web server's
 // configuration, except a host name that passed Web.Clean.
 package system
 
@@ -138,8 +139,8 @@ type Updates struct {
 //
 // Format 1 adds the post-quantum and FIPS modes, the HTTP listener, the two
 // timeouts, the browser's confirmation, the retry, and the choices for
-// certificates from Let's Encrypt.
-const Format = 1
+// certificates from Let's Encrypt. Format 2 adds the logs' retention period.
+const Format = 2
 
 // ErrNewer is returned for a request in a format newer than Format, as after
 // a rollback to an older release. Neither the service nor root acts on it.
@@ -168,6 +169,9 @@ type Request struct {
 	Retry int64 `json:"retry,omitempty"`
 	// ACME holds the choices for certificates from Let's Encrypt.
 	ACME ACME `json:"acme,omitzero"`
+	// LogDays is how many days the service log and the update log are kept,
+	// or 0 to leave the period in force (Status.LogDays) as it is.
+	LogDays int `json:"log_days,omitempty"`
 }
 
 // Values returns the values of a list of options.
@@ -278,6 +282,16 @@ func (u Updates) Clean() (Updates, error) {
 	return u, nil
 }
 
+// CheckLogDays returns the problem with a retention period for the logs. The
+// lower limit keeps the recent log, which would otherwise be deleted by root
+// for whoever holds an Administrator's session.
+func CheckLogDays(days int) error {
+	if days < 30 || days > 3650 {
+		return web.Problem("Log retention period must be a whole number of days from 30 to 3,650.")
+	}
+	return nil
+}
+
 // Clean returns the whole request in canonical form.
 func (r Request) Clean() (Request, error) {
 	var err error
@@ -289,6 +303,11 @@ func (r Request) Clean() (Request, error) {
 	}
 	if r.ACME, err = r.ACME.Clean(); err != nil {
 		return r, err
+	}
+	if r.LogDays != 0 {
+		if err := CheckLogDays(r.LogDays); err != nil {
+			return r, err
+		}
 	}
 	// No page sends such a request. The root job reports it, after "Failed to
 	// read the request: ", as it reports a file that is no request.
@@ -302,7 +321,10 @@ func (r Request) Clean() (Request, error) {
 // needs returns the lowest request format that holds the request.
 func (r Request) needs() int {
 	w := r.Web
-	if w.PQC != "" || w.FIPS != "" || w.HTTP != "" || w.HeaderTimeout != 0 || w.IdleTimeout != 0 || r.Confirm != 0 || r.Retry != 0 || r.ACME.on() {
+	switch {
+	case r.LogDays != 0:
+		return 2
+	case w.PQC != "" || w.FIPS != "" || w.HTTP != "" || w.HeaderTimeout != 0 || w.IdleTimeout != 0 || r.Confirm != 0 || r.Retry != 0 || r.ACME.on():
 		return 1
 	}
 	return 0
@@ -410,6 +432,8 @@ type Status struct {
 	Web WebState `json:"web,omitzero"`
 	// ACME is the report on certificates from Let's Encrypt.
 	ACME ACMEState `json:"acme,omitzero"`
+	// LogDays is how many days the logs are kept.
+	LogDays int `json:"log_days,omitempty"`
 }
 
 // WebState is the root job's report on the web server: what the installed

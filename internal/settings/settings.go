@@ -128,9 +128,12 @@ type Current struct {
 	// seeded lists which of the three settings-file values were ever set,
 	// here or from the file. A listed value is never read from the file
 	// again, so one an Administrator cleared stays empty. SaveGeneral adds
-	// the address and retention when it sets them, RemoveSite the sites,
-	// and Seed whatever is set at a start.
+	// the address when it sets one and the retention when it sets or clears
+	// one, RemoveSite the sites, and Seed whatever is set at a start.
 	seeded string
+	// unused marks a database without any site or setting. It can hold no
+	// visit, as a kiosk needs a site.
+	unused bool
 	// fault names each site whose stored time zone this build cannot load.
 	fault error
 	// Look names the stylesheets. It changes with the build and with any
@@ -228,7 +231,7 @@ func (l *Live) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme()}
+	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme(), unused: len(stored) == 0 && len(values) == 0}
 	var faults []error
 	for _, site := range stored {
 		// A zone missing from this build's data is read as UTC, and the

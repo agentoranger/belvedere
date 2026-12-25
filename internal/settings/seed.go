@@ -4,14 +4,20 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
-// The names under which the seeded list holds the three values.
+// newRetention is the retention period of a new installation, in days.
+const newRetention = 2 * 365
+
+// The names under which the seeded list holds the three values, and the one
+// that says that the retention period is newRetention, which nobody chose.
 const (
 	everSites     = "sites"
 	everAddress   = "address"
 	everRetention = "retention"
+	onlyBaseline  = "baseline"
 )
 
 // ever reports whether the named value was ever set.
@@ -32,9 +38,12 @@ func (c *Current) everSet(names ...string) string {
 // Seed applies VISITOR_BASE_URL, VISITOR_SITES and VISITOR_RETENTION_DAYS
 // from the optional provisioning settings file, each only if its setting
 // was never set, so a value cleared later is not restored at the next
-// start. It returns what it applied, and errors that do not stop the start.
+// start. A new installation gets newRetention until a file or an
+// Administrator names another period. Seed returns what it applied from the
+// file, and errors that do not stop the start.
 func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []string, errs []error) {
 	c := l.Get()
+	unused := c.unused
 	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !c.ever(everSites) {
 		for part := range strings.SplitSeq(raw, ",") {
 			code, zone, _ := strings.Cut(strings.TrimSpace(part), "=")
@@ -66,7 +75,7 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 			took = append(took, "the public address")
 		}
 	}
-	if c.Retention > 0 {
+	if c.Retention > 0 && !c.ever(onlyBaseline) {
 		set = append(set, everRetention)
 	} else if raw := strings.TrimSpace(getenv("VISITOR_RETENTION_DAYS")); raw != "" && !c.ever(everRetention) {
 		if days, err := parseRetention(raw); err != nil {
@@ -76,6 +85,10 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 			set = append(set, everRetention)
 			took = append(took, "the retention period")
 		}
+	}
+	if unused && change[keyRetention] == "" {
+		change[keyRetention] = strconv.Itoa(newRetention)
+		set = append(set, onlyBaseline)
 	}
 	if seeded := c.everSet(set...); seeded != c.seeded {
 		change[keySeeded] = seeded

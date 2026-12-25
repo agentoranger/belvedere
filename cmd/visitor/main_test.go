@@ -430,8 +430,8 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	if logs := start(nil); strings.Contains(logs, "settings file") {
 		t.Errorf("the log of a startup without a settings file mentions \"settings file\": %s", logs)
 	}
-	if sites, values := stored(); sites != 0 || len(values) != 0 {
-		t.Errorf("a startup without a settings file stored %d sites and the settings %v, want none", sites, values)
+	if sites, values := stored(); sites != 0 || !maps.Equal(values, map[string]string{"retention_days": "730", "seeded": "baseline"}) {
+		t.Errorf("a startup without a settings file stored %d sites and the settings %v, want only a new installation's retention period", sites, values)
 	}
 
 	wrong := map[string]string{}

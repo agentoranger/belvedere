@@ -44,7 +44,7 @@ The script installs the packages, builds the latest release and starts it. It ta
 
 1. Change the password. No other page is available until it is changed.
 2. On the **Account** page, enable two-factor authentication.
-3. **Sites**: add each site with its time zone. **Settings**: enter the organization name, the public address and the retention period.
+3. **Sites**: add each site with its time zone. **Settings**: enter the organization name and the public address, and review how long guest details (two years) and logs (90 days) are kept.
 4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority.
 5. **Agreements**: publish the Agreement that guests accept.
 6. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.

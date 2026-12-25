@@ -23,9 +23,14 @@ respawn_max=0
 
 # A root process appends the service's JSON lines from a pipe, so the
 # service can add lines but never rewrite one: the daily chain head and
-# every admin action stay as written.
-output_logger="cat >>/var/log/visitor/visitor.log"
-error_logger="cat >>/var/log/visitor/visitor.log"
+# every admin action stay as written. It opens the file for each line, so
+# the rotation only renames the file and no line is lost. On a full disk
+# lines are lost, and the service goes on, which a logger that ends would
+# end too: awk skips a line it cannot write, and starts again where it
+# cannot create the file. OpenRC evaluates the text again inside double
+# quotes, so it must hold no " and no $.
+output_logger="until awk '{ print >>file; close(file) }' file=/var/log/visitor/visitor.log; do sleep 1; done"
+error_logger=$output_logger
 
 depend() {
 	need net localmount
@@ -54,8 +59,14 @@ start_pre() {
 
 	# Only the service and Caddy (in group visitor) reach the socket.
 	checkpath --directory --owner visitor:visitor --mode 0750 /run/visitor
-	checkpath --directory --owner root:root --mode 0750 /var/log/visitor
-	checkpath --file --owner root:root --mode 0640 /var/log/visitor/visitor.log
+	# The service reads its log as the folder's group, which every new file
+	# gets from the folder. Files from an earlier release still need it.
+	checkpath --directory --owner root:visitor --mode 2750 /var/log/visitor
+	checkpath --file --owner root:visitor --mode 0640 /var/log/visitor/visitor.log
+	# A power cut can leave half a line, to which this start's first line
+	# would be added.
+	[ -z "$(tail -c 1 /var/log/visitor/visitor.log)" ] || echo >>/var/log/visitor/visitor.log
+	chgrp visitor /var/log/visitor/* || ewarn "The service cannot read every file of its log."
 }
 
 start_post() {

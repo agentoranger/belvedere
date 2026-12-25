@@ -6,18 +6,19 @@
 #
 # The builder simulates everything around a kiosk (e2e-builder.sh), a second
 # container receives the backups, and every kiosk is provisioned from an
-# empty template by the operator's script. One kiosk starts on the previous
+# empty template by the operator's script. Two kiosks start on the previous
 # release (the newest tag the tree descends from), whose own update run
 # then installs the working tree, as on every installed kiosk.
 #
 # Six stories run in parallel, each on its own kiosk: updates, rebuilds of
 # one release, a day of work, the web server's pages, restore from a backup,
 # and a kiosk from a clone alone. They mostly wait for builds or the next
-# full minute. A story waits for another only for what it produces. Each
-# story's output goes to .lab/e2e; that of a story that failed is printed. A
-# run that passed leaves its records (lab_passed): the stories' output, the
-# measurements, the release it updated from, and the list of what one kiosk
-# ran, which scripts/lab/advisories reads.
+# full minute. A story waits for another only for what it produces, or so
+# that no more than four kiosks build at once. Each story's output goes to
+# .lab/e2e; that of a story that failed is printed. A run that passed leaves
+# its records (lab_passed): the stories' output, the measurements, the
+# release it updated from, and the list of what one kiosk ran, which
+# scripts/lab/advisories reads.
 #
 # --keep keeps the remaining containers for inspection; `reap` removes them
 # a day later.
@@ -273,8 +274,12 @@ looked_at() {
   # Every line this prints is a problem.
   wrong=$(
     in_kiosk 'sh -s' <<'EOF'
-find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' |
-  sed 's/^/the service user owns a file outside its data directory: /'
+find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' \
+  ! -path /var/log/visitor ! -path '/var/log/visitor/*' | sed 's/^/the service user owns a file outside its data directory: /'
+# The service reads its log as a member of the group and can change nothing there.
+stat -c '%U:%G %a %n' /var/log/visitor /var/log/visitor/* |
+  grep -v -e '^root:visitor 2750 /var/log/visitor$' -e '^root:visitor 640 /var/log/visitor/visitor\.log[^/]*$' |
+  sed 's/^/the service log has another owner or mode than root writes and the service reads: /'
 # The build user keeps only the modules it downloaded for the next run.
 find / -xdev -user visitor-build ! -path /var/lib/visitor-build ! -path /var/lib/visitor-build/mod \
   ! -path '/var/lib/visitor-build/mod/*' | sed 's/^/the build user left a file behind: /'
@@ -296,7 +301,6 @@ done
 grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || echo 'the service runs without no_new_privs'
 [ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as the user visitor'
 [ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as the user caddy'
-[ "$(stat -c '%U %a' /var/log/visitor/visitor.log)" = 'root 640' ] || echo 'the service log is not owned by root with mode 640'
 [ "$(stat -c '%U %a' /var/lib/visitor-update/repo.git)" = 'root 700' ] || echo 'the copy of the repository is not owned by root with mode 700'
 # Whoever can open the lock can hold it, and stop every update run and the root job.
 [ "$(stat -c '%U %a' /run/visitor-update.lock)" = 'root 600' ] || echo 'the update lock is not owned by root with mode 600'
@@ -339,8 +343,8 @@ EOF
       rm /root/log"
   ) || fail 'the logs cannot be searched for what they must not hold'
   [ -z "$held" ] || fail "a log file contains a guest's name or email address, or a password: $held"
-  in_kiosk 'su -s /bin/sh visitor -c "echo x >>/var/log/visitor/visitor.log" 2>/dev/null' &&
-    fail 'the service user can write to the service log'
+  in_kiosk 'su -s /bin/sh visitor -c "echo x >>/var/log/visitor/visitor.log || mv /var/log/visitor/visitor.log /var/log/visitor/moved" 2>/dev/null' &&
+    fail 'the service user can write to the service log or move it away'
   in_kiosk "su -s /bin/sh visitor -c 'cat /etc/alpine-release' >/dev/null 2>&1" ||
     fail 'su cannot run a command as the user visitor, so the permission tests prove nothing'
 }
@@ -369,6 +373,9 @@ updated_kiosk() {
   provision
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.0\.1-' ||
     fail 'the kiosk that the previous release provisioned does not report the version v0.0.1'
+  # The previous release's rotation, by its rules and Alpine's.
+  in_kiosk 'logrotate --force /etc/logrotate.conf && ls /var/log/visitor/visitor.log-????????' ||
+    fail 'the previous release did not rotate the service log to a file named for the day'
 
   # Installed by the previous release's update script, container and
   # database. The address is readable, as an early release left it: the
@@ -378,6 +385,8 @@ updated_kiosk() {
   [ -z "${2:-}" ] || in_kiosk "echo http://$builder:8080/$2,http://$builder:8080/proxy >/etc/visitor/goproxy"
   in_kiosk "$update --now" || fail "the previous release's update run did not install the working tree"
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || fail 'the previous release, v0.0.1, was not kept beside the working tree'
+  in_kiosk 'su -s /bin/sh visitor -c "cat /var/log/visitor/visitor.log-????????"' | grep -q '"msg":' ||
+    fail 'the service cannot read the log that the previous release rotated'
   # default_password stays until the one account replaces the default.
   play health v0.1.0 default_password
   play setup
@@ -393,6 +402,7 @@ updated_kiosk() {
 # that each release has newer modules than its own.
 story_updates() {
   updated_kiosk "git@$builder:/srv/e2e/visitor.git" good
+  aged_logs 800 700
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
     fail 'the update script is not among the daily cron jobs'
   in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || fail "root's crontab does not start the root job"
@@ -474,7 +484,29 @@ story_updates() {
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || fail 'the previous release, v0.1.0, was not kept'
 
   step 'inspect the kiosk from inside after its updates and rollbacks'
+  in_kiosk 'grep -q "\"log_days\": 730" /var/lib/visitor-update/system.json' ||
+    fail 'the logs of a kiosk that the previous release set up are not kept for two years'
+  kept_logs 700 || fail 'the root job did not delete the logs from before the last two years, and those alone'
   looked_at
+}
+
+# aged_logs DAYS...: adds a file to both logs as a rotation that many days
+# ago left it, and keeps the day, since the story may go on past midnight.
+aged_logs() {
+  in_kiosk "umask 027
+    for days in $*; do
+      put=\$(date -d \"@\$((\$(date +%s) - days * 86400))\" +%Y%m%d)
+      echo \$put >/root/put-\$days
+      echo x >/var/log/visitor/visitor.log-\$put && echo x >/var/log/visitor-update.log-\$put || exit 1
+    done"
+}
+
+# kept_logs DAYS: whether, of the files of aged_logs, exactly those of DAYS
+# days ago are left.
+kept_logs() {
+  in_kiosk "put=\$(cat /root/put-$1)
+    [ \"\$(grep -lx x /var/log/visitor/visitor.log-* /var/log/visitor-update.log-* | paste -sd' ' -)\" = \
+      \"/var/log/visitor/visitor.log-\$put /var/log/visitor-update.log-\$put\" ]"
 }
 
 # The rebuilds of one release: with a module's newer release; for another Go
@@ -765,6 +797,20 @@ story_web() {
   provision
   play updates-off
   root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
+
+  step 'the logs are kept for the period chosen on the Settings page'
+  aged_logs 60 20
+  play log-days 30
+  kept=
+  for _ in $(seq 20); do
+    ! kept_logs 20 || {
+      kept=1
+      break
+    }
+    sleep 1
+  done
+  [ -n "$kept" ] || fail 'the root job did not delete the logs older than 30 days, and those alone, within 20 seconds of the choice'
+
   # It ends with an unconfirmed change, which the root job undoes three
   # minutes later, during the scenes below; "lapsed" checks that.
   step 'the web server applies the settings and the certificate saved on the staff pages, confirmed or undone'
@@ -806,6 +852,8 @@ story_web() {
   in_kiosk 'curl --fail --silent --insecure --tls-max 1.2 --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     fail 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
   in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || fail 'the running Caddyfile is not the default one after the web server settings were removed'
+  kiosk_until 20 'grep -q "\"serial\": 0," /var/lib/visitor-update/system.json' || fail 'the root job did not report on the removed request in 20 seconds'
+  in_kiosk 'grep -q "\"log_days\": 30" /var/lib/visitor-update/system.json' || fail 'the logs are no longer kept for 30 days after the web server settings were removed'
 
   # The ACME files as the operator's guide gives them: lego's RFC 2136
   # credentials with the TSIG key and the CA's external account binding,
@@ -959,6 +1007,7 @@ story_bare() {
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
     fail "the bare kiosk's self-signed certificate does not list its IP address"
   root_answers || fail 'the root job wrote no result on the bare kiosk in 90 seconds'
+  in_kiosk 'grep -q "\"log_days\": 90" /var/lib/visitor-update/system.json' || fail 'the logs of a new installation are not kept for 90 days'
 
   # The default configuration of the previous release is what its root job
   # generated once an Administrator had saved the Web Server page.

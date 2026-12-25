@@ -156,41 +156,56 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	})
 }
 
-// SaveGeneral stores the organization's name, the public address and the
-// retention period. An empty value clears the setting.
-func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
+// general validates the values of SaveGeneral and returns them by their keys.
+func general(organization, address, retention string) (map[string]string, error) {
 	organization, err := line("Organization name", organization, maxName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	address = strings.TrimSpace(address)
 	if address != "" {
 		u, err := parseAddress(address)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		address = u.String()
 	}
 	retention = strings.TrimSpace(retention)
 	if retention != "" {
 		if retention, err = parseRetention(retention); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return map[string]string{keyOrganization: organization, keyAddress: address, keyRetention: retention}, nil
+}
+
+// CheckGeneral returns the problem for which SaveGeneral would store none of
+// these values.
+func CheckGeneral(organization, address, retention string) error {
+	_, err := general(organization, address, retention)
+	return err
+}
+
+// SaveGeneral stores the organization's name, the public address and the
+// retention period. An empty value clears the setting.
+func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
+	values, err := general(organization, address, retention)
+	if err != nil {
+		return err
+	}
 	return l.change(ctx, func(ctx context.Context) error {
-		// A value set here joins the seeded list in the same write: a
-		// retention period set and then cleared must not come back from
-		// the settings file, as the purge that follows cannot be undone.
+		// A value set or cleared here joins the seeded list in the same
+		// write: a cleared retention period must not come back from the
+		// settings file, as the purge that follows cannot be undone.
 		var set []string
-		if address != "" {
+		if values[keyAddress] != "" {
 			set = append(set, everAddress)
 		}
-		if retention != "" {
+		if values[keyRetention] != "" || l.Get().Retention > 0 {
 			set = append(set, everRetention)
 		}
-		return l.store.PutSettings(ctx, map[string]string{
-			keyOrganization: organization, keyAddress: address, keyRetention: retention, keySeeded: l.Get().everSet(set...),
-		})
+		values[keySeeded] = l.Get().everSet(set...)
+		return l.store.PutSettings(ctx, values)
 	})
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
@@ -69,8 +70,10 @@ func newBox(t *testing.T) *box {
 		Watch:       filepath.Join(folder, "watch"),
 		Process:     filepath.Join(folder, "caddy.pid"),
 		Update:      "visitor-update",
+		Log:         logfile.Log(filepath.Join(folder, "log", "visitor", "visitor.log")),
+		Runs:        logfile.Log(filepath.Join(folder, "log", "visitor-update.log")),
 	}, info: "go\tgo1.27.4\n"}
-	for _, dir := range []string{b.paths.Data, b.paths.Answers, filepath.Dir(b.paths.Certificate), filepath.Dir(b.paths.Caddy)} {
+	for _, dir := range []string{b.paths.Data, b.paths.Answers, filepath.Dir(b.paths.Certificate), filepath.Dir(b.paths.Caddy), filepath.Dir(string(b.paths.Log))} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -962,6 +965,80 @@ func TestNoUpdateRunStartsWhileTheStateCannotBeSaved(t *testing.T) {
 	}
 }
 
+// Both logs are kept for their whole period: 90 days on a new installation,
+// two years on one that an earlier release left a state, and on either the
+// period requested, also once the request file is gone.
+func TestLogsAreKeptForTheirPeriod(t *testing.T) {
+	t.Parallel()
+	today := time.Date(2026, 12, 10, 0, 5, 0, 0, time.Local)
+	for name, c := range map[string]struct {
+		state string
+		days  int
+	}{
+		"a new installation":                    {"", 90},
+		"an installation of an earlier release": {`{"serial":0}`, 730},
+		"a state that cannot be read":           {"no state", 730},
+	} {
+		b := newBox(t)
+		if c.state != "" {
+			b.write(filepath.Join(b.paths.Web, stateFile), c.state)
+		}
+		keeps := func(when string, days int) {
+			t.Helper()
+			for _, log := range []logfile.Log{b.paths.Log, b.paths.Runs} {
+				for _, age := range []int{days, days + 1} {
+					b.write(string(log)+"-"+today.AddDate(0, 0, -age).Format("20060102")+".gz", "a line\n")
+				}
+			}
+			b.run(today)
+			for _, log := range []logfile.Log{b.paths.Log, b.paths.Runs} {
+				for _, age := range []int{days, days + 1} {
+					if left := b.read(string(log)+"-"+today.AddDate(0, 0, -age).Format("20060102")+".gz") != ""; left != (age == days) {
+						t.Errorf("%s, %s: a file of %s that is %d days old is still there: %v", name, when, filepath.Base(string(log)), age, left)
+					}
+				}
+			}
+			if status := b.desk.Status(); status.LogDays != days || status.Problem != "" {
+				t.Errorf("%s, %s: the status reports a period of %d days and the problem %q, want %d days and none", name, when, status.LogDays, status.Problem, days)
+			}
+		}
+		keeps("before any request", c.days)
+		keeps("in a later run", c.days)
+		for _, days := range []int{30, 400} {
+			if err := b.desk.SaveLogDays(days); err != nil {
+				t.Fatal(err)
+			}
+			keeps("after a request", days)
+		}
+		if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+			t.Fatal(err)
+		}
+		keeps("after the request file was removed", 400)
+	}
+}
+
+// A file that cannot be deleted keeps no other from being deleted.
+func TestFailureToDeleteExpiredLogsIsReported(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	stuck, next, other := string(b.paths.Log)+"-20200101", string(b.paths.Log)+"-20200102.gz", string(b.paths.Runs)+"-20200102.gz"
+	b.write(filepath.Join(stuck, "inside"), "a folder in the place of a log\n")
+	b.write(next, "a line\n")
+	b.write(other, "a line\n")
+	if err := run(context.Background(), b.paths, b.tools(), noon); err == nil {
+		t.Error("a run that cannot delete an expired log returned no error")
+	}
+	if status := b.desk.Status(); !strings.HasPrefix(status.Problem, "Failed to delete the expired logs: remove "+stuck+": ") || b.read(next) != "" || b.read(other) != "" {
+		t.Errorf("status %+v, the next expired file left: %v, the other log's: %v; want the problem that names the file, and both others deleted", status, b.read(next) != "", b.read(other) != "")
+	}
+	if err := os.RemoveAll(stuck); err != nil {
+		t.Fatal(err)
+	}
+	if b.run(noon.Add(time.Minute)); b.desk.Status().Problem != "" {
+		t.Errorf("the problem in the status once the file is gone: %q, want none", b.desk.Status().Problem)
+	}
+}
+
 // Cron's start runs nothing itself: it starts the process that takes the
 // minute and returns, so that cron can start the next minute's.
 func TestCronStartHandsMinuteToWatchingProcess(t *testing.T) {
@@ -1322,7 +1399,10 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 			"[ -f " + filepath.Join(p.Web, hostFile) + " ]",
 			"[ \"$caddy_exe\" != " + p.Caddy + " ]",
 			"echo '*\t*\t*\t*\t*\t/usr/local/bin/visitor system'\n",
+			"exec >>" + string(p.Runs) + " 2>&1\n",
 		},
+		"../../deploy/openrc/visitor":           {"print >>file; close(file) }' file=" + string(p.Log) + "; do "},
+		"../../deploy/openrc/visitor.logrotate": {"\n" + string(p.Log) + " " + string(p.Runs) + " {\n"},
 		"../../deploy/provision/provision.sh": {
 			"exec 9>" + p.Lock + "\n",
 			"folder " + p.Data + " visitor:visitor 0700\n",

@@ -31,7 +31,7 @@ Seed files are optional. To configure an installation fully before the first sig
 | `deploy_key`, `known_hosts` | For a private repository; see below. |
 | `goproxy` | The URL of a Go module proxy, on one line, for a site that keeps its own. Without the file a kiosk asks `proxy.golang.org`. Either way a module version that no release has named yet is checked against Go's checksum database, `sum.golang.org`, unless the proxy answers for that too. A user name or password in the URL is percent-encoded. |
 
-An example of `visitor.env` follows. `VISITOR_BASE_URL` is the HTTPS address without a path. `VISITOR_SITES` is a list of `code=time zone`, separated by commas, without spaces: a code is 2 to 8 capital letters or digits, a time zone is a name from the time zone database. `VISITOR_RETENTION_DAYS` is a whole number of days. The script stops if the time zone of the first site is unknown; any other value that cannot be applied is reported in the service log and stops nothing.
+An example of `visitor.env` follows. `VISITOR_BASE_URL` is the HTTPS address without a path. `VISITOR_SITES` is a list of `code=time zone`, separated by commas, without spaces: a code is 2 to 8 capital letters or digits, a time zone is a name from the time zone database. `VISITOR_RETENTION_DAYS` is a whole number of days; without it, a new installation keeps guests' details for two years. The script stops if the time zone of the first site is unknown; any other value that cannot be applied is reported in the service log and stops nothing.
 
 ```
 VISITOR_BASE_URL=https://visitor.example.com
@@ -45,7 +45,7 @@ A kiosk reads a public repository over HTTPS without credentials, and a private 
 
 ## Scheduled tasks
 
-- **Every minute**, from root's crontab: `visitor system`, the root job (the only part of the binary that runs as root). It applies the changes an Administrator requested on the Web Server, TLS Certificate and Updates pages, and starts the update run when it is due. It reverts a change that Caddy rejects, after which the service does not respond, whose served certificate and TLS settings do not match the request, or that needed a browser's confirmation and got none within three minutes. It keeps watching for requests for the rest of the minute, so a change requested on a page starts within seconds. It returns its results to the pages through `/var/lib/visitor-update/system.json`.
+- **Every minute**, from root's crontab: `visitor system`, the root job (the only part of the binary that runs as root). It applies the changes an Administrator requested on the Web Server, TLS Certificate and Updates pages, and starts the update run when it is due. It reverts a change that Caddy rejects, after which the service does not respond, whose served certificate and TLS settings do not match the request, or that needed a browser's confirmation and got none within three minutes. It keeps watching for requests for the rest of the minute, so a change requested on a page starts within seconds. It deletes the files of the service log and the update run log that are past the log retention period set on the Settings page. It returns its results to the pages through `/var/lib/visitor-update/system.json`.
 - **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page sets other days, another start time or delay, or disables automatic updates: `visitor-update` ("Update run" in the design). It upgrades the packages, builds the highest release tag on `main` newer than the running release, switches to it, and requests `/healthz` through Caddy. A release that fails the health check is rolled back; its tag is recorded in `/var/lib/visitor-update/failed` and not attempted again. Exception: if the previously running release also fails the same check, a system package is the likely cause, so the run reports this and stops. If the Go package changed and there is no newer release, the running release is rebuilt.
 - **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` line while that alert is raised. An update run raises and clears it; the service also raises it while it cannot read this file. The root job raises `certificate_expiring` and `tls_failed` itself, through its result file, within a minute of the cause. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator page. `/var/lib/visitor-update/log` holds the step-by-step output of one run (the current or the most recent), which the Updates page displays as it is written.
 
@@ -75,7 +75,7 @@ The tablets and the staff pages get no page, or an error from the web server. En
 rc-service caddy status                    # the web server
 rc-service visitor status                  # the service
 curl --insecure https://localhost/healthz  # the service, through the web server
-tail -n 20 /var/log/visitor/visitor.log    # the service log
+tail -n 20 /var/log/visitor/visitor.log-???????? /var/log/visitor/visitor.log  # the service log, the latest file last
 tail -n 20 /var/log/caddy/caddy.log        # the web server's own log
 cat /var/lib/visitor-update/status         # the last update run: its time, its notes, its alerts
 tail -n 40 /var/lib/visitor-update/log     # the output of that run
@@ -108,7 +108,7 @@ The next run builds and starts the newer build again unless it is recorded in `f
 
 A kiosk builds each release with the newest version of every Go module, and builds its running release again when a module has a newer version. If such a build fails its health check, the kiosk goes on with the release's own module versions, or with the build it was running, and `failed` gets a line that ends with the word `modules`: that build is not tried again, the tag does not count as failed, and `update_failed` stays raised until a module's next version is built in. A build that does not compile is tried again by each run, with the same alert. The alert with `The newest modules could not be fetched.` in the status file means that the module proxy or Go's checksum database did not answer within five minutes, that the proxy offered a version the checksum database does not know, or that a module needs a newer Go than Alpine's; the next run tries again. A kiosk that cannot reach a module proxy installs no new release.
 
-If the newer release saved the settings of the web server and the updates in a newer format, the older release applies no change and starts no update run, and its pages say so. To leave that state, install the newer release again with `/etc/periodic/daily/visitor-update --now`, or remove `/var/lib/visitor/system/request.json`, which returns the defaults listed under "Recover from a web server lockout".
+If the newer release saved the settings of the web server, the updates and the log retention period in a newer format, the older release applies no change, orders and renews no certificate and starts no update run, and its pages say so. To leave that state, install the newer release again with `/etc/periodic/daily/visitor-update --now`, or remove `/var/lib/visitor/system/request.json`, which returns the defaults listed under "Recover from a web server lockout".
 
 If every update run stops at `Fetching the repository` with an error about the copy itself, such as `bad object refs/heads/main`, a power failure cut a fetch short. Remove `/var/lib/visitor-update/repo.git` and run `/etc/periodic/daily/visitor-update --now`: the run makes the copy again.
 
@@ -291,6 +291,7 @@ A snapshot holds the database and nothing else. Configure the following again. N
 | Notifications | The delivery method, the From address, the alert email address, the SMTP server with its password, and Teams notifications. |
 | Auditing | The syslog collector and the SharePoint visitor log. |
 | Web Server, Updates, Database | Every value that differed from its default. |
+| Settings | The log retention period, if it was not 90 days. |
 
 **From the old disk.** If the old disk is still readable, no data is lost. Stop the old service if it is running and copy `/var/lib/visitor/` from it (from the Proxmox host if the container does not start: `pct mount <id>` mounts its disk under `/var/lib/lxc/<id>/rootfs`). Set up the new container, then run:
 

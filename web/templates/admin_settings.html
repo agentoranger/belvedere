@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Configure the organization name, the public address, and the retention period for guest details.</p>
+<p class="lead">Configure the organization name, the public address, and how long guest details and logs are kept.</p>
 
 <form method="post" action="/admin/settings" class="cards" data-guard>
   <div class="flow">
@@ -31,6 +31,21 @@
   <dl>
     <dt>Blank</dt><dd>Details are never deleted.</dd>
     <dt>Maximum</dt><dd>36,500 days.</dd>
+  </dl>
+  </section>
+
+  <section class="card stack wide">
+  <h2>Log Retention</h2>
+  {{if .Reported}}
+  <label>Log retention period (days) <input name="log_days" value="{{.LogDays}}" inputmode="numeric" maxlength="4" required autocomplete="off" aria-describedby="log_days-hint"></label>
+  <p class="note" id="log_days-hint">Older log files are permanently deleted, within one minute.</p>
+  {{else}}
+  <p class="note">The current period is reported within one minute.</p>
+  {{end}}
+  <p class="note">Applies to the <a href="/admin/log">service log</a> and the update log.</p>
+  <dl>
+    <dt>Minimum</dt><dd>30 days.</dd>
+    <dt>Maximum</dt><dd>3,650 days.</dd>
   </dl>
   </section>
   </div>
