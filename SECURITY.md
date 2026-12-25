@@ -102,6 +102,8 @@ Assessments reflect the standard Belvedere deployment configuration as of the sc
 
 Scan date: December 25, 2026 (UTC)
 
+Package inventory: December 25, 2026 (0 days before the scan)
+
 </details>
 <!-- End of the generated assessment. -->
 
