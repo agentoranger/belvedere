@@ -200,7 +200,7 @@ Integrity rules (**must**):
 - Triggers reject `UPDATE` and `DELETE` on `event` and `nda_version`, and `UPDATE` on `visitor_detail`. A detail row is written once and deleted once.
 - The retention purge deletes the `visitor_detail` row and appends a `purge` event in one transaction, then checkpoints the write-ahead log; behind a reader the checkpoint gives up after a quarter of a second and is owed to the next minute. The chain shows that a record existed and was purged, and with `secure_delete` neither file holds any byte of the deleted row.
 - Timestamps are server-side UTC, displayed on the staff pages in the reader's time zone, which the browser reports, and in messages in the site's. Client clocks are never trusted.
-- **Verify** checks every link of the chain, the digest of every remaining detail row, that every visit without a detail row has a `purge` event, and every NDA version's text against its `publish` event. A visit's first `check_in` and a version's first `publish` are authoritative; a second one is a problem. Verify also reports a row not stored in the form the service writes. It runs at startup and on request. A failure raises `chain_broken` and never stops the service: the lobby keeps working and new events are still appended.
+- **Verify** checks every link of the chain, the digest of every remaining detail row, that every visit without a detail row has a `purge` event, and every NDA version's text against its `publish` event. A visit's first `check_in` and a version's first `publish` are authoritative; a second one is a problem. Verify also reports a row not stored in the form the service writes. It runs after each start, beside the requests the service already answers, and on request. A failure raises `chain_broken` and never stops the service: the lobby keeps working and new events are still appended.
 
 What the chain proves: a change to any row is detected unless every later hash is recomputed, which an attacker with write access to the database file can do. So the chain head (the last sequence number and its `row_hash`) is recorded where the service cannot later rewrite it: the scheduler logs it once a day, the Verify page displays it, and every printed visit record includes its own row hashes. Verify accepts a recorded head as optional input and reports whether the chain contains it. A head the chain lacks is kept in the settings and checked by every later Verify, the one at startup included, until a head the chain contains is entered; a reset drops it. With log forwarding ("Auditing"), the daily chain head line is also recorded outside the container.
 
@@ -694,7 +694,7 @@ The workload is a handful of visits per hour, so the targets aim for a kiosk tha
 | Requests per load of the kiosk page | 4 or fewer, including the favicon |
 | Server handler time, 99th percentile | Under 50 ms |
 | Service memory at idle | Under 50 MB resident |
-| Cold start to healthy | Under 2 seconds |
+| Cold start to healthy | Under 2 seconds, however many visits the record holds |
 | Release binary | Under 30 MB |
 
 The first-load size and request count exclude files uploaded by an Administrator: the logo and the background are requested after the page renders, and the browser caches them permanently.

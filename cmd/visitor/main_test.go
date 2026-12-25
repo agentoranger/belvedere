@@ -504,12 +504,12 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 		done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(seed), "v1.2.3-abc1234", p)
 	}()
 	for range 500 {
-		if strings.Contains(logs.String(), `"msg":"serving"`) {
+		if strings.Contains(logs.String(), `"msg":"the visit log was verified"`) {
 			break
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
+			t.Fatalf("run returned before the service logged that the visit log was verified: error %v, log:\n%s", err, logs)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -520,8 +520,9 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 
 	for _, want := range []string{
 		`"level":"WARN","msg":"the database was replaced","by":"reset","admin":"admin@example.com","replaced_event":1,"replaced_head":"` + old.Hash + `","event":1,"head":"`,
+		`"msg":"serving","version":"v1.2.3-abc1234"`,
 		// The service starts on the new record: one event, the reset.
-		`"msg":"serving","version":"v1.2.3-abc1234"`, `"events":1`,
+		`"msg":"the visit log was verified","events":1,`,
 	} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log does not contain %s:\n%s", want, logs)
@@ -669,9 +670,9 @@ func TestRunStartsWithUnreadableRecord(t *testing.T) {
 	}
 
 	running := serve(t, p, seed)
-	// The alert is raised before the first request is served.
-	if status := running.status(); status.Status != "degraded" || !slices.Contains(status.Alerts, web.ChainBroken) {
-		t.Errorf("GET /healthz with a record that failed verification: body %+v; want the status \"degraded\" and the alert %s among the alerts", status, web.ChainBroken)
+	running.raised(web.ChainBroken)
+	if status := running.status(); status.Status != "degraded" {
+		t.Errorf("GET /healthz with a record that failed verification: body %+v; want the status \"degraded\"", status)
 	}
 	logs := running.stop()
 	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Failed to read the visit log to the end", `"msg":"serving"`} {

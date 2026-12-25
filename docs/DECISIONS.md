@@ -70,6 +70,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The person visited is chosen on the Expected Guests form from a search of at most 20, and can still be typed.** Owner decision (2026-12-19): a list of every person of a Host's sites reached 100,000 people and over half a second, and search as the user types needs script the budget has no room for. Typed text is kept because a site without a directory group has no list; a name two people share is rejected because a guess would notify the wrong person.
 - **An expected guest's entry stores a copy of the person as they were.** A sync replaces a site's people, and someone who left the group since is on no list on the day the guest arrives.
 - **A recorded chain head that is well formed but not in the chain raises the alert, which lasts until a head the chain contains is entered.** That is what a rewritten record looks like, and the service cannot tell it from a mistyped hash because it has no second copy of the recorded head; a value without the shape of a head is rejected as a typing error. The head is kept because alerts live in memory: a restart verifies without it, and a rewritten chain with recomputed hashes passes, which cleared the alert and sent "alert cleared".
+- **The service answers before it has verified the record.** Owner decision (2026-12-25). The verification reads every visit, so a start that waited for it would take longer each year; a record that fails raises its alert seconds after the start instead of with it.
 
 ### The tablet
 

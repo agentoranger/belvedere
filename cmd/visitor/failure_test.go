@@ -2,19 +2,23 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // A startup that cannot create the first account stops with the error
@@ -133,26 +137,69 @@ func TestRunWithFailingDatabase(t *testing.T) {
 			}
 		}
 	})
+	// The service answers while its record is being verified, which takes
+	// longer with every visit, and raises the alert when that ends.
+	t.Run("verifying", func(t *testing.T) {
+		t.Parallel()
+		p, faults := faulty(t)
+		db, err := store.Open(t.Context(), filepath.Join(p.data, "visitor.db"))
+		if err == nil {
+			err = db.Close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := sql.Open("sqlite", filepath.Join(p.data, "visitor.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = raw.ExecContext(t.Context(), "INSERT INTO event (type, at, prev_hash, row_hash) VALUES ('check_out', '2026-12-01T00:00:00Z', '', '')")
+		if err = errors.Join(err, raw.Close()); err != nil {
+			t.Fatal(err)
+		}
+		going := make(chan struct{})
+		release := sync.OnceFunc(func() { close(going) })
+		defer release()
+		faults.After("row_hash FROM event ORDER BY seq", func() { <-going })
+		running := serve(t, p, nil)
+		if status := running.status(); slices.Contains(status.Alerts, web.ChainBroken) || status.Version != "test" {
+			t.Errorf("GET /healthz while the record is being verified: body %+v; want the version \"test\", and no alert %s yet", status, web.ChainBroken)
+		}
+		release()
+		running.raised(web.ChainBroken)
+		if logs := running.stop(); !strings.Contains(logs, `"level":"ERROR","msg":"the visit log failed verification at startup","problems":`) {
+			t.Errorf("the log does not contain the failed verification:\n%s", logs)
+		}
+	})
+	// A stop during the verification waits for nothing and reports nothing.
+	t.Run("stopped while verifying", func(t *testing.T) {
+		t.Parallel()
+		p, faults := faulty(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		faults.After("row_hash FROM event ORDER BY seq", cancel)
+		logs := &safeBuilder{}
+		err := run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(nil), "test", p)
+		if err != nil || !strings.Contains(logs.String(), `"msg":"serving"`) || strings.Contains(logs.String(), `"msg":"the visit log`) || strings.Contains(logs.String(), "a scheduled job failed") {
+			t.Errorf("run, stopped while the record was being verified: error %v; want none, \"serving\" in the log, and no result of the verification:\n%s", err, logs)
+		}
+	})
 	for _, test := range []struct {
 		name    string
-		prepare func(*testing.T, wiring, *storetest.Faults, context.CancelFunc)
+		prepare func(*testing.T, wiring, *storetest.Faults)
 		want    string
 	}{
-		// A stop during verification ends the start.
-		{"verify", func(_ *testing.T, _ wiring, faults *storetest.Faults, cancel context.CancelFunc) {
-			faults.After("row_hash FROM event ORDER BY seq", cancel)
-		}, "verify: "},
-		{"settings", func(_ *testing.T, _ wiring, faults *storetest.Faults, _ context.CancelFunc) {
+		{"settings", func(_ *testing.T, _ wiring, faults *storetest.Faults) {
 			faults.Fail("SELECT code, name, zone, desk_mail FROM site", 0, broken)
 		}, "settings: sites: disk I/O error"},
 		// After a replacement, the visitor log and the notifications must
 		// skip to the new record's end, or they would write and send what
 		// the replacement brought.
-		{"auditing", func(t *testing.T, p wiring, faults *storetest.Faults, _ context.CancelFunc) {
+		{"auditing", func(t *testing.T, p wiring, faults *storetest.Faults) {
 			replacing(t, p)
 			faults.Fail("SELECT EXISTS (SELECT 1 FROM setting WHERE key IN", 0, broken)
 		}, "disk I/O error"},
-		{"notifications", func(t *testing.T, p wiring, faults *storetest.Faults, _ context.CancelFunc) {
+		{"notifications", func(t *testing.T, p wiring, faults *storetest.Faults) {
 			replacing(t, p)
 			// The visitor log's two followers come first.
 			faults.Fail("SELECT EXISTS (SELECT 1 FROM setting WHERE key IN", 2, broken)
@@ -161,11 +208,9 @@ func TestRunWithFailingDatabase(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			p, faults := faulty(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			test.prepare(t, p, faults, cancel)
+			test.prepare(t, p, faults)
 			logs := &safeBuilder{}
-			err := run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(nil), "test", p)
+			err := run(t.Context(), slog.New(slog.NewJSONHandler(logs, nil)), env(nil), "test", p)
 			if err == nil || !strings.HasPrefix(err.Error(), test.want) || strings.Contains(logs.String(), `"msg":"serving"`) {
 				t.Errorf("run: error %v; want an error that starts with %q, and no \"serving\" in the log:\n%s", err, test.want, logs)
 			}

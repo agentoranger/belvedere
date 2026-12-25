@@ -197,9 +197,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		}
 	}
 
-	// Open runs the migrations; the record is verified before anything is
-	// served. A record that fails verification raises the alert but never
-	// stops the service.
+	// Open runs the migrations. The record is verified by the scheduler's
+	// first job, once the service serves.
 	db, err := p.open(ctx, path)
 	if err != nil {
 		return err
@@ -217,15 +216,6 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Info("the published NDA texts were added to the chain", slog.Int("texts", texts))
 	}
 	alerts := &web.Alerts{}
-	report, err := db.Verify(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("verify: %w", err)
-	}
-	alerts.Set(web.ChainBroken, !report.OK())
-	if !report.OK() {
-		logger.Error("the visit log failed verification at startup",
-			slog.Int("problems", report.Total), slog.Any("first", report.Problems))
-	}
 
 	library, err := media.Open(root)
 	if err != nil {
@@ -410,8 +400,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	work.Go(func() { follow(ctx, logger, telling.Follow) })
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	logger.Info("serving", slog.String("version", build), slog.String("socket", p.socket),
-		slog.Int64("events", report.Events), slog.String("head", report.Head.Hash))
+	logger.Info("serving", slog.String("version", build), slog.String("socket", p.socket))
 
 	// A listener failure shuts down the run as a signal does.
 	var failed error
@@ -487,9 +476,34 @@ func follow(ctx context.Context, logger *slog.Logger, deliver func(context.Conte
 // startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
 	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, auditing *audit.Service) []sched.Job {
+	var verified bool       // whether the record was verified since the start
 	var logged time.Time    // when the chain head was last logged
 	var directory time.Time // when the directories are read next
 	return []sched.Job{
+		// Once after each start, beside the requests: it reads every visit,
+		// so a start that waited for it would take longer each year. It is
+		// the first job, so that the last one, which reports the alerts,
+		// never finds this one missing and reports it as cleared.
+		{Name: "verify the visit log", Run: func(ctx context.Context, _ time.Time) error {
+			if verified {
+				return nil
+			}
+			report, err := db.Verify(ctx, nil)
+			if err != nil {
+				return err
+			}
+			verified = true
+			if report.OK() {
+				logger.InfoContext(ctx, "the visit log was verified", slog.Int64("events", report.Events), slog.String("head", report.Head.Hash))
+				return nil
+			}
+			// Only raised here: a Verify requested meanwhile may have found
+			// more, and nothing is raised before the start.
+			alerts.Set(web.ChainBroken, true)
+			logger.ErrorContext(ctx, "the visit log failed verification at startup",
+				slog.Int("problems", report.Total), slog.Any("first", report.Problems))
+			return nil
+		}},
 		{Name: "close the visits still open at midnight", Run: func(ctx context.Context, now time.Time) error {
 			var errs []error
 			for _, site := range live.Get().Sites {

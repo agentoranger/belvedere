@@ -1083,8 +1083,8 @@ func BenchmarkRestore(b *testing.B) {
 
 // The start: opening a populated database (the migrations' check and the
 // read pool's first connection); the first page after it, against the warm
-// searches of BenchmarkDashboard; and what the service does with the record
-// before it serves, which the cold start's budget of two seconds covers.
+// searches of BenchmarkDashboard; and the record's verification, which the
+// service runs beside the requests once it serves.
 func BenchmarkStartup(b *testing.B) {
 	sc := scaledFixture(b, scaleSize(b))
 	file := filepath.Join(b.TempDir(), "visitor.db")
