@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -67,6 +68,9 @@ func Start(t *testing.T) *Browser {
 	cmd := exec.Command(path, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-pipe",
 		"--ignore-certificate-errors", "--window-size=1280,800", "--user-data-dir="+profile, "about:blank")
 	cmd.ExtraFiles = []*os.File{commandsOut, answersIn}
+	// The binary can be a script that starts the browser: they and the
+	// browser's helpers are one process group, so that all of them end.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", path, err)
 	}
@@ -74,10 +78,11 @@ func Start(t *testing.T) *Browser {
 	answersIn.Close()
 	// A watchdog kills a browser that hangs, which ends the blocked read in
 	// the test.
-	watchdog := time.AfterFunc(3*time.Minute, func() { cmd.Process.Kill() })
+	kill := func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	watchdog := time.AfterFunc(3*time.Minute, kill)
 	t.Cleanup(func() {
 		watchdog.Stop()
-		cmd.Process.Kill()
+		kill()
 		cmd.Wait()
 		commandsIn.Close()
 		answersOut.Close()
