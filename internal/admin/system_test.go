@@ -544,6 +544,20 @@ func TestUpdatesPage(t *testing.T) {
 		t.Errorf("POST /admin/updates/check: status %d, request for the root job %+v, want 200 with \"Successfully started the update check.\", Check set to the next serial and UpdateNow unchanged", w.Code, after)
 	}
 
+	// Neither starts while a web server change waits for a browser: the run
+	// would wait, too, and the page would lose sight of it.
+	f.rootStatus(system.Status{Web: system.WebState{Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
+	before = f.system.Request()
+	for path, want := range map[string]string{
+		"/admin/updates/run":   "Failed to start the update: a web server change is waiting for confirmation.",
+		"/admin/updates/check": "Failed to start the update check: a web server change is waiting for confirmation.",
+	} {
+		w = f.request("POST", path, session, url.Values{})
+		if body := w.Body.String(); w.Code != http.StatusConflict || !strings.Contains(body, `role="alert">`+want) || !strings.Contains(body, `action="/admin/web/confirm"`) || f.system.Request().Serial != before.Serial {
+			t.Errorf("POST %s while a web server change waits for confirmation: status %d, want 409 with %q, the form that confirms the change, and no new request for the root job", path, w.Code, want)
+		}
+	}
+
 	// The page reports a failed run.
 	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("Failed step: Fetching the repository.\nupdate_failed\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -581,14 +595,32 @@ func TestUpdatesPageListsTheComponents(t *testing.T) {
 	for _, module := range info.Deps {
 		wanted = append(wanted, component{module.Path, strings.TrimPrefix(module.Version, "v")})
 	}
-	for _, want := range wanted {
-		if row := "<dt>" + want.Name + "</dt><dd><code>" + want.Version + "</code></dd>"; !strings.Contains(body, row) {
-			t.Errorf("the page lacks %q", row)
+	lists := func(body string, wanted []component) {
+		t.Helper()
+		for _, want := range wanted {
+			if row := "<dt>" + want.Name + "</dt><dd><code>" + strings.ReplaceAll(want.Version, "+", "&#43;") + "</code></dd>"; !strings.Contains(body, row) {
+				t.Errorf("the page lacks %q", row)
+			}
 		}
+	}
+	lists(body, wanted)
+	const pending = "<dt>Web server</dt><dd>Caddy <code>v2.11.9</code><small>From Alpine&#39;s package. An update builds the newest one.</small></dd>"
+	if !strings.Contains(body, strings.ReplaceAll(pending, "&#39;", "'")) || strings.Contains(body, "Caddy build") {
+		t.Error("with Alpine's web server, the page does not say that an update builds one, or names a build")
+	}
+	// A web server that the update run built is named with its build, as the
+	// folder and the release's inventory name it.
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5",
+		Build: "v2.11.9-go1.27.5+v4_7b9623a3", SHA256: strings.Repeat("5e", 32), Module: "v1.26.0-cd900eea"}}})
+	body = f.request("GET", "/admin/updates", session, nil).Body.String()
+	lists(body, []component{{"Caddy", "2.11.9, built with Go 1.27.5"}, {"Caddy build", "v2.11.9-go1.27.5+v4_7b9623a3"},
+		{"Caddy SHA-256", strings.Repeat("5e", 32)}, {"Caddy FIPS module", "v1.26.0-cd900eea"}})
+	if !strings.Contains(body, "<dt>Web server</dt><dd>Caddy <code>v2.11.9</code></dd>") {
+		t.Error("with a web server built here, the page says that one is still to be built")
 	}
 	// Until the root job has asked Caddy, its version is not known.
 	f.rootStatus(system.Status{At: f.now})
-	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); strings.Contains(body, "<dt>Caddy</dt>") {
+	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); strings.Contains(body, "<dt>Caddy</dt>") || strings.Contains(body, "<dt>Web server</dt>") {
 		t.Error("the page lists Caddy without knowing its version")
 	}
 }
@@ -965,6 +997,50 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 	}
 }
 
+// The Web Server page tells apart what the web server can do in FIPS mode,
+// whether the mode is in force, and whether that was verified.
+func TestWebServerPageShowsFIPSMode(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	caps := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: "v2.11.9-go1.27.5+v4_7b9623a3", Module: "v1.26.0-cd900eea",
+		Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}
+	off := system.Defaults().Web
+	required := off
+	required.FIPS, required.Groups = system.FIPSRequired, []string{"secp256r1", "secp384r1"}
+	const support = "<dt>FIPS 140-3 support</dt><dd>Go Cryptographic Module v1.26.0-cd900eea (CMVP #5581)</dd>"
+	const verified, unverified = "<dt>Approved mode</dt><dd>Verified</dd>", "<dt>Approved mode</dt><dd>Not verified</dd>"
+	const stays = "FIPS 140-3 mode stays on."
+	for _, c := range []struct {
+		when        string
+		web         system.WebState
+		wants, bans []string
+	}{
+		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
+			[]string{support, "Reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>", stays}},
+		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Off</dd>", "Available. Approved mode is checked at each restart."}, []string{"<dt>Approved mode</dt>", "Unavailable", stays}},
+		{"the mode is on and verified", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", verified, stays}, []string{unverified}},
+		{"the mode is on and its verification failed", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now, Problem: "Approved mode was not verified."}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", unverified}, []string{verified}},
+		{"the mode is on and not verified yet", system.WebState{Capabilities: caps, Active: &required}, []string{unverified}, []string{verified}},
+	} {
+		f.rootStatus(system.Status{Caddy: caps.Caddy, Web: c.web})
+		body := f.request("GET", "/admin/web", session, nil).Body.String()
+		for _, want := range c.wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("while %s, the page lacks %q", c.when, want)
+			}
+		}
+		for _, ban := range c.bans {
+			if strings.Contains(body, ban) {
+				t.Errorf("while %s, the page shows %q", c.when, ban)
+			}
+		}
+	}
+}
+
 // The Web Server page applies the root job's checks, previews the policy
 // without saving, and confirms a change that may shut the browser out.
 func TestWebServerPolicyChoices(t *testing.T) {
@@ -974,7 +1050,8 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	stock := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4",
 		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"},
 		Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}}
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock}})
+	defaults := system.Defaults().Web
+	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock, Active: &defaults}})
 
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
@@ -982,7 +1059,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 with ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span>`,
 		`name="group" value="x25519" checked data-off="[name=pqc][value=require]"> X25519 (Curve25519) <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span><span class="refused fips">`,
 		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
-		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.", "<dt>FIPS 140-3 support</dt><dd>Unavailable</dd>",
+		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 support</dt><dd>Unavailable</dd>",
 		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
 		"<dt>Web server</dt><dd>Caddy v2.11.9</dd>", "<dt>Go version</dt><dd>go1.27.4</dd>",
 		"<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,

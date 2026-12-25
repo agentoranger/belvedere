@@ -17,6 +17,7 @@
     {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
     {{with .Caps.Go}}<dt>Go version</dt><dd>{{.}}</dd>{{end}}
     <dt>FIPS 140-3 support</dt><dd>{{if .Unavailable}}Unavailable{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
+    {{with .InForce}}{{if .FIPS}}<dt>Approved mode</dt><dd>{{with $.Verified}}{{if .Problem}}Not verified{{else}}Verified{{end}}{{else}}Not verified{{end}}</dd>{{end}}{{end}}
     <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
     {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}
     <dt>SHA-256 fingerprint</dt><dd><code class="print" id="fingerprint">{{.Print}}</code> {{template "copy" "fingerprint"}}</dd>{{end}}
@@ -36,6 +37,8 @@
   <details>
     <summary>Recovery instructions</summary>
     <p class="note">As root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
+    {{with .InForce}}{{if .FIPS}}<p class="note">FIPS 140-3 mode stays on.</p>
+    <p class="note">To end it, set <code>caddy_fips=off</code> in <code>/etc/conf.d/caddy</code> next.</p>{{end}}{{end}}
   </details>
   </section>
 
@@ -72,6 +75,7 @@
     <label class="choice"><input type="radio" name="fips" value=""{{if not .Web.FIPS}} checked{{end}}> Off</label>
     <label class="choice"><input type="radio" name="fips" value="required"{{if .Web.FIPS}} checked{{end}}{{if and .Unavailable (not .Web.FIPS)}} disabled{{end}}> Required <small>Approved algorithms only.</small></label>
     <p class="note">{{with .Unavailable}}Unavailable: {{.}}{{else}}Available. Approved mode is checked at each restart.{{end}}</p>
+    {{if and .Caps.Caddy (not .Caps.Build)}}<p class="note">An update builds Caddy with a validated module.</p>{{end}}
   </fieldset>
   <fieldset>
     <legend>Post-Quantum Key Exchange</legend>

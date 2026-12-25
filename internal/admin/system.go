@@ -180,11 +180,7 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 	}
 	// Until the root job reports what is in force, nothing is shown as in
 	// force: an installation upgraded a minute ago may run other choices.
-	if reported.Active != nil || reported.Capabilities.Known() {
-		active := system.Defaults().Web
-		if reported.Active != nil {
-			active = *reported.Active
-		}
+	if active := reported.Active; active != nil {
 		if e, err := active.Resolve(reported.Capabilities, leaf); err != nil {
 			page.Problem, _ = problemOf(err)
 		} else {
@@ -245,7 +241,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	changed(r, "web server")
-	said := "Successfully saved the settings. The web server restarts within one minute. " +
+	said := "Successfully saved the settings. The web server restarts within one minute, or after a running update. " +
 		"If it fails to start, or does not serve the settings, the previous settings are restored."
 	page := h.webData(r, h.system.Look(), clean)
 	if page.InForce != nil && page.InForce.Narrows(next) {
@@ -345,7 +341,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	said := append([]string{what + " The web server restarts within one minute."}, notes...)
+	said := append([]string{what + " The web server restarts within one minute, or after a running update."}, notes...)
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), strings.Join(said, "\n"))
 	return true
 }
@@ -452,9 +448,11 @@ type updatesPage struct {
 	Starting bool
 	Answer   answer
 	// Components are what runs here, to hold against Advisories, the
-	// repository's SECURITY.md on GitHub, or "" if it is not there.
+	// repository's SECURITY.md on GitHub, or "" if it is not there. Caddy is
+	// the web server among them.
 	Components []component
 	Advisories string
+	Caddy      system.Capabilities
 }
 
 // component is a part of the installation at a version.
@@ -498,6 +496,11 @@ func components(caddy system.Capabilities) (parts []component) {
 			version += ", built with Go " + strings.TrimPrefix(caddy.Go, "go")
 		}
 		parts = append(parts, component{"Caddy", version})
+		for _, part := range []component{{"Caddy build", caddy.Build}, {"Caddy SHA-256", caddy.SHA256}, {"Caddy FIPS module", caddy.Module}} {
+			if part.Version != "" {
+				parts = append(parts, part)
+			}
+		}
 	}
 	return append(parts, built()...)
 }
@@ -538,7 +541,7 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
 		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended), Answer: h.answer(r, state),
-		Components: components(status.Web.Capabilities),
+		Components: components(status.Web.Capabilities), Caddy: status.Web.Capabilities,
 	}
 	for value, label := range hours {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: label, On: value == updates.Hour})
@@ -609,11 +612,14 @@ func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user s
 }
 
 // startRun asks the root job for a run, named in the log by what and on the
-// page by its object.
+// page by its object. A run would wait for a web server change that is not
+// confirmed yet, longer than the page shows it as started.
 func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, object string) {
 	code, said := http.StatusOK, "Successfully started "+object+". Progress is displayed on this page."
-	if h.system.Progress(h.system.Look(), h.now()).Busy {
+	if state := h.system.Look(); h.system.Progress(state, h.now()).Busy {
 		code, said = http.StatusConflict, "Failed to start "+object+": an update or update check is already in progress."
+	} else if h.answer(r, state).Pending != nil {
+		code, said = http.StatusConflict, "Failed to start "+object+": a web server change is waiting for confirmation."
 	} else if err := ask(); errors.Is(err, system.ErrNewer) {
 		code, said = http.StatusConflict, err.Error()
 	} else if err != nil {

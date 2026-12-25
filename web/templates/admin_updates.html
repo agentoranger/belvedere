@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Configure automatic updates. An update upgrades the system packages, then builds and starts the newest release.</p>
+<p class="lead">Configure automatic updates. An update upgrades the system packages, then builds and starts the newest release and web server.</p>
 
 <div class="cards" id="run"{{if .Busy}} data-live="1"{{end}}>
 {{if not .Busy}}{{template "answer" .Answer}}{{end}}
@@ -9,12 +9,13 @@
 <h2>Deployment Status</h2>
 <dl>
   <dt>Release</dt><dd><code>{{.Version}}</code></dd>
+  {{with .Caddy.Caddy}}<dt>Web server</dt><dd>Caddy <code>{{.}}</code>{{if not $.Caddy.Build}}<small>From Alpine's package. An update builds the newest one.</small>{{end}}</dd>{{end}}
   <dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{else}}Not scheduled{{end}}</dd>
   {{if and .Next .Later}}<dt>Random delay</dt><dd>Up to {{.Later}}</dd>{{end}}
   <dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd>
 </dl>
-<p class="note">Upgrades system packages, then builds and starts the release.</p>
-<p class="note">A release that fails its health check is rolled back.</p>
+<p class="note">Upgrades system packages, the release and the web server.</p>
+<p class="note">A build that fails its health check is rolled back.</p>
 <p class="note">Check for updates makes no changes.</p>
 <div class="actions">
   <form method="post" action="/admin/updates/run"><button class="primary"{{if .Busy}} disabled{{end}}>{{icon "sync"}}<span>Update now</span></button></form>
@@ -67,6 +68,7 @@
   <p class="note">The random delay spreads the load on package mirrors.</p>
   <p class="note">Default: 2:00 AM daily, random delay up to 30 minutes.</p>
   <p class="note">A new release restarts the service once. Kiosk requests wait and complete after it.</p>
+  <p class="note">A new web server interrupts connections for up to three seconds.</p>
   <button class="primary">{{icon "save"}}<span>Save</span></button>
 </form>
 </section>
@@ -76,6 +78,6 @@
 <dl>
 {{range .Components}}  <dt>{{.Name}}</dt><dd><code>{{.Version}}</code></dd>
 {{end}}</dl>
-<p class="note">What this kiosk runs.{{with .Advisories}} <a href="{{.}}" rel="noreferrer">Security assessment on GitHub</a>{{end}}</p>
+<p class="note">What this kiosk runs. The modules are those of the release, not of Caddy.{{with .Advisories}} <a href="{{.}}" rel="noreferrer">Security assessment on GitHub</a>{{end}}</p>
 </details>
 {{end}}
