@@ -1499,6 +1499,9 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 	}
 	var sent, marked []string
 	multipartForm := regexp.MustCompile(`<form method="post" action="([^"]+)" enctype="multipart/form-data"`)
+	// The form that imports a certificate is in the layout, and its path on
+	// the pages that show it.
+	shared := regexp.MustCompile(`{{template "import" "([^"]+)"}}`)
 	for _, page := range pages {
 		text, err := fs.ReadFile(frontend.Templates, page)
 		if err != nil {
@@ -1507,8 +1510,10 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 		if strings.Count(string(text), "enctype=") != len(multipartForm.FindAllSubmatch(text, -1)) {
 			t.Errorf("%s has a form with an enctype that this test does not read", page)
 		}
-		for _, form := range multipartForm.FindAllSubmatch(text, -1) {
-			sent = append(sent, "POST "+string(form[1]))
+		for _, form := range append(multipartForm.FindAllSubmatch(text, -1), shared.FindAllSubmatch(text, -1)...) {
+			if path := string(form[1]); path != "{{.}}" {
+				sent = append(sent, "POST "+path)
+			}
 		}
 	}
 	for _, route := range f.admin.routes() {

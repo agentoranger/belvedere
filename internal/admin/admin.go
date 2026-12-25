@@ -6,6 +6,7 @@ package admin
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"html/template"
@@ -24,6 +25,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/settings"
@@ -731,11 +733,26 @@ func (h *Handler) day(t time.Time) string {
 	return t.In(h.settings.Get().Zone()).Format(dateLayout)
 }
 
-// validity returns a certificate's expiry date and the full days left,
-// negative as soon as it expired: rounded toward zero, a certificate that
-// expired an hour ago would have 0 days left.
-func (h *Handler) validity(until time.Time) (date string, days int) {
-	return h.day(until), int(math.Floor(until.Sub(h.now()).Hours() / 24))
+// validity is a certificate's validity period as the pages show it. A page
+// about a certificate embeds it.
+type validity struct {
+	// From is set only for a certificate that is not yet valid.
+	From, Until string
+	// Days is the number of full days left, negative as soon as it expired.
+	Days int
+	// Due reports that it is within the period in which the alert warns.
+	Due bool
+}
+
+func (h *Handler) validity(cert *x509.Certificate) validity {
+	now := h.now()
+	// Rounded toward zero, a certificate that expired an hour ago would have
+	// 0 days left.
+	v := validity{Until: h.day(cert.NotAfter), Days: int(math.Floor(cert.NotAfter.Sub(now).Hours() / 24)), Due: certs.Due(cert, now)}
+	if cert.NotBefore.After(now) {
+		v.From = h.day(cert.NotBefore)
+	}
+	return v
 }
 
 // sitesOf returns the sites a user can access, in their configured order.

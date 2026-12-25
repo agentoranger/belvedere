@@ -309,7 +309,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Retention period | 1 to 36,500 days |
 | Visits purged in one run | 500; the following minutes take the rest |
 | Restore upload | 64 MB, on that route only, which also sets its own read deadline |
-| Certificate upload | 1 MB, on that route only; 8 files of 256 KB each; 32 certificates |
+| Certificate upload | 1 MB, on the two routes that import a certificate; 8 files of 256 KB each; 32 certificates |
 | Logo | 1 MB; a PNG, an SVG or a GIF |
 | Background | A PNG or JPEG of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
 | Names the web server answers to | 16, each a host name or an IPv4 address |

@@ -26,11 +26,7 @@ import (
 // database file. The first three send a change request to the job that runs
 // as root (the root job, internal/system) and show its response.
 
-// maxCertificate is the upload limit: a few files of a few kilobytes each.
-const (
-	certificatePath = "/admin/certificate"
-	maxCertificate  = 1 << 20
-)
+const certificatePath = "/admin/certificate"
 
 // hostOf returns the host a request was sent to, without the port.
 func hostOf(r *http.Request) string {
@@ -302,11 +298,7 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 type certificatePage struct {
 	// Served is nil until the root job reports the certificate.
 	Served *certs.Info
-	// From is set only for a certificate that is not yet valid.
-	From, Until string
-	Days        int
-	// Due reports that it is within the period in which the alert warns.
-	Due bool
+	validity
 	// Covered reports whether it covers Here, the host of this request.
 	Covered bool
 	Here    string
@@ -333,12 +325,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	page.Names = strings.Join(names, "\n")
 	if leaf, chain := h.system.Served(); leaf != nil {
 		info := certs.Describe(leaf, chain)
-		page.Served, page.Covered = &info, certs.Covers(leaf, page.Here)
-		page.Until, page.Days = h.validity(info.Until)
-		page.Due = certs.Due(leaf, h.now())
-		if info.From.After(h.now()) {
-			page.From = h.day(info.From)
-		}
+		page.Served, page.validity, page.Covered = &info, h.validity(leaf), certs.Covers(leaf, page.Here)
 	}
 	if request, _, ok := h.system.Pending(); ok {
 		page.Pending = string(request)
@@ -350,10 +337,6 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.render(w, r, user, h.certificateData(r))
 }
-
-// maxCertificateFiles allows a certificate, its key, and a chain in a few
-// pieces.
-const maxCertificateFiles = 8
 
 // offer passes a checked certificate to the root job, with the checks'
 // notes in the response, and reports whether it succeeded.
@@ -370,61 +353,20 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 // uploadCertificate accepts PEM, DER or PKCS #12. The key is included,
 // except for a certificate issued for this installation's own CSR.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
-	refuse := func(code int, problem string) {
-		h.respond(w, r, user, code, h.certificateData(r), problem)
-	}
-	form, err := newUpload(r)
-	if err != nil {
-		refuse(http.StatusBadRequest, noForm)
-		return
-	}
-	var files [][]byte
-	for {
-		file, err := form.file()
-		if errors.Is(err, io.EOF) {
-			break
+	what, paired := "Successfully imported the certificate.", false
+	bundle, notes := h.importCertificate(w, r, user, func() content { return h.certificateData(r) }, func(files [][]byte, password string) (*certs.Bundle, []string, error) {
+		bundle, notes, err := certs.Parse(files, password, certs.Server, h.here())
+		if errors.Is(err, certs.ErrNoKey) {
+			// A certificate without a key is the response to the pending
+			// request.
+			if _, key, ok := h.system.Pending(); ok {
+				what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
+				return certs.Pair(files, key, h.here())
+			}
 		}
-		var body []byte
-		if err == nil {
-			body, err = io.ReadAll(io.LimitReader(file, certs.MaxFile+1))
-		}
-		if err != nil {
-			refuse(uploadProblem(err))
-			return
-		}
-		if len(body) == 0 {
-			continue
-		}
-		if len(files) == maxCertificateFiles {
-			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("A maximum of %d files can be imported at a time.", maxCertificateFiles))
-			return
-		}
-		files = append(files, body)
-	}
-	if len(files) == 0 {
-		refuse(http.StatusBadRequest, "Select the certificate files to import.")
-		return
-	}
-	// The password is used exactly as typed, including spaces.
-	bundle, notes, err := certs.Parse(files, form.fields["password"], h.here())
-	what := "Successfully imported the certificate."
-	// A certificate without a key is the response to the pending request.
-	paired := false
-	if errors.Is(err, certs.ErrNoKey) {
-		if _, key, ok := h.system.Pending(); ok {
-			bundle, notes, err = certs.Pair(files, key, h.here())
-			what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
-		}
-	}
-	if problem, ok := problemOf(err); ok {
-		refuse(http.StatusUnprocessableEntity, problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
-		return
-	}
-	if !h.offer(w, r, user, bundle, notes, what) || !paired {
+		return bundle, notes, err
+	})
+	if bundle == nil || !h.offer(w, r, user, bundle, notes, what) || !paired {
 		return
 	}
 	// The request's key is deleted only now that the root job has a copy.

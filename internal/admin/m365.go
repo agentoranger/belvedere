@@ -47,8 +47,7 @@ var portals = map[string][2]string{
 }
 
 type proof struct {
-	Until       string
-	Days        int
+	validity
 	Fingerprint string
 }
 
@@ -100,9 +99,7 @@ func (h *Handler) describe(cert *x509.Certificate) *proof {
 	if cert == nil {
 		return nil
 	}
-	info := certs.Describe(cert, nil)
-	until, days := h.validity(info.Until)
-	return &proof{Until: until, Days: days, Fingerprint: info.Fingerprint}
+	return &proof{validity: h.validity(cert), Fingerprint: certs.Describe(cert, nil).Fingerprint}
 }
 
 func (h *Handler) registrationData(r *http.Request, settings m365.Settings) registrationPage {

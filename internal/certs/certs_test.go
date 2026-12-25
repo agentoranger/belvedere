@@ -291,7 +291,7 @@ func TestParseAcceptsEveryUploadFormat(t *testing.T) {
 		{"every certificate twice", [][]byte{certPEM(p.leaf, p.leaf, p.authority, p.authority), keyPEM}, "", 1},
 	}
 	for _, test := range tests {
-		bundle, _, err := Parse(test.files, test.password, now)
+		bundle, _, err := Parse(test.files, test.password, Server, now)
 		if err != nil {
 			t.Errorf("%s: Parse returned %v", test.name, err)
 			continue
@@ -327,7 +327,7 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
 	notes := func(files ...[]byte) string {
 		t.Helper()
-		_, notes, err := Parse(files, "", now)
+		_, notes, err := Parse(files, "", Server, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,7 +373,7 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 	direct := issue(t, func(c *x509.Certificate) {
 		c.Subject, c.DNSNames = pkix.Name{CommonName: "direct"}, []string{"direct.example.com"}
 	}, root, rootKey, p.key)
-	bundle, said, err := Parse([][]byte{certPEM(direct, root), keyPEM}, "", now)
+	bundle, said, err := Parse([][]byte{certPEM(direct, root), keyPEM}, "", Server, now)
 	if err != nil {
 		t.Errorf("a certificate issued directly by a root: Parse returned the error %v; want a chain of 1, no notes and no error", err)
 	} else if len(bundle.Chain) != 1 || len(said) != 0 {
@@ -393,6 +393,48 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 	}
 	if !Covers(p.leaf, "visitor.example.com") || !Covers(p.leaf, "192.0.2.5") || Covers(p.leaf, "other.example.com") || Covers(p.leaf, "192.0.2.6") {
 		t.Error("Covers is wrong: want true for visitor.example.com and 192.0.2.5, false for other.example.com and 192.0.2.6")
+	}
+}
+
+// A certificate is checked for what it will be used for. One that is
+// presented to another server needs no host name, and the note on a missing
+// issuer says what that server does.
+func TestParseChecksThePurpose(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
+	usable := func(usage x509.ExtKeyUsage, names ...string) []byte {
+		return certPEM(issue(t, func(c *x509.Certificate) {
+			c.Subject, c.DNSNames, c.ExtKeyUsage = pkix.Name{CommonName: "visitor"}, names, []x509.ExtKeyUsage{usage}
+		}, p.authority, p.authorityKey, p.key), p.authority)
+	}
+	client, server := usable(x509.ExtKeyUsageClientAuth), usable(x509.ExtKeyUsageServerAuth, "visitor.example.com")
+	either := usable(x509.ExtKeyUsageAny, "visitor.example.com")
+	for _, test := range []struct {
+		name    string
+		files   []byte
+		purpose Purpose
+		want    string
+	}{
+		{"a client certificate without a host name, to present", client, Client, ""},
+		{"a client certificate, to serve", client, Server, "The certificate is not valid for server authentication."},
+		{"a server certificate, to serve", server, Server, ""},
+		{"a server certificate, to present", server, Client, "The certificate is not valid for client authentication."},
+		{"a certificate for any use, to serve", either, Server, ""},
+		{"a certificate for any use, to present", either, Client, ""},
+	} {
+		if _, notes, err := Parse([][]byte{test.files, keyPEM}, "", test.purpose, now); problem(err) != test.want || len(notes) != 0 {
+			t.Errorf("%s: error %v, notes %v; want the Problem %q and no notes", test.name, err, notes, test.want)
+		}
+	}
+	authorityKey := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.authorityKey)})
+	if _, _, err := Parse([][]byte{certPEM(p.authority), authorityKey}, "", Client, now); problem(err) != "This is a CA certificate, not a client certificate. The private key belongs to Example Issuing." {
+		t.Errorf("a CA certificate to present: error %v, want the Problem that it is not a client certificate", err)
+	}
+	leaf, _ := pem.Decode(client)
+	_, notes, err := Parse([][]byte{pem.EncodeToMemory(leaf), keyPEM}, "", Client, now)
+	if want := "The issuer certificate, Example Issuing, was not included. The syslog server may reject the certificate. Import the full certificate chain."; err != nil || len(notes) != 1 || notes[0] != want {
+		t.Errorf("a client certificate without its issuer: notes %v, error %v; want the note %q", notes, err, want)
 	}
 }
 
@@ -445,7 +487,7 @@ func TestParseRejectsInvalidUploadsWithReason(t *testing.T) {
 		{"a file larger than MaxFile", [][]byte{bytes.Repeat([]byte("A"), MaxFile+1)}, "", "too large to be a certificate file"},
 	}
 	for _, test := range tests {
-		if _, _, err := Parse(test.files, test.password, now); !strings.Contains(problem(err), test.want) {
+		if _, _, err := Parse(test.files, test.password, Server, now); !strings.Contains(problem(err), test.want) {
 			t.Errorf("%s: Parse returned %v, want a Problem that contains %q", test.name, err, test.want)
 		}
 	}
@@ -492,7 +534,7 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 	}
 	// This package accepts the certificate as an upload.
 	cert, key, _ := bundle.PEM()
-	if _, notes, err := Parse([][]byte{cert, key}, "", now); err != nil || len(notes) != 0 {
+	if _, notes, err := Parse([][]byte{cert, key}, "", Server, now); err != nil || len(notes) != 0 {
 		t.Errorf("Parse on the self-signed certificate and its key: notes %v, error %v; want no notes and no error", notes, err)
 	}
 	for _, hosts := range [][]string{nil, {""}, {"not a name"}, {"visitor.example.com/admin"}, {"-x.example.com"}, {"a..b"}, make([]string, 0)} {
@@ -627,7 +669,7 @@ func TestUploadLimits(t *testing.T) {
 		want string
 	}{
 		{"Parse", MaxFile, func(size int) error {
-			_, _, err := Parse([][]byte{filled(append(certPEM(p.leaf, p.authority), keyPEM...), size)}, "", now)
+			_, _, err := Parse([][]byte{filled(append(certPEM(p.leaf, p.authority), keyPEM...), size)}, "", Server, now)
 			return err
 		}, "A file is too large to be a certificate file."},
 		{"Pair", MaxFile, func(size int) error {
@@ -657,10 +699,10 @@ func TestUploadLimits(t *testing.T) {
 		}
 		return certPEM(certs...)
 	}
-	if bundle, _, err := Parse([][]byte{counted(maxCerts), keyPEM}, "", now); err != nil || len(bundle.Chain) != 1 {
+	if bundle, _, err := Parse([][]byte{counted(maxCerts), keyPEM}, "", Server, now); err != nil || len(bundle.Chain) != 1 {
 		t.Errorf("Parse on %d certificates, the most allowed: error %v; want no error and a chain of 1", maxCerts, err)
 	}
-	if _, _, err := Parse([][]byte{counted(maxCerts + 1), keyPEM}, "", now); problem(err) != "The files contain 33 certificates. A certificate chain may have at most 32." {
+	if _, _, err := Parse([][]byte{counted(maxCerts + 1), keyPEM}, "", Server, now); problem(err) != "The files contain 33 certificates. A certificate chain may have at most 32." {
 		t.Errorf("Parse on %d certificates, one more than allowed: error %v, want the Problem \"The files contain 33 certificates. A certificate chain may have at most 32.\"", maxCerts+1, err)
 	}
 	if bundle, _, err := Pair([][]byte{counted(maxCerts)}, p.key, now); err != nil || len(bundle.Chain) != 1 {
@@ -689,7 +731,7 @@ func TestParseChainFollowsSignatures(t *testing.T) {
 	// A CA certificate with the issuer's name and another key did not sign
 	// the certificate, even where the file has it first.
 	namesake := issue(t, ca("Example Issuing"), nil, nil, ecKey(t))
-	bundle, notes, err := Parse([][]byte{certPEM(p.leaf, namesake, p.authority), keyPEM}, "", now)
+	bundle, notes, err := Parse([][]byte{certPEM(p.leaf, namesake, p.authority), keyPEM}, "", Server, now)
 	if err != nil {
 		t.Fatalf("Parse with a second CA certificate of the issuer's name: error %v, want none", err)
 	}
@@ -704,7 +746,7 @@ func TestParseChainFollowsSignatures(t *testing.T) {
 	twin := issue(t, func(c *x509.Certificate) {
 		c.Subject, c.DNSNames = pkix.Name{CommonName: "Example Shared Name"}, []string{"twin.example.com"}
 	}, shared, sharedKey, p.key)
-	bundle, notes, err = Parse([][]byte{certPEM(twin, shared), keyPEM}, "", now)
+	bundle, notes, err = Parse([][]byte{certPEM(twin, shared), keyPEM}, "", Server, now)
 	if err != nil {
 		t.Fatalf("Parse on a certificate that has its issuer's name: error %v, want none", err)
 	}
@@ -753,7 +795,7 @@ func TestParsePublicKeyRules(t *testing.T) {
 			c.Subject, c.DNSNames = pkix.Name{CommonName: "visitor.example.com"}, []string{"visitor.example.com"}
 		}, p.authority, p.authorityKey, test.key)
 		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, test.key)})
-		bundle, _, err := Parse([][]byte{certPEM(leaf, p.authority), keyPEM}, "", now)
+		bundle, _, err := Parse([][]byte{certPEM(leaf, p.authority), keyPEM}, "", Server, now)
 		switch {
 		case test.want == "" && (err != nil || !bundle.Leaf.Equal(leaf)):
 			t.Errorf("Parse on a certificate for %s: error %v; want no error and that certificate", test.name, err)
@@ -837,7 +879,7 @@ func TestEncryptedKeyRules(t *testing.T) {
 	}
 	for _, test := range tests {
 		block := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: test.der})
-		bundle, _, err := Parse([][]byte{certPEM(p.leaf, p.authority), block}, "s3cret", now)
+		bundle, _, err := Parse([][]byte{certPEM(p.leaf, p.authority), block}, "s3cret", Server, now)
 		switch {
 		case test.want == "" && (err != nil || !p.key.Equal(bundle.Key)):
 			t.Errorf("Parse on an encrypted key with %s: error %v; want no error and the key", test.name, err)
@@ -887,7 +929,7 @@ func TestDatesAreWrittenInTheCallersTimeZone(t *testing.T) {
 	}
 	early := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 3, 0, 0, 0, time.UTC) }
 	said := func(files []byte, at time.Time) string {
-		_, notes, err := Parse([][]byte{files, keyPEM}, "", at)
+		_, notes, err := Parse([][]byte{files, keyPEM}, "", Server, at)
 		return strings.Join(notes, " ") + problem(err)
 	}
 	for _, test := range []struct {

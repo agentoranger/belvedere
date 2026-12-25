@@ -73,3 +73,11 @@ above the form, where a user looks for the reason a sign-in failed. */}}
 {{define "trusted"}}{{with .Authorities}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}
   {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}{{end}}
 {{define "copy"}}<button type="button" data-copy="{{.}}">{{icon "duplicate"}}<span aria-live="polite">Copy</span></button>{{end}}
+{{define "validity"}}<dt>Validity Period</dt><dd>{{if .From}}Not valid before {{.From}}{{else}}Until {{.Until}} &middot; {{if lt .Days 0}}<span class="fail">Expired</span>{{else}}<span class="{{if .Due}}due{{else}}pass{{end}}">{{count .Days "day" "days"}} remaining</span>{{end}}{{end}}</dd>{{end}}
+{{/* The form that imports a certificate. Its data is the path it is sent to. */}}
+{{define "import"}}<p class="note">Select the certificate, its private key, and any intermediate certificates together: PEM, DER, or PKCS #12 (PFX).</p>
+<form method="post" action="{{.}}" enctype="multipart/form-data" class="split">
+  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
+  <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
+  <div class="span actions"><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></div>
+</form>{{end}}

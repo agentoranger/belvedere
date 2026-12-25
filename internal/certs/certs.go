@@ -1,8 +1,8 @@
 // Package certs parses uploaded certificate files (PEM, DER or PKCS #12)
-// into the PEM the web server reads, and generates a self-signed
-// certificate, a key with a CSR for the organization's CA, and the client
-// credential the installation signs in to a service with. It is the only
-// package that imports the PKCS #12 module.
+// into the PEM that the web server and log forwarding read, and generates a
+// self-signed certificate, a key with a CSR for the organization's CA, and
+// the client credential the installation signs in to a service with. It is
+// the only package that imports the PKCS #12 module.
 package certs
 
 import (
@@ -68,10 +68,20 @@ type found struct {
 	keys  []crypto.Signer
 }
 
+// Purpose is what a certificate is used for.
+type Purpose int
+
+const (
+	// Server is the certificate that this installation serves.
+	Server Purpose = iota
+	// Client is one that it presents to a syslog server.
+	Client
+)
+
 // Parse reads the uploaded files, one or several in any order, into a
 // bundle and notes for the Administrator. The password decrypts a PKCS #12
 // file or an encrypted key, and is empty for unencrypted files.
-func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, error) {
+func Parse(files [][]byte, password string, purpose Purpose, now time.Time) (*Bundle, []string, error) {
 	all, err := gather(files, password)
 	if err != nil {
 		return nil, nil, err
@@ -84,7 +94,7 @@ func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, e
 	case len(all.keys) == 0:
 		return nil, nil, ErrNoKey
 	}
-	return assemble(all, now)
+	return assemble(all, purpose, now)
 }
 
 // gather reads the uploaded files into what they contain together, within
@@ -122,7 +132,7 @@ func Handed(file []byte, now time.Time) (*Bundle, error) {
 	}
 	// An import's notes are for the Administrator who uploads; root has
 	// nobody to show them to.
-	bundle, _, err := assemble(all, now)
+	bundle, _, err := assemble(all, Server, now)
 	return bundle, err
 }
 
@@ -137,7 +147,7 @@ func Pair(files [][]byte, key crypto.Signer, now time.Time) (*Bundle, []string, 
 		return nil, nil, web.Problem("No certificate was found in the selected files.")
 	}
 	all.keys = []crypto.Signer{key}
-	bundle, notes, err := assemble(all, now)
+	bundle, notes, err := assemble(all, Server, now)
 	if errors.Is(err, errNoMatch) {
 		return nil, nil, web.Problem("None of the certificates matches the CSR. Import the certificate issued for it, or generate a new CSR.")
 	}
@@ -152,7 +162,7 @@ var errNoMatch = web.Problem("The private key does not match any of the certific
 
 // assemble finds the certificate that matches the key and orders the other
 // certificates into its chain.
-func assemble(all found, now time.Time) (*Bundle, []string, error) {
+func assemble(all found, purpose Purpose, now time.Time) (*Bundle, []string, error) {
 	var notes []string
 	// A key that matches no certificate is ignored. Keys that match two
 	// different certificates are an error.
@@ -195,11 +205,11 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 		}
 		at = rest[next]
 		rest = append(rest[:next], rest[next+1:]...)
-		// A client has the root or does not trust it, so it is omitted,
-		// unless it is the direct issuer: a stapled OCSP response is
-		// verified against the issuer.
+		// The other side has the root or does not trust it, so it is
+		// omitted, unless it is the direct issuer: a stapled OCSP response
+		// is verified against the issuer.
 		if selfSigned(at) && len(b.Chain) > 0 {
-			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain. Root certificates are not served.")
+			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain. Root certificates are not sent.")
 			break
 		}
 		b.Chain = append(b.Chain, at)
@@ -207,7 +217,7 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 	if len(rest) > 0 {
 		notes = append(notes, fmt.Sprintf("%d of the certificates are not part of this certificate's chain and were omitted.", len(rest)))
 	}
-	more, err := b.check(now)
+	more, err := b.check(purpose, now)
 	if err != nil {
 		// A rejected bundle is not returned, so no caller can use it.
 		return nil, nil, err
@@ -215,10 +225,14 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 	return b, append(notes, more...), nil
 }
 
-// check validates a bundle against the requirements for a web server
-// certificate, and returns notes about a bundle that passes.
-func (b *Bundle) check(now time.Time) ([]string, error) {
+// check validates a bundle for its purpose, and returns notes about a bundle
+// that passes.
+func (b *Bundle) check(purpose Purpose, now time.Time) ([]string, error) {
 	leaf := b.Leaf
+	usage, side, effect := x509.ExtKeyUsageServerAuth, "server", "Some browsers display a security warning, and OCSP stapling is unavailable."
+	if purpose == Client {
+		usage, side, effect = x509.ExtKeyUsageClientAuth, "client", "The syslog server may reject the certificate."
+	}
 	switch key := leaf.PublicKey.(type) {
 	case *rsa.PublicKey:
 		if key.N.BitLen() < minRSABits {
@@ -233,18 +247,18 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 	}
 	switch leaf.SignatureAlgorithm {
 	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
-		return nil, web.Problem("The certificate is signed with " + leaf.SignatureAlgorithm.String() + ", which browsers no longer accept.")
+		return nil, web.Problem("The certificate is signed with " + leaf.SignatureAlgorithm.String() + ", which is no longer accepted.")
 	}
 	if now.After(leaf.NotAfter) {
 		return nil, web.Problem("The certificate expired on " + leaf.NotAfter.In(now.Location()).Format(dayLayout) + ".")
 	}
 	if leaf.IsCA && !selfSigned(leaf) {
-		return nil, web.Problem("This is a CA certificate, not a server certificate. The private key belongs to " + name(leaf) + ".")
+		return nil, web.Problem("This is a CA certificate, not a " + side + " certificate. The private key belongs to " + name(leaf) + ".")
 	}
-	if len(leaf.ExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
-		return nil, web.Problem("The certificate is not valid for server authentication.")
+	if len(leaf.ExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, usage) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
+		return nil, web.Problem("The certificate is not valid for " + side + " authentication.")
 	}
-	if len(leaf.DNSNames) == 0 && len(leaf.IPAddresses) == 0 {
+	if purpose == Server && len(leaf.DNSNames) == 0 && len(leaf.IPAddresses) == 0 {
 		return nil, web.Problem("The certificate has no subject alternative name, which browsers require.")
 	}
 
@@ -256,7 +270,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		notes = append(notes, "The certificate expires on "+leaf.NotAfter.In(now.Location()).Format(dayLayout)+", within "+Days(Warning(leaf))+".")
 	}
 	if !selfSigned(leaf) && len(b.Chain) == 0 {
-		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. Some browsers display a security warning, and OCSP stapling is unavailable. Import the full certificate chain.")
+		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. "+effect+" Import the full certificate chain.")
 	}
 	for _, cert := range b.Chain {
 		if now.After(cert.NotAfter) {
@@ -287,8 +301,8 @@ func Days(d time.Duration) string {
 	return "a day"
 }
 
-// PEM returns the two files the web server reads: the certificate followed
-// by its chain, and the key in PKCS #8 form. Neither contains anything else.
+// PEM returns the certificate followed by its chain, and the key in PKCS #8
+// form. Neither contains anything else.
 func (b *Bundle) PEM() (certificate, key []byte, err error) {
 	var out bytes.Buffer
 	for _, cert := range append([]*x509.Certificate{b.Leaf}, b.Chain...) {

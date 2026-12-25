@@ -11,7 +11,7 @@
   <dt>Subject</dt><dd>{{.Subject}}</dd>
   <dt>Subject Alternative Names</dt><dd class="lines">{{range .Names}}<code>{{.}}</code>{{end}}</dd>
   <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
-  <dt>Validity Period</dt><dd>{{if $.From}}Not valid before {{$.From}}{{else}}Until {{$.Until}} &middot; {{if lt $.Days 0}}<span class="fail">Expired</span>{{else}}<span class="{{if $.Due}}due{{else}}pass{{end}}">{{count $.Days "day" "days"}} remaining</span>{{end}}{{end}}</dd>
+  {{template "validity" $}}
   <dt>Public Key</dt><dd>{{.Key}}</dd>
   <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
   <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
@@ -130,12 +130,7 @@ stay in the page, so a choice needs no script. */}}
 {{end}}
 
 <div class="source import">
-<p class="note">Select the certificate, its private key, and any intermediate certificates together: PEM, DER, or PKCS #12 (PFX).</p>
-<form method="post" action="/admin/certificate" enctype="multipart/form-data" class="split">
-  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
-  <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
-  <div class="span actions"><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></div>
-</form>
+{{template "import" "/admin/certificate"}}
 </div>
 
 <div class="source request">

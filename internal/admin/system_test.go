@@ -87,14 +87,20 @@ func (f *fixture) offered() (*x509.Certificate, bool) {
 	return list[0], bytes.Contains(text, []byte("PRIVATE KEY-----"))
 }
 
-// sendFiles posts files and a password to a certificate route.
-func (f *fixture) sendFiles(session map[string]string, password string, files ...[]byte) *httptest.ResponseRecorder {
+// importTo posts files and a password to a route that imports a certificate,
+// and sendFiles to the web server's.
+func (f *fixture) importTo(path string, session map[string]string, password string, files ...[]byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	var parts []part
 	for _, file := range files {
 		parts = append(parts, fileNamed("upload", file))
 	}
-	return f.sendForm(certificatePath, session, append(parts, field("password", password))...)
+	return f.sendForm(path, session, append(parts, field("password", password))...)
+}
+
+func (f *fixture) sendFiles(session map[string]string, password string, files ...[]byte) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.importTo(certificatePath, session, password, files...)
 }
 
 func TestWebServerPage(t *testing.T) {
@@ -208,8 +214,9 @@ func TestWebServerPage(t *testing.T) {
 }
 
 // newAuthority makes a certificate authority, and returns its certificate
-// and a function that issues a server certificate for a name and a key.
-func newAuthority(t *testing.T, now time.Time) (*x509.Certificate, func(public any, name string, from, until time.Time) *x509.Certificate) {
+// and a function that issues a certificate for a name and a key: a server's,
+// if no other usage is given.
+func newAuthority(t *testing.T, now time.Time) (*x509.Certificate, func(public any, name string, from, until time.Time, usage ...x509.ExtKeyUsage) *x509.Certificate) {
 	t.Helper()
 	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
 	template := &x509.Certificate{
@@ -221,11 +228,14 @@ func newAuthority(t *testing.T, now time.Time) (*x509.Certificate, func(public a
 		t.Fatal(err)
 	}
 	authority, _ := x509.ParseCertificate(der)
-	return authority, func(public any, name string, from, until time.Time) *x509.Certificate {
+	return authority, func(public any, name string, from, until time.Time, usage ...x509.ExtKeyUsage) *x509.Certificate {
 		t.Helper()
+		if usage == nil {
+			usage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		}
 		leaf := &x509.Certificate{
 			SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
-			NotBefore: from, NotAfter: until, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			NotBefore: from, NotAfter: until, ExtKeyUsage: usage,
 		}
 		der, err := x509.CreateCertificate(rand.Reader, leaf, authority, public, rootKey)
 		if err != nil {
