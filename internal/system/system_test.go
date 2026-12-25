@@ -39,9 +39,10 @@ func TestRepositoryCaddyfileMatchesDefaults(t *testing.T) {
 	}
 }
 
-// Caddy logs the URL and headers of a failed request to http.log.error, and a
-// search's URL can hold a visitor's name: the log must leave that logger out,
-// whatever the choices on the Web server page.
+// Caddy logs the URL and headers of a failed request to http.log.error, and of
+// one whose response was cut off to http.handlers.reverse_proxy, and a search's
+// URL can hold a visitor's name: the log must leave both loggers out, whatever
+// the choices on the Web server page.
 func TestCaddyfileLogsNoFailedRequest(t *testing.T) {
 	t.Parallel()
 	chosen, err := Web{
@@ -60,8 +61,8 @@ func TestCaddyfileLogsNoFailedRequest(t *testing.T) {
 			t.Errorf("the Caddyfile generated from %s has no global log block:\n%s", name, text)
 			continue
 		}
-		if !strings.Contains(block, "\n\t\texclude http.log.error") {
-			t.Errorf("the global log block generated from %s does not hold the line \"exclude http.log.error\"; the block is:\n%s", name, block)
+		if !strings.HasSuffix(block, "\n\t\texclude http.log.error http.handlers.reverse_proxy") {
+			t.Errorf("the global log block generated from %s does not end with the line that excludes both loggers; the block is:\n%s", name, block)
 		}
 		// A log directive in a site block would be an access log.
 		_, sites, _ := strings.Cut(text, "\n}\n")

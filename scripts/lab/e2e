@@ -327,8 +327,17 @@ EOF
   *) fail "the run's three passwords cannot be read from the builder" ;;
   esac
   # A log that cannot be read must not pass for one that holds nothing.
-  held=$(in_kiosk "grep -l -e Lovelace -e ada@example -e Hamilton$typed /var/log/visitor/visitor.log /var/log/caddy/caddy.log /var/log/visitor-update.log || [ \$? = 1 ]") ||
-    fail 'the logs cannot be searched for what they must not hold'
+  held=$(
+    in_kiosk "set -e
+      for log in /var/log/visitor/* /var/log/caddy/* /var/log/visitor-update.log*; do
+        case \$log in
+        *.gz) zcat \"\$log\" >/root/log ;;
+        *) cat \"\$log\" >/root/log ;;
+        esac
+        ! grep -q -e Lovelace -e ada@example -e Hamilton$typed /root/log || echo \"\$log\"
+      done
+      rm /root/log"
+  ) || fail 'the logs cannot be searched for what they must not hold'
   [ -z "$held" ] || fail "a log file contains a guest's name or email address, or a password: $held"
   in_kiosk 'su -s /bin/sh visitor -c "echo x >>/var/log/visitor/visitor.log" 2>/dev/null' &&
     fail 'the service user can write to the service log'

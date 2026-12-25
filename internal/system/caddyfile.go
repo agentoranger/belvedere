@@ -72,10 +72,11 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 			roll_size 10MiB
 			roll_keep 5
 		}
-		# Caddy writes a request that ended in an error to this logger, with
-		# its URL and its headers. No access log is configured, so this is
-		# the only logger that would write a request down.
-		exclude http.log.error
+		# Caddy writes a request that ended in an error to the first logger,
+		# and one whose response was cut off to the second, with its URL and
+		# its headers. No access log is configured, so no other logger would
+		# write a request down.
+		exclude http.log.error http.handlers.reverse_proxy
 	}
 }
 
