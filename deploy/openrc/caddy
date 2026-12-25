@@ -1,0 +1,74 @@
+#!/sbin/openrc-run
+# Runs Caddy, which the update run builds, under OpenRC's supervisor as user
+# caddy, restarted whenever it exits.
+#
+# /etc/conf.d/caddy can set two variables besides OpenRC's own, and the Web
+# Server page writes both there (visitor system):
+#
+#   caddy_opts   the configuration Caddy runs
+#   caddy_fips   on to run Caddy's cryptographic module in its FIPS 140-3
+#                approved mode, else off
+
+name="Caddy"
+description="Caddy, the web server of Belvedere"
+description_checkconfig="Validate the configuration"
+
+: "${caddy_opts:=--config /etc/caddy/Caddyfile --adapter caddyfile}"
+: "${caddy_fips:=off}"
+
+# One program serves both modes. The mode is always stated: a program built
+# with a validated module would otherwise start in approved mode. Of two
+# entries for one setting Go takes the last, so this one overrides an
+# operator's, whose other entries stay. With a value Go does not know, Caddy
+# does not start.
+export GODEBUG="${GODEBUG:+$GODEBUG,}fips140=$caddy_fips"
+
+supervisor=supervise-daemon
+command=/usr/local/bin/caddy
+command_args="run $caddy_opts"
+command_user=caddy:caddy
+capabilities="^cap_net_bind_service"
+
+# Caddy closes the last connections three seconds after TERM (grace_period in
+# its configuration). KILL ends one that does not, since the next start must
+# not serve beside it.
+retry="TERM/10/KILL/5"
+
+respawn_delay=2
+respawn_max=0
+
+extra_commands="checkconfig"
+
+depend() {
+	need net localmount
+	after firewall
+}
+
+# checkconfig validates the configuration as Caddy will run it: as its user
+# and in its FIPS mode. The program may be a new one, so it gets a minute and
+# no terminal, and it writes to a file: a pipe would wait for anything that it
+# leaves running.
+checkconfig() {
+	ebegin "Checking the configuration of $name"
+	timeout -s KILL 60 setsid su -s /bin/sh caddy -c "$command validate $caddy_opts" \
+		</dev/null >/run/caddy.said 2>&1
+	eend $? "$(tail -n 1 /run/caddy.said | tr -cd '\40-\176')"
+}
+
+stop_pre() {
+	# A restart with a configuration Caddy rejects leaves it running.
+	[ "$RC_CMD" != restart ] || checkconfig
+}
+
+stop_post() {
+	# The supervisor ends only the program that it started. Anything else that
+	# Caddy's user still runs could keep the ports.
+	pkill -KILL -u caddy
+	return 0
+}
+
+start_post() {
+	# supervise-daemon returns before writing its pid file, and a stop in that
+	# gap would stop nothing.
+	ewaitfile 5 /run/supervise-caddy.pid
+}

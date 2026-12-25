@@ -806,3 +806,22 @@ func TestExitCode(t *testing.T) {
 		}
 	}
 }
+
+// The update run writes the record of failed builds and keeps the running one
+// where this package reads them, and keeps what it writes beside each build.
+func TestUpdateScriptKeepsTheFilesReadHere(t *testing.T) {
+	t.Parallel()
+	source := read(t, ".", "caddy.go")
+	for _, path := range []string{`"/usr/local/lib/caddy/current"`, `"/var/lib/visitor-update/failed.caddy"`} {
+		if !strings.Contains(source, path) {
+			t.Errorf("Main does not name %s", path)
+		}
+	}
+	script := read(t, filepath.Join("..", "..", "deploy", "update"), "visitor-update")
+	for _, line := range []string{"state=/var/lib/visitor-update\n", "  builds=/usr/local/lib/$program\n", "    record=$state/failed.caddy\n",
+		"  mv -Tf \"$builds/current.new\" \"$builds/current\"\n", "\" \"$builds/$name/" + inputsFile + "\"\n", "  take src/" + heldFile + " 0644\n", "  take src/go.sum 0644\n"} {
+		if !strings.Contains(script, line) {
+			t.Errorf("the update script does not have the line %q", line)
+		}
+	}
+}

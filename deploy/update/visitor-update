@@ -5,20 +5,24 @@
 # the first release. --check performs every step, reports what it would
 # install and changes nothing.
 #
-# A release is /usr/local/lib/visitor/<tag>-<commit>-<built with>: the
-# binary plus the Caddyfile, service script, logrotate configuration, this
-# script and the go.mod and go.sum the binary was built from, all reached
-# through the symlink `current`, so one rename switches a release in or
-# rolls it back. <built with> is <go version>[+<level>]_<modules>: what a
-# build takes besides the tag, so a change of any of them is a new build.
+# It keeps two programs at their newest release, each in a part of the run
+# that does not stop the other: the service, from this repository, and
+# Caddy, the web server, from its module. Both are compiled here, for this
+# processor, with the newest release of every module they are built from.
 #
-# A build takes the newest release of every module the service is built
-# from, which the build user downloads through the module proxy and Go's
-# checksum database before a compile without network. /etc/visitor/goproxy,
-# if there, names another proxy. A release that does not build or start
-# with them is built with its own, the versions in its go.mod. Only a
-# failed start is recorded: a build that stops may have lacked memory or
-# disk, and the next run tries it again.
+# A build is a folder in /usr/local/lib/visitor or /usr/local/lib/caddy,
+# <version>-[<commit>-]<built with>, with the program and the files that
+# belong to it. Everything reaches the build in use through the symlink
+# `current` beside it, so one rename switches a build in or rolls it back.
+# Its file `inputs` names all that decides what the compiler makes: the
+# compiler, its settings and each module with its checksum. <built with> is
+# <go version>[+<level>]_<digest of inputs>, so the same inputs are not
+# built twice, and a change of any of them is a new build.
+#
+# The user visitor-build downloads the modules through the module proxy and
+# Go's checksum database, and then compiles without network. It keeps each
+# build's modules packed, for a kiosk that has to build again offline.
+# /etc/visitor/goproxy, if there, names another proxy.
 #
 # The outcome (notes, and one line per alert) goes to $state/status, which
 # the service reads; the output goes to $state/log, which the Updates page
@@ -28,21 +32,27 @@
 # the last line is one of Update completed, Update failed, Update check
 # completed, Update check failed.
 #
-# Exit status: 0 done, 1 a step stopped the run, 2 unknown argument, 75 it
-# waited five minutes for another run and did nothing.
+# Exit status: 0 done, 1 a step stopped a part or the run, 2 unknown
+# argument, 75 it waited ten minutes for another run and did nothing.
 set -eu
 umask 022
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+# In a run by hand, nothing reads what root types.
+exec </dev/null
 
-releases=/usr/local/lib/visitor
 state=/var/lib/visitor-update
-work=/var/lib/visitor-build/work
-# The modules the running release was built from, which the daily start
-# builds it from again, and what a search downloaded since.
-mods=/var/lib/visitor-build/mod
+repo=$state/repo.git
+# This run's own files, which only root can read.
+scratch=$state/scratch
+home=/var/lib/visitor-build
+work=$home/work
 mode=${1:-}
 check=
+# Set while a program that does not start on this processor is built again:
+# from what is kept here, without network, and without looking for anything
+# newer.
+offline=
 kind='Update'
 case $mode in
 --check)
@@ -52,66 +62,82 @@ case $mode in
   ;;
 --now) headline="$kind started (manual)" ;;
 --scheduled) headline="$kind started (scheduled)" ;;
-'') headline="$kind started (processor level changed)" ;;
+'') ;;
 *)
   echo 'usage: visitor-update [--now | --check | --scheduled [MINUTES]]' >&2
   exit 2
   ;;
 esac
-repo=$state/repo.git
-url=https://github.com/agentoranger/belvedere.git
-if [ -f /etc/visitor/repository ]; then
-  url=$(cat /etc/visitor/repository)
-fi
 
-# processor_level: prints this processor's x86-64 level (v1 to v4) from its
-# CPU flags, nothing on another architecture. A program built for a level
-# does not start on a processor below it.
+# processor_level: prints the x86-64 level (v1 to v4) of the flags that all
+# processors here have, nothing on another architecture. A program built for
+# a level does not start on a processor below it. It fails when it finds no
+# flags, which is not the lowest level.
 processor_level() {
-  [ "$(go env GOARCH 2>/dev/null)" = amd64 ] || return 0
-  flags=" $(sed -n 's/^flags[[:space:]]*: //p' /proc/cpuinfo | head -n 1) "
-  reached=v1
-  for rung in 'v2 cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3' \
-    'v3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave' \
-    'v4 avx512f avx512bw avx512cd avx512dq avx512vl'; do
-    for flag in ${rung#* }; do
-      case $flags in
-      *" $flag "*) ;;
-      *)
-        echo "$reached"
-        return 0
-        ;;
-      esac
-    done
-    reached=${rung%% *}
-  done
-  echo "$reached"
+  [ "$(uname -m)" = x86_64 ] || return 0
+  awk '
+    /^flags[[:space:]]*:/ {
+      processors++
+      for (i = 3; i <= NF; i++) has[$i]++
+    }
+    END {
+      if (!processors) exit 1
+      need[2] = "cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3"
+      need[3] = "avx avx2 bmi1 bmi2 f16c fma abm movbe xsave"
+      need[4] = "avx512f avx512bw avx512cd avx512dq avx512vl"
+      for (level = 2; level <= 4; level++) {
+        count = split(need[level], flags, " ")
+        for (i = 1; i <= count; i++) {
+          if (has[flags[i]] != processors) {
+            print "v" level - 1
+            exit
+          }
+        }
+      }
+      print "v4"
+    }' /proc/cpuinfo
+}
+level=$(processor_level) || level=unknown
+
+# above PROGRAM [BUILD]: true when that build, or the one in use, is for a
+# higher level than this processor's, and so does not start here.
+above() {
+  needed=${2:-$(readlink "/usr/local/lib/$1/current")} || return 1
+  needed=${needed##*+v}
+  needed=${needed%%_*}
+  case $level/$needed in
+  v[1-4]/[2-4]) [ "$needed" -gt "${level#v}" ] ;;
+  *) return 1 ;;
+  esac
 }
 
 # The daily start: root's daily periodic jobs run a symlink to this script
-# with no argument. It acts only on a release that may not start (and then
-# neither does the per-minute job, the same program): one a cut-short run
-# never verified (see start), or one built for a higher level than this
-# processor's, after a move to another host, which it builds again with
-# the module versions it has. It upgrades no package, installs no newer
-# release and searches for no newer module.
-if [ $# = 0 ] && [ -f "$state/pending" ]; then
-  headline="$kind started (release not verified)"
-elif [ $# = 0 ]; then
-  built=$(readlink "$releases/current" || true)
-  built=${built##*+v}
-  built=${built%%_*}
-  here=$(processor_level)
-  case $built in
-  [2-4]) [ "$built" -gt "${here#v}" ] || exit 0 ;;
-  *) exit 0 ;;
-  esac
-fi
+# with no argument, and so does the per-minute job for a run that was cut
+# short. It acts only on a build that may not start: one that such a run
+# never verified (see start), or one for a higher level than this
+# processor's, after a move to another host. It upgrades no package and
+# looks for nothing newer.
+due() {
+  headline="$kind started (build not verified)"
+  ! ls "$state"/pending* >/dev/null 2>&1 || return 0
+  headline="$kind started (processor level changed)"
+  above visitor || above caddy
+}
+[ -n "$mode" ] || due || exit 0
 
 exec >>/var/log/visitor-update.log 2>&1
 
+# say TEXT: writes a line of the output, or more if it is too long for one.
 say() {
-  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+  printf '%s\n' "$*" | fold -s -w 60 | while IFS= read -r said; do
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$said"
+  done
+}
+
+# plain: passes on a text without control characters, which a module's
+# source or a new program can put into it. Root reads it in a terminal.
+plain() {
+  tr -cd '\11\12\40-\176'
 }
 
 # A scheduled run waits a random delay of up to MINUTES (default 30), so
@@ -125,23 +151,36 @@ if [ "$mode" = --scheduled ]; then
   [ "$delay" -eq 0 ] || sleep $(($(od -An -N2 -tu2 /dev/urandom) % (delay * 60)))
 fi
 
+# unsettled: true while a change of the web server's settings is still to be
+# confirmed or undone, under which a run must not put another web server,
+# unless the one in use does not even start.
+unsettled() {
+  [ -n "$mode" ] && [ -z "$offline" ] && [ -e /etc/visitor/web/journal ]
+}
+
 # One run at a time. Root's per-minute job holds the same lock briefly each
 # minute and during a web server change, so the run waits rather than give
-# up (it would not be started again that day). A service the run starts
-# must not inherit the lock (9>&-), or the supervisor would hold it. Only
-# root may open the file: whoever can open it can hold the lock.
+# up (it would not be started again that day). It lets go of the lock while
+# such a change is unsettled, since that job needs it to settle the change:
+# within four minutes, or eight if another one follows.
+# A service the run starts must not inherit the lock (9>&-), or the
+# supervisor would hold it. Only root may open the file: whoever can open it
+# can hold the lock.
 exec 9>/run/visitor-update.lock
 chmod 0600 /run/visitor-update.lock
 waited=0
-until flock -n 9; do
-  if [ "$waited" -ge 300 ]; then
+until flock -n 9 && { [ "$waited" -ge 600 ] || ! unsettled; }; do
+  if [ "$waited" -ge 600 ]; then
     # Only to the log: the page shows the other run's output.
     say 'Another run or a web server change is in progress. Stopped.'
     exit 75
   fi
+  flock -u 9
   waited=$((waited + 2))
   sleep 2
 done
+# The run that a daily start waited for may have done all of it.
+[ -n "$mode" ] || due || exit 0
 
 # From here on output goes to the file the Updates page shows. A run that a
 # kill or power cut ended has no last line and never appended its output to
@@ -149,53 +188,60 @@ done
 last=$(tail -n 1 "$state/log" 2>/dev/null) || last=
 case ${last#* * } in
 '' | 'Update completed' | 'Update failed' | 'Update check completed' | 'Update check failed') ;;
-*) cat "$state/log" >>/var/log/visitor-update.log || true ;;
+*) plain <"$state/log" >>/var/log/visitor-update.log || true ;;
 esac
-: >"$state/log"
+# A new file: a program that an earlier run left behind can still have the
+# old one open.
+rm -f "$state/log"
 exec >>"$state/log" 2>&1
 
 # The run counts as failed until its end, so a step that stops it needs no
 # error handling of its own.
 failed=1
 step='Starting'
-notes=''
 
+# note TEXT: a line of the output that is also one of the outcome, which the
+# parts, in shells of their own, collect in a file.
 note() {
   say "$*"
-  notes="$notes$*
-"
+  printf '%s\n' "$*" >>"$scratch/notes"
+}
+
+# stopped: names the step that stopped a part or the run.
+stopped() {
+  say "ERROR: Failed step: $step"
+  echo "Failed step: $step." >>"$scratch/notes"
 }
 
 finish() {
   # Every line here runs: on a full disk a write fails, and set -e would
   # end the report there.
   set +e
-  # A failed build's work folder holds a cache of hundreds of megabytes.
-  rm -rf "$work"
-  if [ -n "$step" ]; then
-    say "ERROR: Failed step: $step"
-  fi
+  [ -z "$step" ] || stopped
   # A check, or a run that cannot write its whole outcome, leaves the last
   # outcome in place.
   if [ -z "$check" ]; then
     if {
       date '+%Y-%m-%d %H:%M:%S %z' &&
-        printf '%s' "$notes" &&
-        { [ -z "$step" ] || echo "Failed step: $step."; } &&
+        plain <"$scratch/notes" &&
         { [ -z "$failed" ] || echo update_failed; }
     } >"$state/status.new"; then
       chmod 0644 "$state/status.new"
       mv -f "$state/status.new" "$state/status"
     fi
   fi
+  rm -rf "$scratch"
   # The page treats this line as the end of the run.
   say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"
-  cat "$state/log" >>/var/log/visitor-update.log
+  plain <"$state/log" >>/var/log/visitor-update.log
 }
 trap finish EXIT
 # A signal skips the EXIT trap; turned into an exit, a container stop in
 # the middle of a run still reports.
 trap 'exit 1' HUP INT TERM
+rm -rf "$scratch"
+install -d -m 0700 "$scratch"
+: >"$scratch/notes"
 say "$headline"
 
 # begin WHAT: records the step, which the outcome names if the run stops.
@@ -204,133 +250,994 @@ begin() {
   say "$1"
 }
 
-# higher A B: true when version tag A is higher than B, or there is no B.
-higher() {
-  [ -n "$2" ] || return 0
-  [ "$1" != "$2" ] || return 1
-  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
+# part PROGRAM FUNCTION: runs a part of the run in a shell of its own, so
+# that a step that stops it does not stop the run. $alert then says that the
+# newest code is not the code being served, and $broken that a step stopped.
+alert=
+broken=
+part() {
+  set +e
+  (
+    set -e
+    trap 'set +e; stopped; clean; exit 1' EXIT
+    trap 'exit 1' HUP INT TERM
+    about "$1"
+    "$2"
+    trap - EXIT
+    set +e
+    clean
+    exit "$behind"
+  )
+  case $? in
+  0) ;;
+  3) alert=1 ;;
+  *) alert=1 broken=1 ;;
+  esac
+  set -e
 }
 
-# failed_before TAG [BUILT WITH]: true when that build failed here, or
-# without the second argument when the tag did. A line of the record is a
-# tag and what it was built with; `modules` after them says that the
-# release failed with newer modules than its own, which is not a failure
-# of the tag.
+# clean: deletes the modules of builds that are gone, and the work folder.
+# What a fetch brought before it was cut off stays for the next run, until
+# one is complete: over a slow line the first web server takes several.
+clean() {
+  if [ -z "$check" ]; then
+    unprivileged "cd $modules 2>/dev/null || exit 0
+      for kept in *; do
+        [ \"\$kept\" = fetched ] || [ -d \"$builds/\$kept\" ] || rm -rf \"\$kept\"
+      done"
+    # Without network, nothing arrived.
+    case $offline$arrived in
+    all) unprivileged "rm -rf $modules/fetched" ;;
+    some) keep fetched ;;
+    esac
+  fi
+  empty
+}
+
+# empty: deletes the work folder, after everything that visitor-build still
+# runs or planned to run (any user here can have a crontab): nothing may
+# change what was fetched and verified before it is compiled. Go unpacks its
+# FIPS module read-only.
+empty() {
+  rm -f /etc/crontabs/visitor-build
+  pkill -KILL -u visitor-build || true
+  unprivileged "chmod -R u+rwX $home || true; rm -rf $work"
+}
+
+# about PROGRAM: sets what the functions below work on. $need is the free
+# disk space that a build can take, in megabytes. $behind becomes 3 when the
+# newest code is not taken for a reason that stops nothing, and $arrived
+# `all` once modules were fetched, or `some` if a fetch was cut off.
+about() {
+  program=$1
+  builds=/usr/local/lib/$program
+  modules=$home/modules/$program
+  running=$(readlink "$builds/current") || running=
+  running=${running##*/}
+  commit=
+  behind=0
+  arrived=
+  case $program in
+  visitor)
+    what='service'
+    newer='release'
+    of=
+    package=./cmd/visitor
+    tags=
+    pending=$state/pending
+    record=$state/failed
+    need=800
+    ;;
+  caddy)
+    what='web server'
+    newer='web server'
+    of=' of Caddy'
+    package=.
+    # Three database drivers that upstream's own builds leave out, too.
+    tags=-tags=nobadger,nomysql,nopgx
+    pending=$state/pending.caddy
+    record=$state/failed.caddy
+    need=2200
+    ;;
+  esac
+}
+
+# title_of BUILD: what the output calls a build's version.
+title_of() {
+  case $program:$1 in
+  visitor:*) echo "${1%%-*}" ;;
+  caddy:v*) echo "Caddy ${1%%-*}" ;;
+  *) echo "Alpine's Caddy" ;;
+  esac
+}
+
+# give_up BUILT_WITH CAUSE [WORD]: records that $version failed when it was
+# built with that, so that no later run tries the same again. A line of the
+# record is a version, what it was built with and the cause. A word precedes
+# the cause if it had newer modules than those it names, which may be to
+# blame: `modules` if it failed, `source` if it did not compile.
+give_up() {
+  printf '%s\n' "$version $1${3:+ $3} $(printf '%s' "$2" | tr -s '[:space:]' ' ' | cut -c1-200)" >>"$record"
+}
+
+# failed_before VERSION [BUILT WITH]: true when that build failed here, or
+# without the second argument when the version did, and sets $cause to why.
 failed_before() {
-  [ -f "$state/failed" ] || return 1
-  awk -v tag="$1" -v with="${2:-}" \
-    '$1 == tag && (with == "" ? $3 == "" : $2 == with) { found = 1 } END { exit !found }' "$state/failed"
+  cause=$(awk -v version="$1" -v with="${2:-}" '
+    $1 == version && (with == "" ? $3 !~ /^(modules|source)$/ : $2 == with) {
+      found = 1
+      $1 = $2 = ""
+      sub(/^ *((modules|source) *)?/, "")
+      why = $0
+    }
+    END {
+      print why
+      exit !found
+    }' "$record" 2>/dev/null)
 }
 
-# healthy VERSION: polls the service through Caddy for up to a minute until
-# it reports that version. The request never leaves the container, so the
+# unprivileged COMMANDS: runs shell commands as visitor-build. Root itself
+# makes, reads and deletes nothing in that user's folder, where a link could
+# lead it elsewhere. Whatever they do, they cannot hold up the run for more
+# than an hour, reach a terminal (setsid) or keep the lock (9>&-).
+unprivileged() {
+  timeout -s KILL 3600 setsid su -s /bin/sh visitor-build -c "$1" 9>&-
+}
+
+# as_caddy COMMAND: runs a web server's program as Caddy's own user, and
+# sets $reason to what it said. visitor-build made it, so it gets a minute,
+# no terminal and no lock, and it writes to a file: a pipe would wait for
+# anything that it leaves running.
+as_caddy() {
+  ended=0
+  timeout -s KILL 60 setsid su -s /bin/sh caddy -c "$1" >"$scratch/said" 2>&1 9>&- || ended=$?
+  reason=$(tail -c 2000 "$scratch/said")
+  return "$ended"
+}
+
+# verify [PROGRAM]: true when the root job's own rules find that the web
+# server does its work, or that this program would. If not, $reason says why.
+verify() {
+  reason=$(setsid /usr/local/bin/visitor system verify "$@" 2>&1 9>&-) && return 0
+  reason=${reason#visitor system: }
+  return 1
+}
+
+# give FILE: writes standard input to a file of the folder that is compiled.
+give() {
+  unprivileged "cat >$work/src/$1"
+}
+
+# take FILE MODE: copies a file from the work folder to the new build.
+take() {
+  unprivileged "cat $work/$1" >"$builds/$name/${1##*/}"
+  chmod "$2" "$builds/$name/${1##*/}"
+}
+
+# ours FILE NAME MODE: copies a file of the release to the new build, from
+# root's copy of the repository: visitor-build can change its own.
+ours() {
+  git -C "$repo" show "$commit:deploy/$1" >"$builds/$name/$2"
+  chmod "$3" "$builds/$name/$2"
+}
+
+# prepare: makes the work folder and sets how Go runs in it. The packed
+# modules of the build in use, or what the last fetch brought before it was
+# cut off, are there from the start (see keep). $whole says that they are
+# those of the build in use and that none is missing or damaged: otherwise
+# there is something to fetch, also when nothing is newer.
+prepare() {
+  if [ "$level" = unknown ]; then
+    note 'The features of the processor could not be read.'
+    exit 1
+  fi
+  go=$(go env GOVERSION)
+  compiler="$(apk info -e -v go) $(uname -m)"
+  settings="CGO_ENABLED=0${level:+ GOAMD64=$level}"
+  # What failed with another version of Go, or for another processor level,
+  # may work now. A version alone on its line is one that an operator holds
+  # back.
+  [ ! -f "$record" ] || sed -i "/ ./{/ $go${level:++$level}_/!d;}" "$record"
+  # More compilers at once take more memory than a small kiosk has.
+  jobs=$(nproc)
+  [ "$jobs" -le 4 ] || jobs=4
+  empty
+  # Go's local telemetry counters are turned off.
+  unprivileged "set -e
+    umask 077
+    mkdir -p $modules $work/src $work/out $work/tmp $work/mod/cache $work/home/.config/go/telemetry
+    echo off >$work/home/.config/go/telemetry/mode"
+  whole=1
+  unprivileged "set -e
+    kept=$modules/fetched
+    [ -z '$offline' ] && [ -s \$kept/digests ] || kept=$modules/${running:-none}
+    [ -s \$kept/digests ] || [ -n '$offline' ]
+    cp -rl \$kept $work/mod/cache/download
+    cd $work/mod/cache/download
+    sha256sum -c digests | sed -n 's/: FAILED\$//p' >$work/damaged
+    rm digests
+    [ -s $work/damaged ] || [ \$kept = $modules/fetched ] || exit 0
+    xargs -r rm -f <$work/damaged
+    exit 1" 2>/dev/null || whole=
+  proxy=off
+  if [ -z "$offline" ]; then
+    proxy=
+    if [ -f /etc/visitor/goproxy ]; then
+      chmod 0600 /etc/visitor/goproxy
+      proxy=$(head -n 1 /etc/visitor/goproxy | tr -d '[:space:]')
+    fi
+    proxy=${proxy:-https://proxy.golang.org}
+  fi
+  # The address of the proxy can contain a password, so it reaches Go in a
+  # file of the build user's, not on a command line.
+  echo "GOPROXY=$proxy" | unprivileged "umask 077 && cat >$work/home/.config/go/env"
+}
+
+# builder COMMAND: runs a command in the folder that is compiled, as
+# visitor-build, with nothing of root's environment and at the lowest
+# priority, so the service and the web server keep answering the lobby
+# first. Its temporary files are in the work folder, too: Go leaves hundreds
+# of megabytes of them when it is killed.
+# GOTOOLCHAIN=local means Go never downloads a toolchain; GOVCS means
+# it never runs git against a module's own repository, whatever the proxy's
+# address allows (Go's `direct`); and with cgo off a build runs no code from
+# the modules it compiles.
+builder() {
+  unprivileged "cd $work/src && exec nice -n 19 env -i HOME=$work/home TMPDIR=$work/tmp PATH=/usr/bin:/bin \
+    GOTOOLCHAIN=local GOVCS='*:off' GOFLAGS='-mod=mod -modcacherw -p=$jobs $tags' \
+    GOCACHE=$work/cache GOPATH=$work/go GOMODCACHE=$work/mod $settings $1"
+}
+
+# fetch COMMAND: runs a command that downloads modules, with more requests
+# at a time than Go makes on a small kiosk, since these wait for the
+# network. What it said is shown only when it fails: its last lines, without
+# the downloads, and without the user name and password that the proxy's
+# address can contain, which the service must not read.
+fetch() {
+  [ "$arrived" = some ] || arrived=all
+  builder "GOMAXPROCS=8 $1" >"$scratch/fetched" 2>&1 && return 0
+  grep -v '^go: downloading ' "$scratch/fetched" | sed 's|://[^/@ ]*@|://|g' | tail -n 10 | cut -c1-200
+  arrived=some
+  return 1
+}
+
+# compile: makes the program without a download (GOPROXY=off turns one into
+# an error): what is built is what was fetched and verified. Go keeps its
+# intermediate files until it ends, so the packages are compiled in steps,
+# which takes 500 MB less of a small kiosk's disk than all at once.
+compile() {
+  builder "GOPROXY=off go list -deps -f '{{if and .DepOnly .Module}}{{.ImportPath}}{{end}}' $package >../packages" &&
+    builder "GOPROXY=off xargs -n 200 sh -c 'go build -trimpath \"\$@\" || exit 255; echo \$# packages compiled' sh <../packages" &&
+    builder "GOPROXY=off $line"
+}
+
+# unchanged: true when no module of the build in use has a newer release,
+# which a few small requests tell. If in doubt, it is false.
+unchanged() {
+  if [ "$program" = caddy ]; then
+    builder '/usr/local/bin/visitor caddy unchanged' >/dev/null 2>&1
+    return
+  fi
+  give go.mod <"$builds/$running/go.mod" && give go.sum <"$builds/$running/go.sum" || return 1
+  found=$(builder "timeout 300 go list -m -u -f '{{if or .Update .Retracted}}{{.Path}}{{end}}' \
+    $(awk '$3 ~ /^h1:/ { print $1 }' "$builds/$running/inputs" | tr '\n' ' ')" 2>/dev/null) || return 1
+  [ -z "$found" ]
+}
+
+# resolve MODULES: leaves in the work folder what the program is built from
+# with these modules, all of them fetched and verified, and sets what names
+# that build: $scratch/inputs, $with and $name. MODULES is one of
+#
+#   newest      the newest release of every module
+#   compatible  for Caddy, if it does not compile with those: the newest
+#               ones with which it does
+#   kept        those of the build in use
+#   own         those that the version itself names
+resolve() {
+  case $1 in
+  kept | own)
+    # What was compiled before with other modules would fill the disk, and
+    # what was unpacked is none of this choice's (see keep). The search
+    # needs both, and deletes what it is done with itself.
+    unprivileged "cd $work/mod
+      for unpacked in *; do
+        [ \$unpacked = cache ] || { chmod -R u+w \$unpacked; rm -rf \$unpacked; }
+      done
+      rm -rf $work/cache $work/tmp/*"
+    ;;
+  esac
+  case $program:$1 in
+  *:newest)
+    begin "Fetching the newest modules$of"
+    if [ "$program" = caddy ]; then
+      fetch "/usr/local/bin/visitor caddy newest $version" || return 1
+    else
+      fetch "timeout 300 go get -u $package" || return 1
+    fi
+    ;;
+  *:compatible)
+    begin 'Searching for modules that Caddy compiles with'
+    # It takes minutes, so what it tries is shown at once.
+    : >"$scratch/ended"
+    { builder "/usr/local/bin/visitor caddy compatible $version" || echo $? >"$scratch/ended"; } |
+      while IFS= read -r progress; do
+        say "$progress"
+      done
+    [ ! -s "$scratch/ended" ] || return "$(cat "$scratch/ended")"
+    ;;
+  caddy:own)
+    begin "Fetching the modules of $title"
+    fetch "/usr/local/bin/visitor caddy own $version" || return 1
+    ;;
+  visitor:own)
+    begin "Fetching the modules of $title"
+    for file in go.mod go.sum; do
+      git -C "$repo" show "$commit:$file" >"$scratch/$file" && give "$file" <"$scratch/$file" || return 1
+    done
+    ;;
+  *:kept)
+    begin "Restoring the modules of $title"
+    for file in go.mod go.sum main.go held; do
+      [ ! -f "$builds/$running/$file" ] || give "$file" <"$builds/$running/$file" || return 1
+    done
+    ;;
+  esac
+  fetch "timeout 300 go list -deps -f \
+    '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Sum}}{{end}}{{end}}' $package" || return 1
+  {
+    printf '%s\n' "$recipe"
+    awk '$3 ~ /^h1:/' "$scratch/fetched" | sort -u
+  } >"$scratch/inputs"
+  with=$go${level:++$level}_$(sha256sum <"$scratch/inputs" | cut -c1-8)
+  name=$version-${commit:+$commit-}$with
+}
+
+# keep NAME: puts the packed modules aside for the build of that name, or as
+# `fetched`. They are links, so that builds share what they have in common.
+# Of those that a choice looked at, a build keeps the ones that Go needed in
+# the end, which are unpacked in the work folder. The checksums that Go noted
+# beside them are left out, so that it checks each against go.sum again. The
+# digests come last: a folder without them was not completed, and a power cut
+# can leave the file empty.
+keep() {
+  unprivileged "set -e
+    cd $work/mod
+    rm -rf $modules/$1
+    cp -rl cache/download $modules/$1
+    find . -path ./cache -prune -o -type d -name '*@*' -prune -print |
+      sed 's|^\(.*\)@\(.*\)\$|\1/@v/\2.zip|' >$work/needed
+    cd $modules/$1
+    rm -rf sumdb
+    find . -type f '(' -name '*.ziphash' -o -name '*.tmp' ')' -delete
+    [ $1 = fetched ] ||
+      find . -type f '(' -name '*.zip' -o -name list ')' | grep -vxFf $work/needed | xargs -r rm -f
+    find . -type f -exec sha256sum {} + >$work/digests
+    mv $work/digests digests"
+}
+
+# served: true when there is a web server that starts on this processor.
+served() {
+  [ -e /etc/init.d/caddy ] && ! above caddy
+}
+
+# healthy VERSION: polls the service for up to a minute until it reports
+# that version: through the web server, or at its own socket while there is
+# none that starts. The request never leaves the container, so the
 # certificate is not verified; the root job proves what is served
 # (internal/apply).
 healthy() {
+  wanted="\"version\":\"$1\""
+  if served; then
+    set -- --insecure --connect-to '::127.0.0.1:' "https://$host/healthz"
+  else
+    set -- --unix-socket /run/visitor/visitor.sock http://localhost/healthz
+  fi
   end=$(($(date +%s) + 60))
   while [ "$(date +%s)" -lt "$end" ]; do
-    body=$(curl --fail --silent --max-time 5 --insecure \
-      --connect-to '::127.0.0.1:' "https://$host/healthz") || body=''
+    body=$(curl --fail --silent --max-time 5 "$@") || body=''
     case $body in
-    *"\"version\":\"$1\""*) return 0 ;;
+    *"$wanted"*) return 0 ;;
     esac
     sleep 2
   done
   return 1
 }
 
-# switch NAME: makes a release current with one rename, after a sync, so
-# that after a power cut the link points to a program, not an empty file.
-switch() {
-  sync
-  ln -sfn "$1" "$releases/current.new"
-  mv -Tf "$releases/current.new" "$releases/current"
+# works BUILD: true when that build, the one in use, does its work. For the
+# web server that is what the root job proves every hour: this program runs,
+# and serves the certificate and the policy in force, and the service.
+works() {
+  if [ "$program" = visitor ]; then
+    healthy "${1%-*}"
+    return
+  fi
+  verify && return 0
+  note "$reason"
+  return 1
 }
 
-# restart OLD NEW: restarts the service, and Caddy too when it is down or
-# the two Caddyfiles differ. The health check judges the restart.
+# switch BUILD: makes a build current with one rename, after a sync, so that
+# after a power cut the link points to a program, not an empty file.
+switch() {
+  sync
+  ln -sfn "$1" "$builds/current.new"
+  mv -Tf "$builds/current.new" "$builds/current"
+}
+
+# restart OLD NEW: restarts the program. With a release, the web server is
+# restarted too when it is down or the two Caddyfiles differ. The health
+# check judges the restart.
 restart() {
-  rc-service visitor restart 9>&- || true
-  if ! rc-service caddy status >/dev/null 2>&1 ||
-    ! cmp -s "$releases/$1/Caddyfile" "$releases/$2/Caddyfile"; then
-    rc-service caddy restart 9>&- || true
+  if [ "$program" = visitor ]; then
+    rc-service visitor restart 9>&- || true
+    if rc-service caddy status >/dev/null 2>&1 &&
+      cmp -s "$builds/$1/Caddyfile" "$builds/$2/Caddyfile"; then
+      return 0
+    fi
+  else
+    # These links never change. The second takes the place of the script of
+    # Alpine's package, which then leaves it alone.
+    ln -sfn "$builds/current/caddy" /usr/local/bin/caddy
+    ln -sfn "$builds/current/caddy.initd" /etc/init.d/caddy
+  fi
+  rc-service caddy restart 9>&- || true
+}
+
+# adopt: makes Alpine's web server, which serves until the first one is
+# built here, a build that this one can be rolled back to. It has no
+# validated FIPS module: once FIPS mode is required, nothing leads back to it.
+adopt() {
+  # As the root job reads it: the last line counts, a comment can follow, and
+  # only `off` is off.
+  fips=$(sed -n 's/^[[:space:]]*caddy_fips=//p' /etc/conf.d/caddy 2>/dev/null |
+    tail -n 1 | tr -d "\"'" | awk '{ print $1 }')
+  if [ "${fips:-off}" != off ]; then
+    running=
+    return 0
+  fi
+  [ -z "$running" ] && [ -x /usr/sbin/caddy ] && [ ! -L /etc/init.d/caddy ] || return 0
+  install -d -m 0755 "$builds/alpine"
+  ln -sfn /usr/sbin/caddy "$builds/alpine/caddy"
+  cp /etc/init.d/caddy "$builds/alpine/caddy.initd"
+  switch alpine
+  running=alpine
+}
+
+# release_alpine: removes Alpine's web server, once the build in use and the
+# one before it were both made here.
+release_alpine() {
+  case $running in
+  v*) apk info --quiet --installed caddy || return 0 ;;
+  *) return 0 ;;
+  esac
+  # The trusted certificates came with it, and the service reads them.
+  if apk add --quiet ca-certificates 9>&- && apk del --quiet caddy 9>&-; then
+    rm -rf "$builds/alpine"
+  else
+    note "Alpine's Caddy package could not be removed."
   fi
 }
 
-# refuse OUTPUT NOTE: deletes a release that is never switched in and ends
-# the run; OUTPUT is what the rejecting tool said.
-refuse() {
-  printf '%s\n' "$1"
-  rm -rf "${releases:?}/$name"
-  note "$2"
-  exit 1
-}
-
 # start: switches in $name and sets $passed if it passes its health check.
-# If not, it rolls back to $running (none for the first release) and
-# records the build as failed; it ends the run when the rollback fails
-# too. It is called as a command of its own, never as a condition, in
-# which the shell would go on after a switch that failed.
-# Until the verdict, $state/pending names both releases, and says whether
-# the new one has newer modules than its own ($mark): a run killed here
-# would otherwise leave an unverified release current, and if it does not
+# If not, it rolls back to $running (none for the first) and records the
+# build as failed; it ends the part when the rollback fails too. It is
+# called as a command of its own, never as a condition, in which the shell
+# would go on after a switch that failed.
+# Until the verdict, $pending names both builds, and says whether the new
+# one has newer modules than its own ($mark): a run killed here would
+# otherwise leave an unverified build current, and if the service does not
 # start, neither does the per-minute job (the same program), so no run
 # would follow. The next run that finds the file calls start again. switch
 # syncs, so the file is on disk before the link moves.
 start() {
   passed=
-  begin "Starting $target"
-  echo "$name ${running:--}${mark:+ $mark}" >"$state/pending"
+  begin "Starting $title"
+  case $program:$running in
+  caddy: | caddy:alpine) adopt ;;
+  esac
+  echo "$name ${running:--}${mark:+ $mark}" >"$pending"
   switch "$name"
   restart "${running:-$name}" "$name"
-  if healthy "${name%-*}"; then
-    rm -f "$state/pending"
-    note "$target is running."
-    # The release that ran before is kept. Of the others, a build of the
-    # running release again removes only that release's older builds: the
-    # release before it stays, for a rollback by hand.
-    for old in "$releases"/v*; do
+  if works "$name"; then
+    rm -f "$pending"
+    note "$title is running."
+    # The build that ran before is kept. Of the others, a new build of the
+    # same version removes only that version's: the version before it stays,
+    # for a rollback by hand.
+    for old in "$builds"/v*; do
       old=${old##*/}
       case $old in
       "$name" | "$running") ;;
-      "$target"-*) rm -rf "${releases:?}/$old" ;;
-      *) [ "$target" = "$running_tag" ] || rm -rf "${releases:?}/$old" ;;
+      "$version"-*) rm -rf "${builds:?}/$old" ;;
+      *) [ "$version" = "${running%%-*}" ] || rm -rf "${builds:?}/$old" ;;
       esac
     done
+    if [ "$program" = caddy ]; then
+      release_alpine
+    elif [ "$version" != "${running%%-*}" ] && [ -f "$state/failed.caddy" ]; then
+      # A release may bring what a web server that failed here lacked. A line
+      # without a cause is from an operator, who holds that build back.
+      sed -E -i '/^ *[^ ]+ +[^ ]+ +[^ ]/d' "$state/failed.caddy"
+    fi
     passed=1
     return 0
   fi
-  note "$target${mark:+ with newer modules} failed its health check."
+  note "$title${mark:+ with newer modules} failed its health check."
+  # The check of the build before it sets another reason.
+  why='It failed its health check.'
+  [ "$program" = visitor ] || why=$reason
   if [ -z "$running" ]; then
-    note 'No earlier release to restore.'
+    note 'No earlier build to restore.'
     # Its own modules, tried next, tell whether the newer ones were the
     # cause; without the record the next run would start them again.
-    [ -z "$mark" ] || echo "$target $with $mark" >>"$state/failed"
+    [ -z "$mark" ] || give_up "$with" "$why" "$mark"
+    # Only a web server for which FIPS mode is required has no build before
+    # it. Nothing shows that the mode is in force, so nothing may start it
+    # again.
+    if [ "$program" = caddy ]; then
+      rc-service caddy stop 9>&- || true
+      rm -f "$builds/current"
+      rm -rf "${builds:?}/$name"
+    fi
   else
-    begin "Rolling back to $running_tag"
+    before=$(title_of "$running")
+    begin "Rolling back to $before"
     switch "$running"
     restart "$name" "$running"
-    if ! healthy "${running%-*}"; then
-      # Both releases fail, so a system package is the cause, and there is
-      # no automatic rollback for that.
-      note "$running_tag also failed its health check."
-      note 'A system package is the likely cause.'
-      rm -rf "${releases:?}/$name"
-      rm -f "$state/pending"
+    if ! works "$running"; then
+      # Both builds fail, so something else is the cause, for which there
+      # is no automatic rollback.
+      note "$before also failed its health check."
+      [ "$program" = caddy ] || above visitor || note 'A system package is the likely cause.'
+      rm -rf "${builds:?}/$name"
+      rm -f "$pending"
       exit 1
     fi
-    # From now on only a higher tag, another Go version or other modules
-    # are tried.
-    echo "$target $with${mark:+ $mark}" >>"$state/failed"
-    note "Rolled back to $running_tag."
-    note "$target ($with) is marked as failed."
-    # The rollback worked, so the failed step is the new release's start.
-    step="Starting $target"
+    # From now on only a higher version, another Go version or other
+    # modules are tried.
+    give_up "$with" "$why" "$mark"
+    note "Rolled back to $before."
+    note "$title ($with) is marked as failed."
+    # The rollback worked, so the failed step is the new build's start.
+    step="Starting $title"
     # Removed only after the verdict, so that a run cut short before it
-    # leaves the release for the next run to start and judge.
-    rm -rf "${releases:?}/$name"
+    # leaves the build for the next run to start and judge.
+    rm -rf "${builds:?}/$name"
   fi
-  rm -f "$state/pending"
+  rm -f "$pending"
+}
+
+# finish_start: the verdict of a run that was cut short between switch and
+# verdict (see start). A truncated file, or one naming a build that a
+# rollback already removed, leaves nothing to verify. A build that does not
+# start on this processor gets no verdict: the one before it takes its place,
+# and is built again if it does not start either.
+finish_start() {
+  name=
+  running=
+  mark=
+  read -r name running mark <"$pending" || true
+  [ "$running" != - ] || running=
+  if [ -n "$name" ] && [ -d "$builds/$name" ]; then
+    version=${name%%-*}
+    with=${name##*-}
+    title=$(title_of "$name")
+    note "The last run ended before $title was verified."
+    if ! above "$program" "$name"; then
+      start
+      [ -n "$passed" ] || exit 1
+    elif [ -n "$running" ]; then
+      note "It needs a newer processor: back to $(title_of "$running")."
+      switch "$running"
+      restart "$name" "$running"
+      rm -rf "${builds:?}/$name"
+    fi
+  fi
+  rm -f "$pending"
+}
+
+# install_visitor: puts a release's files beside its program. $refused says
+# why it must not be switched in, and $reason what the rejecting tool said:
+# a configuration that the web server rejects, or a script that the shell
+# cannot parse, since the start never runs the update script, which would
+# first run the next night. A release from before the web server was built
+# here has no script for it, and leaves that file empty (see web_server).
+install_visitor() {
+  ours caddy/Caddyfile Caddyfile 0644
+  ours openrc/caddy caddy.initd 0755 2>/dev/null || true
+  ours openrc/visitor visitor.initd 0755
+  ours openrc/visitor.logrotate visitor.logrotate 0644
+  ours update/visitor-update visitor-update 0755
+  for script in visitor-update visitor.initd caddy.initd; do
+    reason=$(sh -n "$builds/$name/$script" 2>&1) || {
+      refused="Script $script of $title has a syntax error."
+      return 0
+    }
+  done
+  # Without network, this is the file that the web server ran with. One that
+  # does not start here cannot read it: its next build is tested with it.
+  [ -z "$offline" ] && served || return 0
+  as_caddy "GODEBUG=fips140=off caddy validate --config $builds/$name/Caddyfile --adapter caddyfile" ||
+    refused="Web server configuration of $title is invalid."
+}
+
+# install_caddy: puts a web server's files beside its program, and refuses
+# one that would not serve what is in force.
+install_caddy() {
+  take src/main.go 0644
+  take src/held 0644
+  install -m 0755 "$script" "$builds/$name/caddy.initd"
+  as_caddy "$builds/$name/caddy version" || true
+  if ! grep -qxF "github.com/caddyserver/caddy/v2 $reason" "$builds/$name/inputs"; then
+    refused="The program does not report the version of $title."
+  elif ! verify "$builds/$name/caddy"; then
+    refused=$reason
+  fi
+}
+
+# passed_over STEP: goes on to the next choice, after this one failed at
+# STEP. If a search found it, the newest modules are recorded as well: the
+# next run would only find the same again.
+passed_over() {
+  tried=$1
+  behind=3
+  [ "$choice" != compatible ] || give_up "$uncompiled" 'It does not compile.' source
+}
+
+# renew: builds and starts $version again if anything that decides its build
+# changed, or for the first time: with the newest modules, and if these do
+# not work, with the next that do. $line is the compiler's command line, and
+# $recipe all that decides a build besides the modules.
+renew() {
+  if [ -n "$offline" ]; then
+    choices=kept
+  elif [ "$version" != "${running%%-*}" ]; then
+    choices='newest compatible own'
+  elif failed_before "$version" "${running##*-}" ||
+    [ "$(awk '$3 !~ /^h1:/' "$builds/$running/inputs" 2>/dev/null)" != "$recipe" ]; then
+    # Built again for another compiler or processor level, or because the
+    # build in use is itself recorded as failed: the first of an installation
+    # had none to go back to. The version's own modules can be much older
+    # than those in use.
+    choices='newest compatible kept own'
+  else
+    # Only its modules can be out of date. A build that works is replaced by
+    # one with newer modules, never by one with older ones. If a kept module
+    # is damaged, the same choice fetches it again.
+    begin 'Checking for newer modules'
+    choices='newest compatible'
+    if [ -n "$whole$check" ] && unchanged; then
+      choices=
+    fi
+  fi
+  if [ -n "$choices" ] && [ -n "$check" ] && [ "$program" = caddy ]; then
+    # The rest would take minutes. Whether newer modules work, only an
+    # update finds out.
+    if [ "$choices" = 'newest compatible' ]; then
+      say "Newer modules available: $title."
+    else
+      announce
+    fi
+    return 0
+  fi
+
+  if [ -n "$choices" ]; then
+    begin 'Preparing the build'
+    # A build that fills the disk keeps the service from saving a visit.
+    free=$(df -Pm "$home" | awk 'NR == 2 { print $4 }')
+    if [ "$free" -lt "$need" ]; then
+      note "$title needs $need MB of disk space: $free MB free."
+      # What was fetched for it takes some of that.
+      arrived=all
+      exit 1
+    fi
+    if [ "$program" = visitor ]; then
+      # Not unpacked in a pipe, where a truncated archive would look
+      # complete.
+      git -C "$repo" archive -o "$scratch/source.tar" "$commit"
+      unprivileged "tar -x -C $work/src" <"$scratch/source.tar"
+      rm -f "$scratch/source.tar"
+    fi
+  fi
+  # The step at which a build failed in this run.
+  tried=
+  # What Caddy does not compile with: its newest modules.
+  uncompiled=
+  cp "$builds/$running/inputs" "$scratch/known" 2>/dev/null || : >"$scratch/known"
+  for choice in $choices; do
+    [ "$choice" != compatible ] || [ -n "$uncompiled" ] || continue
+    # Newer modules than the version's own can be what does not work.
+    mark=modules
+    if [ "$choice" = own ] || [ -n "$offline" ]; then
+      mark=
+    fi
+    resolved=0
+    resolve "$choice" || resolved=$?
+    if [ "$resolved" != 0 ]; then
+      case $choice:$resolved in
+      newest:*) note "The newest modules$of could not be fetched." ;;
+      # No set of modules compiles.
+      compatible:3) passed_over "$step" ;;
+      # Cut off: the next run goes on with what arrived.
+      compatible:*) tried=$step arrived=some ;;
+      *) exit 1 ;;
+      esac
+      behind=3
+      continue
+    fi
+    # With no build in use, one that failed before is better than none.
+    if [ -n "$running" ] && failed_before "$version" "$with"; then
+      # If the newest modules that failed are its own, the version failed.
+      [ "$choice" != own ] || [ -n "$check" ] ||
+        sed -i "s/^\($version $with\) [a-z][a-z]*/\1/" "$record"
+      note "$title ($with) failed before: skipped.${cause:+ $cause}"
+      # A search that found it did what it is for: no step failed.
+      [ "$choice" != compatible ] || tried=
+      passed_over "$tried"
+      continue
+    fi
+    if [ "$name" = "$running" ]; then
+      # Nothing newer works. What was found out about that is kept, and what
+      # was missing or damaged of its modules.
+      [ "$program" = visitor ] || take src/held 0644
+      [ -n "$check" ] || keep "$name"
+      tried=
+      break
+    fi
+    if [ -n "$check" ]; then
+      announce "$with"
+      return 0
+    fi
+    # The modules that changed are named when a build takes them, not every
+    # night after it. One of them is older if its newest release was
+    # retracted.
+    if [ -n "$mark" ] && [ -s "$scratch/known" ]; then
+      awk '$3 ~ /^h1:/' "$scratch/inputs" | grep -vxFf "$scratch/known" |
+        while read -r module release _; do
+          say "Module: $module $release"
+        done
+      cat "$scratch/inputs" >>"$scratch/known"
+    fi
+    keep "$name"
+
+    begin "Building $title"
+    say "Build: $name"
+    began=$(wc -c <"$state/log")
+    # The time of a search is part of the build's.
+    [ -n "$uncompiled" ] || started=$(date +%s)
+    if ! compile; then
+      # Only an error at a line of the source comes back with the same
+      # modules.
+      if tail -c "+$((began + 1))" "$state/log" | grep -q '\.go:[0-9][0-9]*:[0-9][0-9]*: '; then
+        [ "$choice" != newest ] || note "$title does not build with the newest modules."
+        if [ "$program:$choice" = caddy:newest ]; then
+          tried=$step
+          uncompiled=$with
+          continue
+        fi
+        give_up "$with" 'It does not compile.' "${mark:+source}"
+      else
+        note "The build of $title stopped: check memory and disk space."
+      fi
+      [ -n "$mark" ] || exit 1
+      tried=$step
+      behind=3
+      continue
+    fi
+    note "Built $title in $(($(date +%s) - started)) seconds."
+
+    begin "Installing $title"
+    rm -rf "${builds:?}/$name"
+    install -d -m 0755 "$builds/$name"
+    take "out/$program" 0755
+    take src/go.mod 0644
+    take src/go.sum 0644
+    cp "$scratch/inputs" "$builds/$name/inputs"
+    refused=
+    "install_$program"
+    if [ -n "$refused" ]; then
+      [ "$reason" = "$refused" ] || printf '%s\n' "$reason"
+      rm -rf "${builds:?}/$name"
+      note "$refused"
+      # The files of a release are the same with any modules.
+      [ "$program" = caddy ] && [ -z "$offline" ] || exit 1
+      # An installed certificate that cannot be used, for example, is no
+      # fault of the new program.
+      if served && ! rc-service caddy checkconfig 9>&-; then
+        note 'The web server in use rejects its configuration, too.'
+        exit 1
+      fi
+      give_up "$with" "$refused" "$mark"
+      [ -n "$mark" ] || exit 1
+      passed_over "$step"
+      continue
+    fi
+    start
+    if [ -n "$passed" ]; then
+      held_back "$name"
+      return 0
+    fi
+    passed_over "$step"
+  done
+  if [ -n "$tried" ]; then
+    step=$tried
+    exit 1
+  fi
+
+  begin "Checking the $what"
+  if ! works "$running"; then
+    note "$(title_of "$running") failed its health check."
+    exit 1
+  fi
+  note "No newer $newer. $(title_of "$running") is running."
+  held_back "$running"
+}
+
+# announce [BUILT WITH]: what a check says instead of building.
+announce() {
+  if [ "$version" = "${running%%-*}" ]; then
+    say "Rebuild available: $title${1:+ with $1}."
+  else
+    say "Update available: $title."
+  fi
+  : >"$scratch/available"
+}
+
+# held_back BUILD: names the modules that a web server does not have at
+# their newest release, since it does not compile or work with that.
+held_back() {
+  [ -f "$builds/$1/held" ] || return 0
+  sed 's|github\.com/||' "$builds/$1/held" | while read -r _ _ _ module newest release; do
+    [ "$newest" = retracted ] || note "Held back: $module $release (newest $newest)"
+  done
+}
+
+# fetch_repository: updates root's copy of the repository. The fetch never
+# forces: main only moves forward and a tag never moves, so a repository
+# that breaks either rule stops the part here. Over SSH it uses only the
+# deploy key and a known host key; it never prompts.
+fetch_repository() {
+  begin 'Fetching the repository'
+  url=https://github.com/agentoranger/belvedere.git
+  if [ -f /etc/visitor/repository ]; then
+    url=$(cat /etc/visitor/repository)
+    chmod 0600 /etc/visitor/repository
+  fi
+  # The copy is a cache; a broken one (a run cut short while making it) is
+  # made again.
+  if ! git --git-dir="$repo" rev-parse --git-dir >/dev/null 2>&1; then
+    rm -rf "$repo"
+    git init --quiet --bare "$repo"
+  fi
+  # Only root reads the copy, which can be a private repository's whole
+  # source, and the address, which can contain a password even if this run
+  # refuses it. Every run closes both, including those an earlier release
+  # left readable.
+  chmod 0700 "$repo"
+  # A killed fetch leaves lock files that fail every later fetch. Only this
+  # run writes to the copy (the lock above, no background housekeeping), so
+  # any lock file found here is stale.
+  find "$repo" -name '*.lock' -type f -delete
+  if [ -f /etc/visitor/deploy_key ]; then
+    GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \
+    -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+    export GIT_SSH_COMMAND
+  fi
+  scheme=${url%%://*}
+  authority=${url#*://}
+  # Without a scheme, as in git@host:path, an address cannot hold a password.
+  case ${scheme#"$url"}/${authority%%/*} in
+  # git names the address in what it says, and over HTTP gives it to another
+  # program on a command line that every user here can read. A user name over
+  # HTTP can itself be a token.
+  http/*@* | https/*@* | ?*/*:*@*)
+    note 'The repository address has credentials: use a deploy key.'
+    exit 1
+    ;;
+  esac
+  # A stalled connection times out within a minute, since the per-minute
+  # job waits for this run's lock. gc.auto and maintenance.auto stop
+  # background housekeeping that would outlive the run holding lock files
+  # of its own.
+  GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+    -c gc.auto=0 -c maintenance.auto=false -C "$repo" fetch --no-tags "$url" \
+    'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 9>&-
+}
+
+# service: the part of the service. Its version is the highest tag on main
+# above the running release that has not failed here, or else the running
+# one. A tag off main is not a release, whoever pushed it.
+service() {
+  installed=${running%%-*}
+  versions=
+  if [ -z "$offline" ]; then
+    fetch_repository
+    # On a line of its own, a failing git stops the part; in the loop's word
+    # list it would be ignored and read as no newer release.
+    versions=$(git -C "$repo" tag --list 'v*' --merged refs/heads/main)
+  fi
+  begin 'Selecting the release'
+  say "Installed: ${running:-none}"
+  prepare
+  version=
+  for tag in $(printf '%s\n' "$versions" "$installed" |
+    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
+    if [ "$tag" = "$installed" ] || ! failed_before "$tag"; then
+      version=$tag
+      break
+    fi
+    note "$tag failed previously and is skipped.${cause:+ $cause}"
+    behind=3
+  done
+  if [ -z "$version" ]; then
+    note 'No release found in the repository.'
+    exit 1
+  fi
+  title=$version
+  commit=$(git -C "$repo" rev-parse --short=12 "$version^{commit}")
+  line="go build -trimpath -pgo=off -ldflags '-s -w -X main.version=$version -X main.commit=$commit' \
+-o ../out/visitor $package"
+  recipe="$compiler
+$settings $line"
+  renew
+}
+
+# web_server: the part of the web server. The running release brings its
+# service script, chooses its version and judges it, so with a release that
+# does not, Alpine's web server stays.
+web_server() {
+  if unsettled; then
+    note 'A web server change is unconfirmed: the web server stays.'
+    behind=3
+    return 0
+  fi
+  script=/usr/local/lib/visitor/current/caddy.initd
+  [ -s "$script" ] || return 0
+
+  begin 'Selecting the web server'
+  case $running in
+  v*)
+    version=${running%%-*}
+    say "Installed: $running"
+    ;;
+  *)
+    as_caddy 'caddy version' || reason=
+    version=$(echo "$reason" | cut -d' ' -f1 | tr -cd 'v0-9.')
+    say "Installed: ${version:-none} from Alpine's package"
+    ;;
+  esac
+  # What it serves is tested with the service behind it.
+  if [ -z "$offline" ] && ! curl --fail --silent --output /dev/null --max-time 5 \
+    --unix-socket /run/visitor/visitor.sock http://localhost/healthz; then
+    note 'The service does not answer, so no web server is tested.'
+    exit 1
+  fi
+  prepare
+  if [ -z "$offline" ]; then
+    begin 'Fetching the releases of Caddy'
+    # What visitor-build answers is read as a text, and its last line only
+    # as a version.
+    builder "/usr/local/bin/visitor caddy release $version" >"$scratch/release"
+    sed '$d' "$scratch/release" | while read -r line; do
+      note "$line"
+    done
+    ! grep -q ' is skipped\.' "$scratch/release" || behind=3
+    version=$(tail -n 1 "$scratch/release")
+    expr "$version" : 'v2\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null
+  fi
+  title="Caddy $version"
+  begin 'Selecting the FIPS module'
+  if ! module=$(/usr/local/bin/visitor system module "$(go env GOROOT)" 2>&1); then
+    note "Failed to select the FIPS module: ${module#visitor system: }."
+    exit 1
+  fi
+  settings="$settings GOFIPS140=$module"
+  line="go build $tags -trimpath -pgo=off -ldflags '-s -w' -o ../out/caddy $package"
+  recipe="$compiler
+$settings $line
+caddy.initd $(sha256sum <"$script" | cut -d' ' -f1)"
+  renew
 }
 
 # The health check's host name: the one root's per-minute job writes when
@@ -352,25 +1259,40 @@ if [ -z "$check" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor
   note 'System task added to the root crontab.'
 fi
 
-# Finish the verdict of a run cut short between switch and verdict (see
-# start), and go on only if the release passes. A check leaves it to the
-# next run. A truncated file, or one naming a release a rollback already
-# removed, leaves nothing to verify.
-if [ -z "$check" ] && [ -f "$state/pending" ]; then
-  name=
-  running=
-  mark=
-  read -r name running mark <"$state/pending" || true
-  [ "$running" != - ] || running=
-  if [ -n "$name" ] && [ -d "$releases/$name" ]; then
-    target=${name%%-*}
-    running_tag=${running%%-*}
-    with=${name##*-}
-    note "The last run ended before $target was verified."
-    start
-    [ -n "$passed" ] || exit 1
+# A run cut short between a switch and its verdict is finished first, and
+# this one goes on only if that build passes. A check leaves it to the next
+# run.
+step=
+if [ -z "$check" ]; then
+  # Release 0.30 kept the modules of its build where nothing looks for them
+  # now, and left in /tmp what Go had written of a build that was killed.
+  about visitor
+  if unprivileged "[ -e $home/mod ]"; then
+    empty
+    unprivileged "chmod -R u+w $home/mod; mkdir -p $modules $work && mv $home/mod $work; rm -rf /tmp/go-build*"
+    [ -z "$running" ] || keep "$running" || true
+    empty
   fi
-  rm -f "$state/pending"
+
+  if [ -f "$state/pending" ]; then
+    part visitor finish_start
+  fi
+  if [ -f "$state/pending.caddy" ]; then
+    part caddy finish_start
+  fi
+  [ -z "$broken" ] || exit 1
+
+  # A program that does not start on this processor comes before everything
+  # newer: the kiosk is back sooner, and what is newer has a build to go
+  # back to.
+  offline=1
+  if above visitor; then
+    part visitor service
+  fi
+  if above caddy; then
+    part caddy web_server
+  fi
+  offline=
 fi
 
 # A check only simulates the upgrade; the daily start upgrades nothing.
@@ -380,324 +1302,35 @@ if [ -n "$mode" ]; then
   # A package's script may restart a service, which must not inherit the
   # lock.
   apk upgrade --available ${check:+--simulate} 9>&-
-  # Caddy runs the program it started with until it restarts, and the kernel
-  # names that program's file deleted once an upgrade replaced it: by this
-  # run, or by one that failed after replacing it, which a comparison within
-  # one run would miss. Restart now: if a later step stopped the run, the old
-  # program would keep serving.
-  if [ -z "$check" ] && caddy_pid=$(pidof -s caddy) && caddy_exe=$(readlink "/proc/$caddy_pid/exe") &&
-    [ "$caddy_exe" != /usr/sbin/caddy ]; then
+  # Alpine's Caddy runs the program it started with until it restarts, and
+  # the kernel names that program's file deleted once an upgrade replaced
+  # it: by this run, or by one that failed after replacing it, which a
+  # comparison within one run would miss. Restart now: if a later step
+  # stopped the run, the old program would keep serving.
+  if [ -z "$check" ] && caddy_pid=$(pidof -s caddy) &&
+    readlink "/proc/$caddy_pid/exe" | grep -q ' (deleted)$'; then
     if rc-service caddy restart 9>&-; then
       note 'Web server upgraded and restarted.'
     else
       note 'Web server upgraded. Its restart failed.'
     fi
   fi
-fi
-# What a build takes besides the tag and the modules: Go version and
-# processor level.
-go=$(go env GOVERSION)
-level=$(processor_level)
-[ -z "$level" ] || go=$go+$level
 
-# The fetch never forces: main only moves forward and a tag never moves, so
-# a repository that breaks either rule stops the run here. Over SSH it uses
-# only the deploy key and a known host key; it never prompts.
-begin 'Fetching the repository'
-# The copy is a cache; a broken one (a run cut short while making it) is
-# made again.
-if ! git --git-dir="$repo" rev-parse --git-dir >/dev/null 2>&1; then
-  rm -rf "$repo"
-  git init --quiet --bare "$repo"
-fi
-# Only root reads the copy, which can be a private repository's whole
-# source, and the address, which can contain a password even if this run
-# refuses it. Every run closes both, including those an earlier release
-# left readable.
-chmod 0700 "$repo"
-[ ! -f /etc/visitor/repository ] || chmod 0600 /etc/visitor/repository
-# A killed fetch leaves lock files that fail every later fetch. Only this
-# run writes to the copy (the lock above, no background housekeeping), so
-# any lock file found here is stale.
-find "$repo" -name '*.lock' -type f -delete
-if [ -f /etc/visitor/deploy_key ]; then
-  GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
--o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \
-  -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
-  export GIT_SSH_COMMAND
-fi
-fetched=0
-scheme=${url%%://*}
-authority=${url#*://}
-# Without a scheme, as in git@host:path, an address cannot hold a password.
-case ${scheme#"$url"}/${authority%%/*} in
-# git names the address in what it says, and over HTTP gives it to another
-# program on a command line that every user here can read. A user name over
-# HTTP can itself be a token.
-http/*@* | https/*@* | ?*/*:*@*)
-  note 'The repository address has credentials: use a deploy key.'
-  fetched=1
-  ;;
-*)
-  # A stalled connection times out within a minute, since the per-minute
-  # job waits for this run's lock. gc.auto and maintenance.auto stop
-  # background housekeeping that would outlive the run holding lock files
-  # of its own.
-  GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-    -c gc.auto=0 -c maintenance.auto=false -C "$repo" fetch --no-tags "$url" \
-    'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 9>&- || fetched=$?
-  ;;
-esac
-# A failed fetch stops every run but the daily start, which rebuilds from a
-# commit the copy already holds and is all that can bring back a kiosk
-# whose release does not start on its new host. It still ends as failed,
-# so the alert for an unreachable repository stays raised.
-unfetched=
-if [ "$fetched" != 0 ]; then
-  [ -z "$mode" ] || exit 1
-  git -C "$repo" rev-parse --quiet --verify refs/heads/main >/dev/null || exit 1
-  note 'The repository could not be fetched.'
-  unfetched=1
+  # The service goes first: it brings all that builds and judges the web
+  # server.
+  step=
+  part visitor service
+  part caddy web_server
 fi
 
-# The target: the highest tag on main above the running release that has
-# not failed here. A tag off main is not a release, whoever pushed it.
-begin 'Selecting the release'
-running=
-if [ -L "$releases/current" ]; then
-  running=$(basename "$(readlink "$releases/current")")
+# A build that failed and is skipped keeps the run failed, and so its alert
+# raised, until a newer one runs; so do newest modules that could not be
+# fetched. The daily start looked for nothing newer, so an alert that an
+# earlier run raised stands. A check raises no alert.
+if [ -z "$mode" ] && grep -qx update_failed "$state/status" 2>/dev/null; then
+  alert=1
 fi
-running_tag=${running%%-*}
-skipped=
-target=
-# On a line of its own, a failing git stops the run; in the loop's word
-# list it would be ignored and read as no newer release.
-tags=$(git -C "$repo" tag --list 'v*' --merged refs/heads/main)
-for tag in $(printf '%s\n' "$tags" |
-  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
-  higher "$tag" "$running_tag" || break
-  if failed_before "$tag"; then
-    note "$tag failed previously and is skipped."
-    skipped=1
-    continue
-  fi
-  # The daily start installs nothing newer, but has looked at the tags
-  # above so that the alert for a failed newest release stays raised.
-  [ -n "$mode" ] || break
-  target=$tag
-  break
-done
-# With no newer release the running one is the subject: it is built again
-# when its Go version (a changed standard library), its processor level or
-# its modules are no longer the newest.
-subject=${target:-$running_tag}
-if [ -z "$subject" ]; then
-  note 'No release found in the repository.'
-  exit 1
-fi
-say "Installed: ${running:-none}"
-
-begin 'Preparing the build'
-# A clean export for visitor-build, which cannot reach the service's files.
-# Not unpacked in a pipe, where a truncated archive would look complete.
-commit=$(git -C "$repo" rev-parse --short=12 "$subject^{commit}")
-rm -rf "$work"
-install -d -o visitor-build -g visitor-build -m 0700 "$work" "$work/src" "$work/out" \
-  "$work/home/.config/go/telemetry" "$mods"
-# Go's local telemetry counters are turned off.
-echo off >"$work/home/.config/go/telemetry/mode"
-# The address of the proxy can contain a password, so it reaches Go in a
-# file of the build user's, not on a command line. An empty file names
-# none, and Go would then ask nobody.
-proxy=
-if [ -f /etc/visitor/goproxy ]; then
-  chmod 0600 /etc/visitor/goproxy
-  proxy=$(head -n 1 /etc/visitor/goproxy | tr -d '[:space:]')
-fi
-printf 'GOPROXY=%s\n' "${proxy:-https://proxy.golang.org}" >"$work/home/.config/go/env"
-chmod 0600 "$work/home/.config/go/env"
-chown -R visitor-build:visitor-build "$work"
-git -C "$repo" archive -o "$work/src.tar" "$subject"
-su -s /bin/sh visitor-build -c "tar -x -C $work/src -f $work/src.tar"
-rm -f "$work/src.tar"
-# The daily start builds the running release again as it is: with the
-# module versions it was built from, which its folder keeps.
-if [ -z "$mode" ] && [ -f "$releases/$running/go.sum" ]; then
-  install -o visitor-build -g visitor-build -m 0644 \
-    "$releases/$running/go.mod" "$releases/$running/go.sum" "$work/src/"
-fi
-
-# builder COMMAND: runs a Go command on the export as visitor-build, with
-# nothing of root's environment and at the lowest priority, so the service
-# and Caddy keep answering the lobby first. GOTOOLCHAIN=local means Go
-# never downloads a toolchain; GOVCS means it never runs git against a
-# module's own repository, whatever the proxy's address allows (Go's
-# `direct`); and with cgo off a build runs no code from the modules it
-# compiles. None of it inherits the lock (9>&-): the watcher of BusyBox
-# timeout outlives its command by up to a second, and the root job leaves
-# a request it finds under a held lock to the next minute.
-builder() {
-  su -s /bin/sh visitor-build -c "cd $work/src && exec nice -n 19 env -i HOME=$work/home PATH=/usr/bin:/bin \
-    CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod GOVCS='*:off' GOCACHE=$work/cache GOPATH=$work/go \
-    GOMODCACHE=$mods ${level:+GOAMD64=$level} $1" 9>&-
-}
-# fetch COMMAND: runs a Go command that downloads modules, for five minutes
-# at most. What it said is shown only when it fails: its last lines,
-# without the downloads, and without the user name and password that the
-# proxy's address can contain, which the service must not read.
-fetch() {
-  builder "timeout 300 $1" >"$work/fetch" 2>&1 && return 0
-  grep -v '^go: downloading ' "$work/fetch" | sed 's|://[^/@ ]*@|://|g' | tail -n 5 | cut -c1-200
-  return 1
-}
-# modules: a digest of the export's go.mod, which names every module
-# version a build takes.
-modules() {
-  sha256sum <"$work/src/go.mod" | cut -c1-8
-}
-
-# The release's own modules, and the newest: `go get -u` brings go.mod to
-# the newest release of every module the service is built from, and Go's
-# checksum database vouches for each one go.sum does not know. A proxy
-# that cannot be reached, or a module that needs a newer Go than this
-# one, leaves the release's own. The daily start asks for nothing newer:
-# its service is down, and the release it builds again ran.
-own=${go}_$(modules)
-cp "$work/src/go.mod" "$work/src/go.sum" "$work/"
-newest=
-unresolved=
-if [ -n "$mode" ]; then
-  begin 'Fetching the newest modules'
-  if fetch 'go get -u ./cmd/visitor'; then
-    newest=${go}_$(modules)
-  else
-    note 'The newest modules could not be fetched.'
-    unresolved=1
-  fi
-fi
-
-# What to build, and with what, the first that works. A release to install,
-# or one to build again for another Go version or processor level, falls
-# back on its own modules. One that only has newer modules to take is built
-# with them or left as it is, never built back to its own, unless the
-# running build is itself recorded as failed: a first installation's, which
-# had no release to go back to.
-have=${running##*-}
-candidates=
-if [ -n "$target" ] || [ "${have%%_*}" != "$go" ] || failed_before "$subject" "$have"; then
-  candidates=$own
-  [ -z "$newest" ] || [ "$newest" = "$own" ] || candidates="$newest $own"
-elif [ -n "$newest" ] && [ "$have" != "$newest" ]; then
-  candidates=$newest
-fi
-target=
-tried=
-for with in $candidates; do
-  if failed_before "$subject" "$with"; then
-    note "$subject ($with) failed before: skipped."
-    skipped=1
-  else
-    target=$subject
-    tried="${tried:+$tried }$with"
-  fi
-done
-# The newer modules are named when a build takes them, not every night
-# after it.
-if [ -n "$newest" ] && [ "${tried%% *}" = "$newest" ]; then
-  sed -n 's/^go: upgraded \([^ ]*\) [^ ]* => \(.*\)$/Newer module: \1 \2/p' "$work/fetch" | cut -c1-60 |
-    while read -r line; do
-      say "$line"
-    done
-fi
-
-if [ -z "$target" ]; then
-  begin 'Checking the service'
-  if ! healthy "${running%-*}"; then
-    note "$running_tag failed its health check."
-    exit 1
-  fi
-  note "No newer release. $running_tag is running."
-elif [ -n "$check" ]; then
-  if [ "$target" = "$running_tag" ]; then
-    say "Rebuild available: $target with ${tried%% *}."
-  else
-    say "Update available: $target."
-  fi
-  say 'Select Update now to install it.'
-else
-  built=
-  for with in $tried; do
-    name=$target-$commit-$with
-    mark=modules
-    [ "$with" != "$own" ] || mark=
-    if [ "$with" != "$newest" ]; then
-      # Not what the search left in the export: the release's own go.mod
-      # again, and the modules it names.
-      install -o visitor-build -g visitor-build -m 0644 "$work/go.mod" "$work/go.sum" "$work/src/"
-      begin "Fetching the modules of $target"
-      fetch 'go list -deps ./cmd/visitor'
-    fi
-    # No download during the compile (GOPROXY=off turns one into an error):
-    # what is built is what was fetched and verified.
-    begin "Building $target"
-    say "Build: $name"
-    started=$(date +%s)
-    if ! builder "GOPROXY=off go build -v -trimpath \
-      -ldflags '-s -w -X main.version=$target -X main.commit=$commit' -o $work/out/visitor ./cmd/visitor"; then
-      # A release that does not build with its own modules stops the run.
-      [ -n "$mark" ] || exit 1
-      note "$target does not build with the newest modules."
-      skipped=1
-      continue
-    fi
-    note "Built $target in $(($(date +%s) - started)) seconds."
-
-    begin "Installing $target"
-    rm -rf "${releases:?}/$name"
-    install -d -m 0755 "$releases/$name"
-    install -m 0755 "$work/out/visitor" "$releases/$name/visitor"
-    install -m 0644 "$work/src/go.mod" "$work/src/go.sum" "$releases/$name/"
-    install -m 0644 "$work/src/deploy/caddy/Caddyfile" "$releases/$name/Caddyfile"
-    install -m 0755 "$work/src/deploy/openrc/visitor" "$releases/$name/visitor.initd"
-    install -m 0644 "$work/src/deploy/openrc/visitor.logrotate" "$releases/$name/visitor.logrotate"
-    install -m 0755 "$work/src/deploy/update/visitor-update" "$releases/$name/visitor-update"
-    # A release whose configuration Caddy rejects is never switched in.
-    refusal=$(su -s /bin/sh caddy -c \
-      "caddy validate --config $releases/$name/Caddyfile --adapter caddyfile" 2>&1) ||
-      refuse "$refusal" "Web server configuration of $target is invalid."
-    # Nor one with a script the shell cannot parse: the start below never
-    # runs the update script, which would first run the next night.
-    for script in visitor-update visitor.initd; do
-      refusal=$(sh -n "$releases/$name/$script" 2>&1) ||
-        refuse "$refusal" "Script $script of $target has a syntax error."
-    done
-
-    start
-    if [ -n "$passed" ]; then
-      built=1
-      break
-    fi
-    skipped=1
-  done
-  [ -n "$built" ] || exit 1
-  # The module folder is made again from the old one, with what this build
-  # took and nothing else: the daily start builds the running release from
-  # it without a proxy, and versions no build takes any more do not pile
-  # up. The old one goes with the work folder. The release runs by now, so
-  # a failure here only costs a later run its downloads.
-  mv "$mods" "$work/old"
-  install -d -o visitor-build -g visitor-build -m 0700 "$mods"
-  builder "GOPROXY=file://$work/old/cache/download go list -deps ./cmd/visitor" >/dev/null 2>&1 || true
-fi
-
-# A skipped failed release keeps the run failed, and so its alert raised,
-# until a higher release runs; so do newest modules that failed or could
-# not be fetched, until they can be taken: the alert means that the newest
-# code is not the code being served. The daily start searched for nothing
-# newer, so an alert that an earlier run raised stands. A check that got
-# here raises no alert.
-step=
-stands=
-[ -n "$mode" ] || ! grep -qx update_failed "$state/status" 2>/dev/null || stands=1
-failed=$skipped$unfetched$unresolved$stands
-[ -z "$check" ] || failed=
+[ ! -e "$scratch/available" ] || say 'Select Update now to install it.'
+failed=$alert
+[ -z "$check" ] || failed=$broken
+[ -z "$broken" ] || exit 1

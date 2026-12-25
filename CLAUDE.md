@@ -1,6 +1,6 @@
 # Belvedere
 
-Belvedere is a visitor check-in kiosk: one static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log.
+Belvedere is a visitor check-in kiosk: one static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The kiosk builds both programs itself.
 
 ## Documents
 

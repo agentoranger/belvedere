@@ -116,11 +116,13 @@ EOF
 apk update --quiet
 
 # Go and git build each release; the SSH and SMB clients carry backups;
-# curl and openssl serve the update run's checks; tzdata gives the site's
-# time zone.
+# curl, openssl and the trusted certificates serve the update run's checks;
+# tzdata gives the site's time zone. Alpine's Caddy serves until the update
+# run has built one, which later removes the package.
 missing=
-for package in caddy go git openssh-client-default openssh-keygen samba-client \
-  curl openssl logrotate tzdata; do
+for package in go git openssh-client-default openssh-keygen samba-client \
+  ca-certificates curl openssl logrotate tzdata caddy; do
+  [ "$package" != caddy ] || [ ! -x /usr/local/bin/caddy ] || continue
   apk info --quiet --installed "$package" || missing="$missing $package"
 done
 if [ -n "$missing" ]; then
@@ -298,8 +300,8 @@ if [ -f /run/visitor-provision-visitor ] || [ -f /run/visitor-provision-caddy ];
   chmod 0600 /run/visitor-update.lock
   waited=0
   until flock -n 9; do
-    [ "$waited" -lt 300 ] ||
-      die 'an update run or a web server change was in progress for five minutes, so the services were not restarted: run this script again when it has ended'
+    [ "$waited" -lt 600 ] ||
+      die 'an update run or a web server change was in progress for ten minutes, so the services were not restarted: run this script again when it has ended'
     waited=$((waited + 2))
     sleep 2
   done
@@ -314,19 +316,28 @@ if [ -f /run/visitor-provision-visitor ] || [ -f /run/visitor-provision-caddy ];
   exec 9>&-
 fi
 
-# The update run fetches, builds, starts and checks the newest release. The
-# first run uses the copy beside this script: no release exists yet.
+# The update run fetches, builds, starts and checks the newest release and
+# the web server. The first run uses the copy beside this script: no release
+# exists yet.
 update=$releases/current/visitor-update
-[ -x "$update" ] || update=$here/../update/visitor-update
+if [ ! -x "$update" ]; then
+  update=$here/../update/visitor-update
+  echo 'provision: the first update run builds the service, then the web server, which takes several minutes'
+fi
 ran=0
 sh "$update" --now || ran=$?
 if [ "$ran" = 75 ]; then
   # It gave up waiting for another run or a web server change, and did
   # nothing.
-  die 'another update run or a web server change was in progress for five minutes, so the update run did not start: run this script again when it has ended'
+  die 'another update run or a web server change was in progress for ten minutes, so the update run did not start: run this script again when it has ended'
 elif [ "$ran" != 0 ]; then
   tail -n 30 /var/log/visitor-update.log >&2
-  die 'the update run failed: /var/log/visitor-update.log ends as above'
+  # One part of a run can fail and the kiosk serve all the same.
+  host=$(head -n 1 /etc/visitor/web/host 2>/dev/null | tr -cd 'A-Za-z0-9.-')
+  curl --fail --silent --insecure --output /dev/null --max-time 5 \
+    --connect-to '::127.0.0.1:' "https://${host:-localhost}/healthz" ||
+    die 'the update run failed: /var/log/visitor-update.log ends as above'
+  echo 'provision: the update run failed, as above, but the kiosk serves: the next update run tries again' >&2
 fi
 
 enabled crond

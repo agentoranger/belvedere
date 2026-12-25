@@ -8,7 +8,7 @@ Self-hosted guest management.<br>
 
 Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the Agreement, and checks out with two taps. Staff search, export and manage visits in a browser. Optionally, Belvedere notifies the person a guest visits by email and in Teams, signs staff in through Entra ID and Active Directory, forwards its log to a syslog collector, and writes every visit to a SharePoint list.
 
-Belvedere is a single static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release from this repository and rolls back to the previous release if the new one fails its health check.
+Belvedere is a single static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release of Belvedere and of Caddy from source, and rolls back to the previous build if the new one fails its health check.
 
 **Status.** Releases are numbered 0.x. What an organization settles before relying on a kiosk is listed under [Before production](docs/DECISIONS.md#before-production). Sign-in through Entra ID and Active Directory, email, Teams notifications, log forwarding and the SharePoint visitor log are tested in the lab against stand-ins, not yet against the real services: see [What the lab cannot show](docs/DECISIONS.md#what-the-lab-cannot-show).
 
@@ -38,7 +38,7 @@ git clone https://github.com/agentoranger/belvedere.git /root/belvedere
 sh /root/belvedere/deploy/provision/provision.sh && rm -rf /root/belvedere
 ```
 
-The script installs the packages, builds the latest release and starts it. It takes a few minutes, mostly the build, and ends by printing the result of the first update run. Running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
+The script installs the packages, builds the latest release and its web server, Caddy, and starts them. It takes about five minutes on two cores, mostly for the web server, and ends by printing the result of the first update run. Running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
 
 **3. Sign in** at `https://<the container's name or address>/admin/` with the username `admin` and the password `password`. The browser shows a certificate warning once, because the container uses a self-generated certificate. Then, in order:
 
@@ -54,9 +54,9 @@ The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.m
 
 ## Updates
 
-A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. That page also sets the update days and the start time, in the container's time zone: UTC for a kiosk set up as above, or the first site's time zone if a settings file named one. An update run upgrades the container's packages, builds the highest new tag with the newest release of each Go module it uses, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. With no new tag, a run builds the running release again when Alpine brought another Go or a module has a newer release. Updates need no manual intervention.
+A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. That page also sets the update days and the start time, in the container's time zone: UTC for a kiosk set up as above, or the first site's time zone if a settings file named one. An update run upgrades the container's packages. It then builds the highest new tag, and the newest stable release of Caddy, each with the newest release of each Go module it uses, switches to it, and runs a health check. A build that fails the health check is rolled back and is not attempted again. With no new release, a run builds a running one again when Alpine brought another Go or a module has a newer release: Caddy, which has about 150 modules, on most nights. Updates need no manual intervention.
 
-Releases are not signed. A kiosk builds and runs, unattended, whatever its repository tags as a release on `main`, so anyone who can push to that repository ships code to every kiosk that follows it. The two controls: follow your own fork, or disable automatic updates on the Updates page and start each update with **Update now**.
+Releases are not signed. A kiosk builds and runs, unattended, whatever its repository tags as a release on `main`, and the newest release of Caddy and of every Go module of both programs: whoever can publish one of these ships code to every kiosk. Go's checksum database shows that every kiosk gets the same files, not who wrote them. The controls: follow your own fork, name a module proxy of your own (`goproxy` in [deploy/README.md](deploy/README.md)), or disable automatic updates on the Updates page and start each update with **Update now**.
 
 A kiosk follows the repository it was cloned from: to run your own fork, clone the fork in step 2. For a private repository, see "A private repository" in [deploy/README.md](deploy/README.md).
 

@@ -1,21 +1,21 @@
 # Running a kiosk
 
-This is the operator reference. The three setup steps are on the [main page](../README.md); the design is in [docs/DESIGN.md](../docs/DESIGN.md). The lab's end-to-end test (`scripts/lab/e2e`) covers setup, the update run and its rollback, the removal of the web server settings, and a rebuild from a snapshot.
+This is the operator reference. The three setup steps are on the [main page](../README.md); the design is in [docs/DESIGN.md](../docs/DESIGN.md). The lab's end-to-end test (`scripts/lab/e2e`) covers setup, the update run and its rollbacks, the removal of the web server settings, the return to Alpine's web server, and a rebuild from a snapshot.
 
 | File | Description |
 | --- | --- |
 | `provision/provision.sh` | Provisions an empty Alpine container as a running kiosk. Idempotent. |
 | `provision/known_hosts` | The SSH host keys that GitHub publishes. Used only with a deploy key. |
-| `update/visitor-update` | The update run: packages, the latest release, the health check and the rollback. |
-| `openrc/visitor` | The service script. |
+| `update/visitor-update` | The update run: packages, the latest release, the newest web server, the health checks and the rollback. |
+| `openrc/visitor`, `openrc/caddy` | The service scripts of the service and of the web server. |
 | `openrc/visitor.logrotate` | Log rotation for the service log and the update run log. |
 | `caddy/Caddyfile` | The default Caddy configuration. It names no host, so it is the same on every installation, and it stays in use until a change is made on the Web Server or TLS Certificate page. |
 
 ## Setup
 
-The container settings and the setup commands are on the main page. The container is unprivileged, with nesting disabled and no bind mounts. Its size is set by the build that runs inside it; the service itself uses about 20 MB.
+The container settings and the setup commands are on the main page. The container is unprivileged, with nesting disabled and no bind mounts. Its size is set by the builds that run inside it; the service itself uses about 20 MB.
 
-The script's steps are described in "Operations" in the design. Its last step is the first update run, which builds and starts the latest release of the repository the clone came from; the script then prints the result. If the run fails, the script prints the end of `/var/log/visitor-update.log` and stops: resolve the cause and run the script again. A second run changes nothing.
+The script's steps are described in "Operations" in the design. Its last step is the first update run, which builds and starts the latest release of the repository the clone came from, and then the web server, Caddy; until that is built, Alpine's Caddy serves. The script then prints the result. If the kiosk does not answer after it, the script prints the end of `/var/log/visitor-update.log` and stops: resolve the cause and run the script again. If a part of that run failed and the kiosk answers all the same, as when only the web server could not be built, the script says so and goes on, and the next update run tries again. A second run changes nothing.
 
 Until the initial password is changed, `/healthz` and every Administrator page report that the default password is in use.
 
@@ -41,15 +41,15 @@ VISITOR_RETENTION_DAYS=365
 
 ### A private repository
 
-A kiosk reads a public repository over HTTPS without credentials, and a private one with a deploy key. An address with a password, or a web address (HTTPS or HTTP) with a user name, is refused, because each process in the container could read it on git's command line: the update run then ends with `The repository address has credentials: use a deploy key.` and installs nothing until the address is replaced. To follow a private fork on GitHub, add a read-only deploy key to the fork and place three files in the seed folder: `repository` with the SSH address (`git@github.com:<owner>/<name>.git`), `deploy_key` with the private key, and, for a host other than GitHub, `known_hosts` with that host's key. No release changes the host keys afterwards: if the host replaces its key, fetches fail until the new key is written to `/etc/visitor/known_hosts` by hand. The container cannot clone a private repository before it has the key, so copy the repository's `deploy/` folder into the container instead (as an archive with `pct push`, or from a clone made elsewhere) and run `sh deploy/provision/provision.sh` from there.
+A kiosk reads a public repository over HTTPS without credentials, and a private one with a deploy key. An address with a password, or a web address (HTTPS or HTTP) with a user name, is refused, because each process in the container could read it on git's command line: every update run then reports `The repository address has credentials: use a deploy key.` and installs no new release until the address is replaced; the packages and the web server are still updated. To follow a private fork on GitHub, add a read-only deploy key to the fork and place three files in the seed folder: `repository` with the SSH address (`git@github.com:<owner>/<name>.git`), `deploy_key` with the private key, and, for a host other than GitHub, `known_hosts` with that host's key. No release changes the host keys afterwards: if the host replaces its key, fetches fail until the new key is written to `/etc/visitor/known_hosts` by hand. The container cannot clone a private repository before it has the key, so copy the repository's `deploy/` folder into the container instead (as an archive with `pct push`, or from a clone made elsewhere) and run `sh deploy/provision/provision.sh` from there.
 
 ## Scheduled tasks
 
 - **Every minute**, from root's crontab: `visitor system`, the root job (the only part of the binary that runs as root). It applies the changes an Administrator requested on the Web Server, TLS Certificate and Updates pages, and starts the update run when it is due. It reverts a change that Caddy rejects, after which the service does not respond, whose served certificate and TLS settings do not match the request, or that needed a browser's confirmation and got none within three minutes. It keeps watching for requests for the rest of the minute, so a change requested on a page starts within seconds. It deletes the files of the service log and the update run log that are past the log retention period set on the Settings page. It returns its results to the pages through `/var/lib/visitor-update/system.json`.
-- **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page sets other days, another start time or delay, or disables automatic updates: `visitor-update` ("Update run" in the design). It upgrades the packages, builds the highest release tag on `main` newer than the running release, switches to it, and requests `/healthz` through Caddy. A release that fails the health check is rolled back; its tag is recorded in `/var/lib/visitor-update/failed` and not attempted again. Exception: if the previously running release also fails the same check, a system package is the likely cause, so the run reports this and stops. If the Go package changed and there is no newer release, the running release is rebuilt.
+- **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page sets other days, another start time or delay, or disables automatic updates: `visitor-update` ("Update run" in the design). It upgrades the packages, then builds and starts the highest release tag on `main` newer than the running release, then the newest Caddy, each with the newest version of every Go module. Without a newer one, it builds the running one again if the Go package or a module changed. For the web server that is so on most nights: of its about 150 modules, one or more have a new version on most days, and its restart interrupts connections for up to three seconds. A build that fails its health check is rolled back, recorded with the cause in `/var/lib/visitor-update/failed` or, of the web server, in `failed.caddy`, and not attempted again. Exception: if the previously running release also fails the same check, a system package is the likely cause, so the run reports this and stops.
 - **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` line while that alert is raised. An update run raises and clears it; the service also raises it while it cannot read this file. The root job raises `certificate_expiring` and `tls_failed` itself, through its result file, within a minute of the cause. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator page. `/var/lib/visitor-update/log` holds the step-by-step output of one run (the current or the most recent), which the Updates page displays as it is written.
 
-To start an update now, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`. The exit status is 0 for a run that reached its end, 1 for a run that a step stopped, 2 for an unknown argument, and 75 for a run that waited five minutes for another run to end and did nothing.
+To start an update now, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`. The exit status is 0 for a run that reached its end, 1 if a step stopped the run or its part for the web server or for the service, 2 for an unknown argument, and 75 for a run that waited ten minutes for another run to end and did nothing.
 
 The schedule is read in the container's time zone, shown beside the start time on the Updates page. Provisioning sets it from the first site in `visitor.env`. A container set up without that file has no time zone of its own and reads its schedule in UTC: choose a start time that suits that, or set the time zone. To set it on an installed kiosk, place a `visitor.env` with a `VISITOR_SITES` line in a seed folder and run the provisioning script again, from a new clone as on the main page. The script links `/etc/localtime` to the time zone of the first site in that line, restarts cron and the service, and ends with an update run. Sites already on the Sites page do not change.
 
@@ -57,13 +57,16 @@ The schedule is read in the container's time zone, shown beside the start time o
 
 | Path | Description |
 | --- | --- |
-| `/usr/local/lib/visitor/<tag>-<commit>-<go version>[+<level>]_<modules>/` | A release: the binary, the `go.mod` and `go.sum` it was built from (`<modules>` is a digest of that `go.mod`), and the four files of this folder that the system uses |
-| `/usr/local/lib/visitor/current` | A link to the running release. Only the update run changes it. |
-| `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into `current`, created once during provisioning |
+| `/usr/local/lib/visitor/<tag>-<commit>-<go version>[+<level>]_<inputs>/` | A release: the binary, the `go.mod` and `go.sum` it was built from, the file `inputs`, which names everything that decides the build (`<inputs>` is a digest of it), and the five files of this folder that the system uses |
+| `/usr/local/lib/caddy/<version>-<go version>[+<level>]_<inputs>/` | A build of the web server, likewise, with its service script. `held` names the modules that are not at their newest version. The folder `alpine` stands for Alpine's web server until two builds are there. |
+| `/usr/local/lib/visitor/current`, `/usr/local/lib/caddy/current` | Links to the running release and to the running web server. Only the update run changes them. |
+| `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into the release's `current`, created once during provisioning |
+| `/usr/local/bin/caddy`, `/etc/init.d/caddy` | Links into the web server's `current`, created with its first build. Until then Alpine's Caddy runs, `/usr/sbin/caddy`; its package is removed once two builds are there. |
 | `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key and the module proxy's address (`goproxy`) if they were provided, the web server configuration once it has been changed on a page (`web/`), and the credentials and settings for certificates from Let's Encrypt, which root writes (`acme/`) |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` (`caddy_opts`) and in the chosen FIPS 140-3 mode (`caddy_fips`, `on` or `off`). Other lines stay. |
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The folder to preserve, besides the service log. |
-| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, the file `pending` while a release is being verified, and the root job's responses to the pages |
+| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the lists of failed builds (`failed` for the service, `failed.caddy` for the web server), the files `pending` and `pending.caddy` while a build is being verified, and the root job's responses to the pages |
+| `/var/lib/visitor-build/` | The home of the build user `visitor-build`. `modules/` holds the packed Go modules of the builds above, from which they are built again without network, and in `fetched/` what a download brought before it failed. The folder of a running build, `work/`, takes up to 2 GB. |
 | `/var/lib/visitor-acme/` | The home of the user `visitor-acme`, only where certificates from Let's Encrypt were turned on: the ACME account, the certificates of tests (`staging/`) and orders (`production/`), and the last run's result |
 | `/var/log/` | `visitor/visitor.log`: the service log in JSON lines, written by the supervisor and not writable by the service. `visitor-update.log`: the output of every update run. Both are rotated daily after 02:00 to a file named for that day, such as `visitor.log-20261225`, which therefore holds mostly the lines of the day before and is compressed a day later. `caddy/caddy.log`: Caddy's own log, which holds no request, not even one that failed or was cut off |
 
@@ -78,7 +81,7 @@ curl --insecure https://localhost/healthz  # the service, through the web server
 tail -n 20 /var/log/visitor/visitor.log-???????? /var/log/visitor/visitor.log  # the service log, the latest file last
 tail -n 20 /var/log/caddy/caddy.log        # the web server's own log
 cat /var/lib/visitor-update/status         # the last update run: its time, its notes, its alerts
-tail -n 40 /var/lib/visitor-update/log     # the output of that run
+tail -n 40 /var/lib/visitor-update/log | cat -v  # the output of that run
 ```
 
 Where the Web Server page restricts the web server to hostnames, it does not answer `localhost`: use the name in `/etc/visitor/web/host` and add `--connect-to '::127.0.0.1:'` to the `curl` command.
@@ -86,14 +89,15 @@ Where the Web Server page restricts the web server to hostnames, it does not ans
 | Finding | Next step |
 | --- | --- |
 | The service log ends with `the service stopped` and an error about the database | "Recover from a database that cannot be opened" |
-| The service has not answered since an update run switched to a new release | The manual rollback under "Recover from a failed release" |
+| The service or the web server has not answered since an update run switched to a new build | The manual rollback under "Recover from a failed release" |
+| The web server is stopped, and the status file says `No earlier build to restore.` | FIPS 140-3 mode is required, and no build of the web server served in it. Resolve the cause that the status file names, or end the mode as under "Recover from a web server lockout", then run `/etc/periodic/daily/visitor-update --now`, which builds the web server again. |
 | The status file says `A system package is the likely cause.` | Neither the new release nor the previous one passed the health check after the package upgrade, so the run stopped. Repair the package, or wait for its fix, then run `/etc/periodic/daily/visitor-update --now`. |
 | Both are started, and the web server answers the container but not the network | "Recover from a web server lockout" |
-| The container was moved to another host, and neither the service nor the root job starts | "Move the container to another host" |
+| The container was moved to another host, and neither the web server, the service nor the root job starts | "Move the container to another host" |
 
 ## Recover from a failed release
 
-The staff pages show `update_failed`, the kiosk runs the previous release, and the status file names the failed tag. To resolve it, publish a release with a higher tag: the next run builds it, and the alert clears. To retry the same tag, for example after a package turned out to be the cause, remove its line from `/var/lib/visitor-update/failed` and run the update.
+The staff pages show `update_failed`, the kiosk runs the previous release, and the status file names the failed tag and the cause. To resolve it, publish a release with a higher tag: the next run builds it, and the alert clears. The same tag is tried again once Alpine has another version of Go. To retry it earlier, for example after a package turned out to be the cause, remove its lines from `/var/lib/visitor-update/failed` and run the update. A failed build of the web server is named the same way and recorded in `failed.caddy`. The next version of Caddy or of the module at fault resolves it; a new release of Belvedere, a change applied on the Web Server page and another certificate each clear that list, except what an operator wrote into it.
 
 To roll back to the previous release by hand:
 
@@ -104,13 +108,42 @@ ln -sfn <the older folder> current.new && mv -Tf current.new current
 rc-service visitor restart && rc-service caddy restart
 ```
 
-The next run builds and starts the newer build again unless it is recorded in `failed`. To hold it back, add a line to `failed`: its tag, a space, and everything after the commit in its folder's name (`<go version>[+<level>]_<modules>`). That holds back a build of the running release with newer modules as well as a newer release. A build held back this way counts as failed: every update run raises `update_failed` while it is the newest, until a higher release or a module's next version is installed or the line is removed. After a rollback to an earlier release, the next run builds that release again if a module has a newer version.
+The web server is rolled back the same way, in `/usr/local/lib/caddy`, with `rc-service caddy restart` alone. The folder `alpine` there is Alpine's web server, which cannot serve in FIPS 140-3 mode: turn the mode off before you choose it. A release before v0.31.0 runs with Alpine's web server only: before a rollback to one, go back to that ("Go back to Alpine's web server" below).
 
-A kiosk builds each release with the newest version of every Go module, and builds its running release again when a module has a newer version. If such a build fails its health check, the kiosk goes on with the release's own module versions, or with the build it was running, and `failed` gets a line that ends with the word `modules`: that build is not tried again, the tag does not count as failed, and `update_failed` stays raised until a module's next version is built in. A build that does not compile is tried again by each run, with the same alert. The alert with `The newest modules could not be fetched.` in the status file means that the module proxy or Go's checksum database did not answer within five minutes, that the proxy offered a version the checksum database does not know, or that a module needs a newer Go than Alpine's; the next run tries again. A kiosk that cannot reach a module proxy installs no new release.
+The next run builds and starts the newer build again unless it is recorded in `failed`, or `failed.caddy` for the web server. To hold back a newer version, write its tag, or Caddy's version, alone on a line of that file, such as `v0.32.0`. To hold back a build of the running version with newer modules, write that version, a space, and the last part of the build's folder name (`<go version>[+<level>]_<inputs>`); such a line lasts until Alpine has another version of Go. What is held back counts as failed: every update run raises `update_failed` while it is the newest, until a higher version or a module's next version is installed or the line is removed. After a rollback to an earlier release, the next run builds that release again if a module has a newer version.
+
+A kiosk builds each release and the web server with the newest version of every Go module, and builds the running ones again when a module has a newer version. If such a build fails its health check, the kiosk goes on with the release's own module versions, or with the build it was running, and the build's line in the file has the word `modules` before the cause: that build is not tried again, the tag does not count as failed, and `update_failed` stays raised until a module's next version is built in. The word is `source` for a build that does not compile, with the same effect. If Caddy does not compile with the newest modules, the run looks for the newest ones with which it does.
+
+What else the status file can name, each with the alert except the first:
+
+| In the status file | Meaning |
+| --- | --- |
+| `Held back: <module> <version> (newest <version>)` | Caddy does not compile with that module's newest version, or the version needs a newer Go than Alpine's. Every run tries its next version. |
+| `The newest modules … could not be fetched.` or `Failed step: Fetching the releases of Caddy.` | The module proxy or Go's checksum database did not answer within five minutes, nine for the web server's modules, or the proxy offered a version that the checksum database does not know. For Belvedere itself, it can also be a module whose newest version needs a newer Go than Alpine's: the log names it. The next run goes on from what arrived. `checksum mismatch` in the log means that the proxy gave another file than the one that the checksum database names: check the proxy. A kiosk that cannot reach a module proxy installs no new release and no new web server. |
+| `Caddy <version> needs a newer Go and is skipped.` | That version waits until Alpine has that Go. A version before it, and newer modules, are still installed. |
+| `Failed step: Selecting the FIPS module.` | Alpine's Go carries no validated cryptographic module that this release knows. The web server stays until a later release knows it. |
+| `<name> needs 2200 MB of disk space: <n> MB free.` | A build starts only with 2,200 MB free for the web server, 800 MB for the service. Enlarge the disk, or free space on it. |
+| `The build of <name> stopped: check memory and disk space.` | The compiler was ended, and no line of the source is the cause. The next run tries again. |
+| `The web server in use rejects its configuration, too.` | A new web server was refused for a reason that is not its own, such as an installed certificate that cannot be read. `rc-service caddy checkconfig` states it. |
+| `A web server change is unconfirmed: the web server stays.` | The run came while a change on the Web Server or TLS Certificate page waited for its confirmation. The next run updates the web server. |
 
 If the newer release saved the settings of the web server, the updates and the log retention period in a newer format, the older release applies no change, orders and renews no certificate and starts no update run, and its pages say so. To leave that state, install the newer release again with `/etc/periodic/daily/visitor-update --now`, or remove `/var/lib/visitor/system/request.json`, which returns the defaults listed under "Recover from a web server lockout".
 
 If every update run stops at `Fetching the repository` with an error about the copy itself, such as `bad object refs/heads/main`, a power failure cut a fetch short. Remove `/var/lib/visitor-update/repo.git` and run `/etc/periodic/daily/visitor-update --now`: the run makes the copy again.
+
+### Go back to Alpine's web server
+
+Needed before a rollback to a release before v0.31.0, which knows no other, and possible whenever no build of the web server works. Alpine's Caddy has no validated cryptographic module: if FIPS 140-3 mode is required, turn it off first, on the Web Server page or as under "Recover from a web server lockout". The container needs the Alpine package mirrors. As root:
+
+```sh
+apk add caddy && apk fix --reinstall caddy caddy-openrc
+rc-service caddy stop
+mv /etc/init.d/caddy.apk-new /etc/init.d/caddy
+rm -r /usr/local/bin/caddy /usr/local/lib/caddy
+rc-service caddy start
+```
+
+From v0.31.0 on, the next update run builds the kiosk's own web server again. To prevent that, disable automatic updates on the Updates page.
 
 ## Update from v0.27.1 or earlier
 
@@ -127,13 +160,13 @@ The first run counts as failed because it skipped a release, although it install
 
 ## Move the container to another host
 
-On x86-64, a release is built for the processor of the host it was built on, and its folder name holds the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts; the daily job detects this and rebuilds the release within one day. Likewise, if an update run is cut short after switching to a new release (a power failure or a kill), the next run, at the latest the daily job, finishes its health check and rolls back if needed. Such a run does only that: it upgrades no package and installs no newer release. To rebuild at once, start the daily job by hand:
+On x86-64, a release and the web server are built for the processor of the host they were built on, and their folder names hold the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the web server, the service nor the root job starts; the daily job detects this and builds both again within one day, from what the kiosk keeps and without network. Likewise, if an update run is cut short after switching to a new build (a power failure or a kill), the next run, at the latest the daily job, finishes its health check and rolls back if needed. Such a run does only that: it upgrades no package and installs nothing newer. To rebuild at once, start the daily job by hand:
 
 ```sh
 /etc/periodic/daily/visitor-update
 ```
 
-With `--now`, the run also upgrades the packages and installs a newer release, as Update now does.
+With `--now`, the run builds both again in the same way, and then also upgrades the packages and installs what is newer, as Update now does. On a host whose processor supports a higher level, the next update run builds both again for that one.
 
 ## Recover Administrator access
 

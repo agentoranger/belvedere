@@ -1464,8 +1464,13 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 		"../../deploy/update/visitor-update": {
 			"exec 9>" + p.Lock + "\n",
 			"state=" + p.Answers + "\n",
+			"    record=$state/" + failedFile + "\n",
 			"[ -f " + p.Repository + " ]",
 			"[ -f " + filepath.Join(p.Web, hostFile) + " ]",
+			" -e " + filepath.ToSlash(filepath.Join(p.Web, journalDir)) + " ]",
+			"[ -x " + p.Stock + " ]",
+			"ln -sfn \"$builds/current/caddy\" " + p.Caddy + "\n",
+			fipsVariable + "//p' " + p.Options + " ",
 			"echo '*\t*\t*\t*\t*\t/usr/local/bin/visitor system'\n",
 			"exec >>" + string(p.Runs) + " 2>&1\n",
 		},
