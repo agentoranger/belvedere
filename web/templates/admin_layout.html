@@ -23,7 +23,7 @@
     {{end}}{{end}}{{end}}
   </nav>
   {{end}}
-  <form class="me" method="post" action="/admin/logout">
+  <form class="me" method="post" action="/admin/logout" data-plain>
     {{if .Account}}<a href="/admin/account"{{if eq .Section "account"}} aria-current="page"{{end}}>{{icon "id-card"}}<span>{{.User}}</span></a>{{else}}<span class="who">{{icon "id-card"}}<span>{{.User}}</span></span>{{end}}
     <button>{{icon "sign-out"}}<span>Sign out</span></button>
   </form>

@@ -22,12 +22,89 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/browsertest"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/system"
 	"github.com/agentoranger/belvedere/internal/visit"
+)
+
+// unsteady is the service behind a slow network, or while it is down.
+type unsteady struct {
+	http.Handler
+	// down makes the next POST get the web server's answer while the service
+	// is down.
+	down atomic.Bool
+	next atomic.Pointer[held]
+}
+
+// held is a request that the service carried out, and whose answer waits
+// until the test closes pass.
+type held struct {
+	method        string
+	arrived, pass chan struct{}
+}
+
+// hold holds back the answer to the next request with this method.
+func (u *unsteady) hold(method string) *held {
+	h := &held{method: method, arrived: make(chan struct{}), pass: make(chan struct{})}
+	u.next.Store(h)
+	return h
+}
+
+// wait waits until the service has carried the request out.
+func (h *held) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("waited 5s for a %s request, and none arrived", h.method)
+	}
+}
+
+func (u *unsteady) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	service := u.Handler
+	if r.Method == http.MethodPost && u.down.CompareAndSwap(true, false) {
+		service = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+		})
+	}
+	h := u.next.Load()
+	if h == nil || h.method != r.Method || !u.next.CompareAndSwap(h, nil) {
+		service.ServeHTTP(w, r)
+		return
+	}
+	answer := httptest.NewRecorder()
+	service.ServeHTTP(answer, r)
+	close(h.arrived)
+	select {
+	case <-h.pass:
+	case <-r.Context().Done():
+	}
+	maps.Copy(w.Header(), answer.Header())
+	w.WriteHeader(answer.Code)
+	_, _ = w.Write(answer.Body.Bytes())
+}
+
+const (
+	// loaded is true once the page's script has run.
+	loaded = `document.readyState === 'complete' && document.documentElement.classList.contains('scripted')`
+	// asksFirst is whether the browser asks before the page is left.
+	asksFirst = `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`
+	// counts makes window.answers the number of answers that the page's
+	// script has dealt with.
+	counts = `(() => {
+		const real = window.fetch;
+		window.answers = 0;
+		window.fetch = async (...request) => {
+			const answer = await real(...request);
+			const text = answer.text.bind(answer);
+			answer.text = () => text().finally(() => setTimeout(() => window.answers++));
+			return answer;
+		};
+	})()`
 )
 
 // The page's timers are shortened, but still leave time to act while the
@@ -38,24 +115,17 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	session := f.signIn()
 	// looks counts script requests, which do not extend the session.
 	var looks atomic.Int64
-	// down makes the next POST get the web server's answer while the
-	// service is down.
-	var down atomic.Bool
+	service := &unsteady{Handler: f.handler}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Sec-Fetch-Dest") == "empty" {
 			looks.Add(1)
 		}
-		if r.Method == http.MethodPost && down.CompareAndSwap(true, false) {
-			http.Error(w, "Bad Gateway", http.StatusBadGateway)
-			return
-		}
-		f.handler.ServeHTTP(w, r)
+		service.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
 	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
-	loaded := `document.readyState === 'complete' && document.documentElement.classList.contains('scripted')`
 
 	// The console shows a requested run at once, and its output without a
 	// reload.
@@ -171,14 +241,13 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 
 	// Leaving a changed form asks first; a saved one does not.
-	leaving := `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`
 	b.Open(server.URL + "/admin/settings")
 	b.Wait("the Settings page with its guarded form", loaded+` && !!document.querySelector('form[data-guard]')`, patience)
-	if asks := b.Do(leaving); asks != false {
+	if asks := b.Do(asksFirst); asks != false {
 		t.Error("leaving an unchanged form asks for confirmation")
 	}
 	b.Do(`(() => { const field = document.querySelector('input[name=organization]'); field.value = 'Example Works'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`)
-	if asks := b.Do(leaving); asks != true {
+	if asks := b.Do(asksFirst); asks != true {
 		t.Error("leaving a changed form does not ask for confirmation")
 	}
 	b.Do(`document.querySelector('form[data-guard]').requestSubmit()`)
@@ -187,7 +256,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if said := b.Do(`(() => { const s = getComputedStyle(document.querySelector('body > .ok')); return s.position + ' ' + s.animationName + ' ' + s.animationDelay; })()`); said != "fixed said 15s" {
 		t.Errorf("the notice of a saved form has the position, animation name and animation delay %v, want \"fixed said 15s\"", said)
 	}
-	if asks := b.Do(leaving); asks != false {
+	if asks := b.Do(asksFirst); asks != false {
 		t.Error("leaving a saved form asks for confirmation")
 	}
 	if f.settings.Get().Organization != "Example Works" {
@@ -329,12 +398,12 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 	b.Do(`document.querySelector('input[name=welcome]').form.requestSubmit()`)
 	b.Wait("the notice Successfully saved the welcome message.", `document.querySelector('body > .ok').textContent.startsWith('Successfully saved the welcome message.') && window.kept === true`, patience)
-	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
+	if asks := b.Do(asksFirst); asks != false || f.settings.Get().Welcome != "Good morning" {
 		t.Errorf("the saved welcome message is %q, want \"Good morning\"; leaving the page asks for confirmation: %v, want false", f.settings.Get().Welcome, asks)
 	}
 	// An answer not from this service, such as the web server's error during
 	// a restart, would leave an empty page in place, so the browser reloads.
-	down.Store(true)
+	service.down.Store(true)
 	b.Click(`button[name=mode][value=light]`)
 	b.Wait("the page loaded again after an answer that is no page", loaded+` && window.kept !== true && !!document.querySelector('button[name=mode][value=light]')`, patience)
 	if mode := f.settings.Get().Mode; mode != "dark" {
@@ -409,6 +478,16 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	unbroken := visit.Detail{VisitID: storetest.VisitID(2), Name: "Grace Brewster Hopper", Company: "Example Works", Email: strings.Repeat("averylongmailboxname", 4) + "@subdomain.example.org",
 		Host: "Sam Host", Purpose: strings.Repeat("unbroken", 20), USPerson: true}
 	if _, err := f.store.CheckIn(t.Context(), f.kiosk, unbroken, f.nda.ID, "", true, f.now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// The log with a field that has no place to break, and forwarded with a
+	// client certificate.
+	f.wrote("", logLine(f.now, "ERROR", "request", `,"route":"GET /admin/{$}","status":500,"error":"`+strings.Repeat("unbroken", 30)+`"`))
+	client, err := certs.Credential(f.now)
+	if err == nil {
+		err = errors.Join(f.audit.SetClient(client), f.audit.Save(t.Context(), audit.Settings{Syslog: audit.Syslog{Way: audit.TLS, Host: "logs.example.com"}}))
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	// The Web Server page as on a kiosk with the stock Caddy: what it reads
@@ -490,11 +569,12 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		for (const el of bar ? document.querySelectorAll('main :is(input, select, textarea):enabled') : []) {
 			if (!shown(el)) continue;
 			el.focus();
-			if (el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 0.5) say('the field is behind the Save bar when it has the focus:', el);
+			const [field, cover] = [el.getBoundingClientRect(), bar.getBoundingClientRect()];
+			if (field.bottom > cover.top + 0.5 && field.top < cover.bottom - 0.5) say('the field is behind the Save bar when it has the focus:', el);
 		}
 		return found.join('; ');
 	})()`
-	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database account") {
+	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database log account") {
 		path := "/admin/" + strings.TrimSuffix(page, "home")
 		b.Open(server.URL + path)
 		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)
@@ -732,31 +812,12 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	_, hosts := crowd(f)
-	// down makes the next POST get the web server's answer while the
-	// service is down; late holds back the answer to the next POST, which the
-	// service has carried out by then.
-	var down, late atomic.Bool
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && down.CompareAndSwap(true, false) {
-			http.Error(w, "Bad Gateway", http.StatusBadGateway)
-			return
-		}
-		if r.Method == http.MethodPost && late.CompareAndSwap(true, false) {
-			answer := httptest.NewRecorder()
-			f.handler.ServeHTTP(answer, r)
-			time.Sleep(300 * time.Millisecond)
-			maps.Copy(w.Header(), answer.Header())
-			w.WriteHeader(answer.Code)
-			_, _ = w.Write(answer.Body.Bytes())
-			return
-		}
-		f.handler.ServeHTTP(w, r)
-	}))
+	service := &unsteady{Handler: f.handler}
+	server := httptest.NewTLSServer(service)
 	t.Cleanup(server.Close)
 	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
-	loaded := `document.readyState === 'complete' && document.documentElement.classList.contains('scripted')`
 	// sent lists each row's form fields, sorted, one row per line.
 	sent := `[...document.querySelectorAll('form[data-now]')].map((form) =>
 		[...new FormData(form)].map(([name, value]) => name + '=' + value).sort().join('&')).join('\n')`
@@ -814,31 +875,22 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 
 	// Two rows changed at once, the answer to the first being late: the page
 	// ends with both, and asks before it is left while the second one waits.
-	// shown counts the answers once the page shows them.
-	b.Do(`(() => {
-		const real = window.fetch;
-		window.shown = 0;
-		window.fetch = async (...request) => {
-			const answer = await real(...request);
-			const text = answer.text.bind(answer);
-			answer.text = () => text().finally(() => setTimeout(() => window.shown++));
-			return answer;
-		};
-	})()`)
-	late.Store(true)
+	b.Do(counts)
+	first := service.hold(http.MethodPost)
 	for _, host := range hosts[30:32] {
 		b.Do(`(() => { window.box = document.querySelector('#sites-` + strconv.FormatInt(host.ID, 10) + ` input:not(:checked)'); window.box.click(); })()`)
 	}
-	leaving := `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`
-	if asks := b.Do(leaving); asks != true {
+	first.wait(t)
+	if asks := b.Do(asksFirst); asks != true {
 		t.Error("the page can be left without a question while a change waits for the answer to the one before it")
 	}
-	b.Wait("the answers to two rows changed at once", `window.shown === 2 && !document.querySelector('form[aria-busy]')`, patience)
+	close(first.pass)
+	b.Wait("the answers to two rows changed at once", `window.answers === 2 && !document.querySelector('form[aria-busy]')`, patience)
 	check("after two rows were changed at once", hosts)
 	if still := b.Do(`window.box.isConnected && window.kept === true`); still != true {
 		t.Error("the answer to one row's change replaced the row whose change was still waiting, or the page was reloaded")
 	}
-	if asks := b.Do(leaving); asks != false {
+	if asks := b.Do(asksFirst); asks != false {
 		t.Error("the page asks before it is left although every change has been answered")
 	}
 
@@ -856,10 +908,127 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	b.Open(server.URL + "/admin/users?q=host")
 	b.Wait("the Users page again", loaded+` && document.querySelectorAll('form[data-now]').length === 100`, patience)
 	b.Do(`window.kept = true`)
-	down.Store(true)
+	service.down.Store(true)
 	id := strconv.FormatInt(hosts[20].ID, 10)
 	b.Click(`[popovertarget="sites-` + id + `"]`)
 	b.Click(`#sites-` + id + ` input:not(:checked)`)
 	b.Wait("the page loaded again after a save that did not reach the service", loaded+` && window.kept !== true && document.querySelectorAll('form[data-now]').length === 100`, patience)
 	check("after a save that did not reach the service", hosts)
+}
+
+// While a POST waits for its answer, an open question stays as it is, the
+// page asks before it is left with another change still unsent, a link leads
+// where it says even in a browser that ends the POST, and Sign out does not
+// wait.
+func TestUnansweredPostInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	for _, name := range []string{"Ada Lovelace", "Grace Hopper", "Mary Shelley"} {
+		if _, err := f.store.Expect(t.Context(), store.Expected{Site: "NYC", Day: f.day(0), Name: name, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin@example.com"}, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := &unsteady{Handler: f.handler}
+	server := httptest.NewTLSServer(service)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+
+	// The list of kiosks refreshes until the new one is enrolled, and is then
+	// replaced with the whole page: not under a question.
+	revoke := `form[action$="/revoke"] button`
+	question := `document.querySelector('dialog').open && document.querySelector('dialog p').textContent.startsWith('Revoke kiosk') && document.querySelector('dialog .danger').textContent === 'Revoke'`
+	register := func(label string) {
+		t.Helper()
+		b.Do(`(() => { const form = document.querySelector('form[action="/admin/kiosks"]'); form.elements.label.value = '` + label + `'; form.requestSubmit(); })()`)
+	}
+	b.Open(server.URL + "/admin/kiosks")
+	b.Wait("the kiosk list with a Revoke button", loaded+` && !!document.querySelector('`+revoke+`')`, patience)
+	b.Do(`window.kept = true`)
+	b.Do(counts)
+	register("Side door")
+	b.Wait("the one-time code", `!!document.querySelector('code.big')`, patience)
+	b.Click(revoke)
+	if _, err := f.store.Enroll(t.Context(), b.Text("code.big"), nil, f.now); err != nil {
+		t.Fatal(err)
+	}
+	b.Do(`window.answers = 0`)
+	b.Wait("two more looks at the kiosk list", `window.answers >= 2`, patience)
+	if b.Do(question+` && !!document.querySelector('code.big')`) != true {
+		t.Error("a refresh changed the page under an open question")
+	}
+	b.Click(`dialog button[value=""]`)
+	b.Wait("the kiosk list to show the tablet as enrolled", `window.kept === true && !document.querySelector('code.big')`, patience)
+
+	// An answer that adds a row to the list leaves the question alone too,
+	// and its Revoke still reaches the kiosk's form.
+	b.Do(`window.answers = 0`)
+	added := service.hold(http.MethodPost)
+	register("Back door")
+	added.wait(t)
+	b.Click(revoke)
+	close(added.pass)
+	b.Wait("the answer about the new kiosk", `window.answers === 1`, patience)
+	if b.Do(question+` && !document.querySelector('#kiosks').innerText.includes('Back door')`) != true {
+		t.Error("an answer changed the page under an open question")
+	}
+	b.Click(`dialog button[value=yes]`)
+	b.Wait("the new kiosk and the revoked one", `window.kept === true && ['Back door', 'Revoked'].every((text) => document.querySelector('#kiosks').innerText.includes(text))`, patience)
+
+	// Three guests removed at once. The answer to the first replaces the
+	// other two rows, and the third removal still waits.
+	rows := func(n int) string {
+		return loaded + ` && document.querySelectorAll('form[action$="/remove"]').length === ` + strconv.Itoa(n)
+	}
+	b.Open(server.URL + "/admin/expected")
+	b.Wait("three expected guests", rows(3), patience)
+	first := service.hold(http.MethodPost)
+	b.Do(`document.querySelectorAll('form[action$="/remove"] button').forEach((button) => button.click())`)
+	first.wait(t)
+	second := service.hold(http.MethodPost)
+	close(first.pass)
+	b.Wait("two expected guests", rows(2), patience)
+	second.wait(t)
+	if asks := b.Do(asksFirst); asks != true {
+		t.Error("the page can be left without a question while the third removal waits")
+	}
+	close(second.pass)
+	b.Wait("no expected guests", rows(0), patience)
+	if asks := b.Do(asksFirst); asks != false {
+		t.Error("the page asks before it is left although every removal has been answered")
+	}
+
+	// Firefox ends a POST once a link is followed. Its lost answer must not
+	// reload the page at once, in the link's place. The page's timers stand
+	// still, so that a slow machine cannot have it reload in time either.
+	b.Open(server.URL + "/admin/database")
+	b.Wait("the Database page", loaded+` && !!document.querySelector('button[value=checkpoint]')`, patience)
+	b.Do(`window.setTimeout = () => 0`)
+	service.down.Store(true)
+	lost := service.hold(http.MethodPost)
+	b.Click(`button[value=checkpoint]`)
+	lost.wait(t)
+	next := service.hold(http.MethodGet)
+	b.Click(`nav a[href="/admin/backup"]`)
+	next.wait(t)
+	close(lost.pass)
+	time.Sleep(200 * time.Millisecond)
+	close(next.pass)
+	b.Wait("the page that the link leads to", loaded+` && location.pathname === '/admin/backup'`, patience)
+
+	// Sign out does not wait, and no late answer brings a staff page back.
+	b.Open(server.URL + "/admin/database")
+	b.Wait("the Database page again", loaded+` && !!document.querySelector('button[value=checkpoint]')`, patience)
+	b.Do(`window.kept = true`)
+	checkpoint := service.hold(http.MethodPost)
+	b.Click(`button[value=checkpoint]`)
+	checkpoint.wait(t)
+	b.Click(`.me button`)
+	b.Wait("the sign-in page before the answer to Checkpoint", loaded+` && location.pathname === '/admin/login' && window.kept !== true`, patience)
+	if _, err := f.store.Session(t.Context(), session["__Host-admin"], f.now); err == nil {
+		t.Error("the session is still valid after Sign out")
+	}
+	close(checkpoint.pass)
 }

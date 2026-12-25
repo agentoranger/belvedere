@@ -9,6 +9,7 @@
 //   data-guard       a form with unsubmitted changes is not left without confirmation
 //   data-now         a form that is submitted as soon as one of its fields changes
 //   data-off="sel"   a choice disabled while a field of its form matching sel is checked
+//   data-plain       a form the browser submits itself, at once, and shows the answer
 
 // The stylesheet uses this class for what only works with the script.
 document.documentElement.classList.add('scripted');
@@ -25,12 +26,12 @@ const ours = (page) => page.querySelector(`script[src="${new URL(import.meta.url
 // The forms with unsubmitted input. A data-guard form is not left without
 // confirmation, by a link, closing the window, or submitting another form (the
 // script leaves that submission to the browser, which asks). Nor is a page with
-// two forms busy: the second waits for its turn and is not sent yet.
+// two POSTs unanswered: the second waits for its turn and is not sent yet.
 const touched = new WeakSet();
+let unanswered = 0;
 const unsent = (but) =>
   [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
-addEventListener('beforeunload', (event) =>
-  (unsent() || document.querySelectorAll('form[aria-busy]').length > 1) && event.preventDefault());
+addEventListener('beforeunload', (event) => (unsent() || unanswered > 1) && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
 // A data-now form's answer is a new page, whose refusals follow() applies.
 document.addEventListener('change', ({ target }) =>
@@ -108,11 +109,12 @@ function follow() {
 }
 
 async function look(mine = due) {
-  // Nobody reads a hidden page, and nothing changes while a dialog is open.
-  if (document.hidden || document.querySelector('dialog')?.open) return follow();
+  if (document.hidden) return follow(); // nobody reads it
   const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
   const [response, fresh] = await load(document.body.dataset.path, fresh10s).catch(() => []);
-  if (mine !== due) return; // a POST completed meanwhile, and its page wins
+  // A POST completed meanwhile, and its page wins, or a question is open, and
+  // nothing changes under it: poll again.
+  if (mine !== due || document.querySelector('dialog[open]')) return follow();
   // No response or a 5xx (a restart): poll again. Another error: stop.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or not a page of this release: the browser loads it.
@@ -127,34 +129,38 @@ follow();
 // place. A field's name can shadow a form property, so attributes are read.
 // Each POST waits for the answer to the one before: of two on their way at
 // once, the page rendered first could arrive last and hide what the other
-// saved.
+// saved. Sign out is data-plain: it must not wait, and no answer that arrives
+// later may show a staff page again.
 let turn = Promise.resolve();
 
 document.addEventListener('submit', async (event) => {
   const form = event.target;
-  if (form.getAttribute('method') !== 'post' || unsent(form)) return;
+  if (form.getAttribute('method') !== 'post' || 'plain' in form.dataset || unsent(form)) return;
   event.preventDefault();
   if (form.hasAttribute('aria-busy')) return; // one request at a time
   const sent = new FormData(form, event.submitter);
+  const body = form.getAttribute('enctype') ? sent : new URLSearchParams(sent);
+  const send = () => load(form.getAttribute('action'), { method: 'post', body }).catch(() => []);
   form.setAttribute('aria-busy', 'true');
+  unanswered++;
   // The layout's two notices are emptied, so a screen reader announces the
   // answer even when it repeats the last one.
   for (const said of document.querySelectorAll('p:has(+ .ok), p + .ok')) said.textContent = '';
-  try {
-    const body = form.getAttribute('enctype') ? sent : new URLSearchParams(sent);
-    const send = () => load(form.getAttribute('action'), { method: 'post', body })
-      .finally(() => form.removeAttribute('aria-busy'));
-    const [response, fresh] = await (turn = turn.then(send, send));
-    if (!ours(fresh)) throw new Error('not a page of this release');
-    if (response.redirected) history.replaceState(null, '', response.url);
-    // The form shows the server's values, not what was typed into it.
-    HTMLFormElement.prototype.reset.call(form);
-    touched.delete(form);
-    show(fresh);
-  } catch {
-    // Nothing to show in place: reload to show the current state.
-    location.reload();
-  }
+  const [response, fresh] = await (turn = turn.then(send));
+  unanswered--;
+  // Nothing to show in place: reload to show the current state. Not at once,
+  // since Firefox ends a POST when the reader leaves the page, and a reload
+  // would then take the place of the page they asked for.
+  if (!fresh || !ours(fresh)) return setTimeout(() => location.reload(), 2_000);
+  form.removeAttribute('aria-busy');
+  // An open question is about the page as it is, so the answer waits for it.
+  const asks = document.querySelector('dialog[open]');
+  if (asks) await new Promise((done) => asks.addEventListener('close', done, { once: true }));
+  if (response.redirected) history.replaceState(null, '', response.url);
+  // The form shows the server's values, not what was typed into it.
+  HTMLFormElement.prototype.reset.call(form);
+  touched.delete(form);
+  show(fresh);
 });
 
 // A data-confirm button asks first, in the layout's dialog, whose first button
