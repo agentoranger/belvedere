@@ -5,10 +5,11 @@
 //
 // FOLDER holds what scripts/lab/advisories-builder.sh left there: three
 // reports that govulncheck wrote with `-format json` (source.json and
-// binary.json of the service, caddy.json of Caddy built again from its
-// modules), the service's build information (build.txt), and a kiosk's list
-// of what it runs (kiosk.txt). Alpine's packages are looked up in OSV
-// (packages.go).
+// binary.json of the service, caddy.json of the source of Caddy, put
+// together again from what the kiosk's names), the digest of Caddy built
+// from that source (caddy.sha256), the service's build information
+// (build.txt), and a kiosk's list of what it runs (kiosk.txt). Alpine's
+// packages are looked up in OSV (packages.go).
 //
 // It joins the findings with the maintainer's judgments in
 // security/assessments.json (records.go) and the published severity ratings
@@ -107,6 +108,7 @@ type scan struct {
 	Database         string     `json:"database,omitempty"`
 	DatabaseModified *time.Time `json:"databaseLastModified,omitempty"`
 	Advisories       int        `json:"advisories"`
+	NotCovered       string     `json:"notCovered,omitempty"`
 }
 
 func (s scan) scanner() string { return strings.TrimSpace(s.Scanner + " " + s.ScannerVersion) }
@@ -118,7 +120,11 @@ func (s scan) said() string {
 	if !s.Complete {
 		return notScanned
 	}
-	return fmt.Sprintf("%s, %s, %s: %s", s.scanner(), s.Platform, s.inventory(), counted(s.Advisories))
+	line := fmt.Sprintf("%s, %s, %s: %s", s.scanner(), s.Platform, s.inventory(), counted(s.Advisories))
+	if s.NotCovered != "" {
+		line += "; not covered: " + s.NotCovered
+	}
+	return line
 }
 
 // result is what one scan found; err says why nothing is known instead.
@@ -181,16 +187,20 @@ func run(folder, version, tree string, at addresses, now time.Time, stdout io.Wr
 	results := []result{
 		scanned(folder, "source", "Application source", partService, nil),
 		scanned(folder, "binary", "Application binary", partService, nil),
-		scanned(folder, "caddy", "Caddy", partCaddy, parts.caddy),
+		scanned(folder, "caddy", "Caddy", partCaddy, parts.sameCaddy),
 		lookup(parts, at.osv+"querybatch"),
 	}
-	for i, r := range results {
+	for i := range results {
+		r := &results[i]
 		if r.scan.Component != partService {
-			results[i].scan.InventoriedAt = &parts.listed
+			r.scan.InventoriedAt = &parts.listed
 		}
 		if r.err != nil {
 			fmt.Fprintf(stdout, "%s: NOT SCANNED: %v\n", r.scan.Target, r.err)
 			continue
+		}
+		if r.scan.Component == partCaddy && parts.caddyCrypto != "" {
+			r.scan.NotCovered = cryptoModule + " " + parts.caddyCrypto
 		}
 		fmt.Fprintf(stdout, "%s: %s\n", r.scan.Target, r.scan.said())
 	}
@@ -320,9 +330,9 @@ type (
 	}
 )
 
-// scanned reads the report NAME.json. A report made from other modules than
-// those in want, where it is given, says nothing about what is installed.
-func scanned(folder, name, target, part string, want []place) result {
+// scanned reads the report NAME.json. One about which the check, where it is
+// given, returns an error says nothing about what is installed.
+func scanned(folder, name, target, part string, check func(sbom, string) error) result {
 	r := result{scan: scan{Target: target, Component: part}}
 	file, err := os.Open(filepath.Join(folder, name+".json"))
 	if err != nil {
@@ -337,8 +347,8 @@ func scanned(folder, name, target, part string, want []place) result {
 		mode, closest = "binary", present
 	}
 	cfg, list, found, err := read(file, mode)
-	if err == nil && part == partCaddy {
-		err = same(list, want)
+	if err == nil && check != nil {
+		err = check(list, folder)
 	}
 	if err != nil {
 		r.err = err
@@ -362,15 +372,22 @@ func scanned(folder, name, target, part string, want []place) result {
 	return r.done(found)
 }
 
-// same returns an error unless the scanned program consists of exactly the
-// modules in want, besides itself and the standard library.
-func same(list sbom, want []place) error {
+// sameCaddy returns an error unless the source that was scanned is that of
+// the kiosk's Caddy. It has exactly the same modules, besides itself and the
+// standard library, and the builder, which left the digest in the folder,
+// made the kiosk's file from it. Alpine's build cannot be made in the builder:
+// of that, which a kiosk runs until it has built its own, only the modules
+// are compared.
+func (p parts) sameCaddy(list sbom, folder string) error {
 	left := map[string]string{}
-	for _, m := range want {
+	for _, m := range p.caddy {
 		left[m.name] = m.version
 	}
 	if len(left) == 0 {
 		return errors.New("the kiosk's list names no module of it")
+	}
+	if p.caddyHash == "" {
+		return errors.New("the kiosk's list does not have its digest")
 	}
 	for _, m := range list.Modules {
 		if m.Version == "" || m.Path == "stdlib" {
@@ -383,6 +400,16 @@ func same(list sbom, want []place) error {
 	}
 	for name := range left {
 		return fmt.Errorf("built again it lacks %s, which the kiosk's has", name)
+	}
+	if !p.caddyBuilt {
+		return nil
+	}
+	again, err := os.ReadFile(filepath.Join(folder, "caddy.sha256"))
+	if err != nil {
+		return fmt.Errorf("it was not built again: %w", err)
+	}
+	if digest := strings.TrimSpace(string(again)); digest != p.caddyHash {
+		return fmt.Errorf("built again it is another file than the kiosk's, with the SHA-256 %q", digest)
 	}
 	return nil
 }

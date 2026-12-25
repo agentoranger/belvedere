@@ -152,6 +152,11 @@ func (a assessment) coverage(b *strings.Builder) {
 			break
 		}
 	}
+	for _, s := range a.Coverage {
+		if s.NotCovered != "" {
+			fmt.Fprintf(b, "\nNot covered: %s, the validated cryptographic module of %s. The scanner assesses Go's cryptography by the Go version, so a vulnerability that Go has corrected since the validation and that remains in the module is not reported.\n", s.NotCovered, s.Target)
+		}
+	}
 	b.WriteString("\n</details>\n")
 }
 

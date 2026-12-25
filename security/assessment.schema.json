@@ -59,6 +59,7 @@
           "inventoriedAt": { "description": "When the installed versions were listed on an installation. Absent for the application, which is built for the scan.", "type": "string", "format": "date-time" },
           "database": { "type": "string" },
           "databaseLastModified": { "description": "Absent for a database that was queried at the time of the scan.", "type": "string", "format": "date-time" },
+          "notCovered": { "description": "A module of the target whose vulnerabilities the scanner cannot report.", "type": "string" },
           "advisories": { "$ref": "#/$defs/count" }
         },
         "if": { "properties": { "complete": { "const": true } } },

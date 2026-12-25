@@ -34,17 +34,18 @@ const (
 const kiosk = `listed 2027-01-12T10:00:00Z
 Alpine 3.25.1
 20616f3437b5175ba0aa034a6dc9a4c3f9c4b6e7412de6afe072ce5bb6cc9f93  /usr/local/lib/visitor/current/visitor
-f3328aa48328c4d730f37fbb70f0ece18c4fc0dbf2296c1826120d703a597f3a  /usr/sbin/caddy
+f3328aa48328c4d730f37fbb70f0ece18c4fc0dbf2296c1826120d703a597f3a  /usr/local/bin/caddy
 go version go1.27.5 linux/amd64
 /usr/local/lib/visitor/current/visitor: go1.27.5
 	dep	example.com/earlier	v0.0.1	h1:abc=
-v2.0.1
+v2.0.1 h1:abc=
 go	go1.27.4
 path	caddy
 mod	caddy	(devel)	
 dep	github.com/caddyserver/caddy/v2	v2.0.1	
 dep	example.com/Used	v0.0.3+incompatible	
-build	CGO_ENABLED=1
+build	CGO_ENABLED=0
+build	GOFIPS140=v0.0.7-0123abcd
 
 busybox-binsh-1.38.0-r13 x86_64 {busybox} (GPL-2.0-only) [installed]
 libssl3-3.5.10-r0 x86_64 {openssl} (Apache-2.0) [installed]
@@ -117,6 +118,8 @@ func newScene(t *testing.T) *scene {
 		"source.json": strings.Join([]string{configSource, progress, modulesOf, text, inModule, inPackage}, "\n"),
 		"binary.json": strings.Join([]string{configBinary, modulesOf, text, inModule, inFunction}, "\n"),
 		"caddy.json":  strings.Join([]string{configSource, caddyModules, text, inCaddy}, "\n"),
+		// Of the program in kiosk.
+		"caddy.sha256": "f3328aa48328c4d730f37fbb70f0ece18c4fc0dbf2296c1826120d703a597f3a\n",
 	}}
 }
 
@@ -325,6 +328,8 @@ Scan date: January 15, 2027 (UTC)
 
 Package inventory: January 12, 2027 (3 days before the scan)
 
+Not covered: golang.org/fips140 v0.0.7-0123abcd, the validated cryptographic module of Caddy. The scanner assesses Go's cryptography by the Go version, so a vulnerability that Go has corrected since the validation and that remains in the module is not reported.
+
 </details>
 `
 	if got := s.left("assessment.md"); got != want {
@@ -362,6 +367,9 @@ func TestFilesAgreeWithTheReport(t *testing.T) {
 		if at := scan.InventoriedAt; (at != nil) != (scan.Component != partService) || at != nil && at.Format(time.RFC3339) != "2027-01-12T10:00:00Z" {
 			t.Errorf("%s has an inventory of %v, want the time of the kiosk's list for what the kiosk installed", scan.Target, at)
 		}
+		if want := map[bool]string{true: "golang.org/fips140 v0.0.7-0123abcd"}[scan.Component == partCaddy]; scan.NotCovered != want {
+			t.Errorf("%s is said not to cover %q, want %q", scan.Target, scan.NotCovered, want)
+		}
 	}
 	if want := repository + "/releases/download/v1.2.3/belvedere-v1.2.3.openvex.json"; open.ID != want {
 		t.Errorf("the OpenVEX document is %s, want its own address %s", open.ID, want)
@@ -380,6 +388,9 @@ func TestFilesAgreeWithTheReport(t *testing.T) {
 		if len(l.Ratings) != 0 != (v.Severity.Status == "rated") {
 			t.Errorf("%s is %s, with %d ratings", v.ID, v.Severity.Status, len(l.Ratings))
 		}
+	}
+	if got := bill.Metadata.Properties[2]; got.Value != "govulncheck 1.11.0, Go 1.27.4, 4 modules: 1 advisory; not covered: golang.org/fips140 v0.0.7-0123abcd" {
+		t.Errorf("the scan of Caddy in CycloneDX is %v", got)
 	}
 	first := bill.Vulnerabilities[0]
 	if got := fmt.Sprint(first.Ratings, first.Affects, first.Workaround); got != "[{{GitHub_M https://www.cve.org/CVERecord?id=CVE-0000-0001} 8.7 high CVSSv4 CVSS:4.0/AV:N/AC:L}] [{Alpine/libssl3} {Alpine/openssl}]Restrict access." {
@@ -432,6 +443,10 @@ func TestIncompleteScanIsReported(t *testing.T) {
 		if strings.Contains(text, "503") || strings.Contains(text, "configuration message") {
 			t.Errorf("the %s gives the reason:\n%s", name, text)
 		}
+		// "Not scanned" says it of all of Caddy.
+		if strings.Contains(strings.ToLower(text), "not covered") || strings.Contains(text, "notCovered") {
+			t.Errorf("the %s names a module of the unscanned Caddy that the scan does not cover:\n%s", name, text)
+		}
 		// Which version a kiosk has is not known, so a tool is told nothing.
 		if name != "report" && name != "assessment" && strings.Contains(text, "GO-0000-0009") {
 			t.Errorf("the %s has an advisory of a component that was not scanned:\n%s", name, text)
@@ -440,7 +455,8 @@ func TestIncompleteScanIsReported(t *testing.T) {
 }
 
 // Caddy is built again for its scan, so a scan of other modules than the
-// kiosk's says nothing about the kiosk's.
+// kiosk's, or of a source that makes another file, says nothing about the
+// kiosk's.
 func TestScanOfAnotherCaddyDoesNotCount(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct{ old, new, want string }{
@@ -461,6 +477,39 @@ func TestScanOfAnotherCaddyDoesNotCount(t *testing.T) {
 		s.files["kiosk.txt"] = strings.Replace(kiosk, "v0.0.3+incompatible\t\n", "v0.0.3+incompatible\t\n=>\texample.com/fork\tv0.0.9\t\n", 1)
 		contains(t, "the output", s.run(), "Caddy: NOT SCANNED: built again it has example.com/Used")
 	})
+	t.Run("another file", func(t *testing.T) {
+		t.Parallel()
+		s := newScene(t)
+		s.files["caddy.sha256"] = "20616f34\n"
+		contains(t, "the output", s.run(), `Caddy: NOT SCANNED: built again it is another file than the kiosk's, with the SHA-256 "20616f34"`)
+	})
+	t.Run("no file", func(t *testing.T) {
+		t.Parallel()
+		s := newScene(t)
+		delete(s.files, "caddy.sha256")
+		contains(t, "the output", s.run(), "Caddy: NOT SCANNED: it was not built again: ")
+	})
+	t.Run("no digest on the kiosk", func(t *testing.T) {
+		t.Parallel()
+		s := newScene(t)
+		s.files["kiosk.txt"] = strings.Replace(kiosk, "/usr/local/bin/caddy", "/opt/caddy", 1)
+		contains(t, "the output", s.run(), "Caddy: NOT SCANNED: the kiosk's list does not have its digest")
+	})
+}
+
+// A kiosk runs Alpine's Caddy until it has built its own. The builder cannot
+// make that file, so its modules decide.
+func TestAlpinesCaddyIsComparedByItsModules(t *testing.T) {
+	t.Parallel()
+	s := newScene(t)
+	s.files["kiosk.txt"] = strings.NewReplacer("/usr/local/bin/caddy", "/usr/sbin/caddy", "build\tGOFIPS140=v0.0.7-0123abcd\n", "").Replace(kiosk)
+	s.files["caddy.sha256"] = "20616f34\n"
+	contains(t, "the output", s.run(), "Caddy: govulncheck 1.11.0, Go 1.27.4, 4 modules: 1 advisory\n")
+	bill := s.left("belvedere-v1.2.3.cdx.json")
+	contains(t, "the bill of materials", bill, `"content": "f3328aa48328c4d730f37fbb70f0ece18c4fc0dbf2296c1826120d703a597f3a"`)
+	if said := bill + s.left("assessment.md"); strings.Contains(said, "fips140") {
+		t.Errorf("the bill of materials or the report names a cryptographic module that Alpine's Caddy does not have:\n%s", said)
+	}
 }
 
 // Nothing is known from each of these, so none may read as nothing found.
@@ -653,6 +702,10 @@ func TestBillOfMaterialsNamesEveryPart(t *testing.T) {
 		for _, c := range all {
 			seen++
 			purls[c.Ref] = c.PURL
+			if c.Ref == "Caddy" && (c.Version != "2.0.1" || len(c.Hashes) != 1 ||
+				c.Hashes[0] != hash{"SHA-256", "f3328aa48328c4d730f37fbb70f0ece18c4fc0dbf2296c1826120d703a597f3a"}) {
+				t.Errorf("Caddy has the version %q and the digests %v, want those of the kiosk's program", c.Version, c.Hashes)
+			}
 			walk(c.Components)
 		}
 	}
@@ -662,6 +715,7 @@ func TestBillOfMaterialsNamesEveryPart(t *testing.T) {
 		"Belvedere/stdlib":           "pkg:golang/std@1.27.5",
 		"Caddy/example.com/Used":     "pkg:golang/example.com/used@v0.0.3+incompatible",
 		"Caddy/stdlib":               "pkg:golang/std@1.27.4",
+		"Caddy/golang.org/fips140":   "pkg:golang/golang.org/fips140@v0.0.7-0123abcd",
 		"Alpine/openssh-server":      "pkg:apk/alpine/openssh-server@10.6_p2-r0?arch=x86_64&distro=alpine-3.25.1&upstream=openssh",
 	} {
 		if purls[ref] != want {

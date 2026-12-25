@@ -39,12 +39,12 @@ service() {
   rm -f "$folder/visitor"
 }
 
-# Alpine's Caddy has no symbol table, so its functions cannot be read from
-# the file. It does list its modules, and Caddy is a program that only
-# imports them: the same program, made again from the same modules with the
-# same Go and the same build settings, is scanned from its source. vulnreport
-# compares the modules.
+# A kiosk's Caddy has no symbol table, so its functions cannot be read from
+# the file. It does list what it was built from: its modules, the version of
+# Go and the build settings. Its source, put together again from that, is
+# scanned and built, and vulnreport compares both with what the kiosk has.
 caddy() {
+  module=github.com/caddyserver/caddy/v2
   mkdir "$folder/caddy"
   cd "$folder/caddy"
   built_with=$(sed -n 's/^go	\(go[0-9.]*\)$/\1/p' "$listed")
@@ -53,23 +53,24 @@ caddy() {
     awk '$1 == "dep" && /^dep/ { print "\t" $2 " " $3 }' "$listed"
     echo ')'
   } >go.mod
-  cat >main.go <<'GO'
-package main
-
-import (
-	caddycmd "github.com/caddyserver/caddy/v2/cmd"
-	_ "github.com/caddyserver/caddy/v2/modules/standard"
-)
-
-func main() { caddycmd.Main() }
-GO
   setting() {
     sed -n "s/^build	$1=//p" "$listed"
   }
-  # A setting that is not listed leaves an empty value, Go's default.
+  # A setting that is not listed leaves an empty value, Go's default. Go adds
+  # the tag for the cryptographic module by itself.
   CGO_ENABLED=$(setting CGO_ENABLED)
-  export CGO_ENABLED GOFLAGS=-mod=mod GOTOOLCHAIN="${built_with:-local}"
-  scan caddy -tags "$(setting -tags)" .
+  GOFIPS140=$(setting GOFIPS140)
+  GOAMD64=$(setting GOAMD64)
+  tags=$(setting -tags | sed 's/,fips140v[0-9.]*$//')
+  export CGO_ENABLED GOFIPS140 GOAMD64 GOFLAGS=-mod=mod GOTOOLCHAIN="${built_with:-local}"
+  go mod download "$module"
+  cat "$(go list -m -f '{{.Dir}}' "$module")/cmd/caddy/main.go" >main.go
+  scan caddy -tags "$tags" . &
+  # As the update run builds it (deploy/update/visitor-update).
+  if go build -tags "$tags" -trimpath -ldflags '-s -w' -o program .; then
+    sha256sum <program | cut -d' ' -f1 >"$folder/caddy.sha256"
+  fi
+  wait
 }
 
 # valid SCHEMA KIND: checks a file against its published schema. The validator

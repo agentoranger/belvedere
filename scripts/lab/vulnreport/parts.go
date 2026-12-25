@@ -16,18 +16,27 @@ type parts struct {
 	service, caddy          []place
 	serviceGo, caddyGo      string
 	caddyVersion, caddyHash string
-	release                 string
-	packages                []alpinePackage
+	// caddyBuilt reports that the kiosk built its Caddy: it is not Alpine's.
+	// caddyCrypto is the version of the cryptographic module in it, which is
+	// not the one of its Go.
+	caddyBuilt  bool
+	caddyCrypto string
+	release     string
+	packages    []alpinePackage
 	// listed is when the kiosk made its list.
 	listed time.Time
 }
+
+// cryptoModule is the name that Go's module cache has for the validated
+// cryptographic module. No advisory names it: they name Go.
+const cryptoModule = "golang.org/fips140"
 
 type alpinePackage struct{ name, version, arch, source string }
 
 var (
 	releaseLine = regexp.MustCompile(`^Alpine (\d+\.\d+\S*)$`)
 	packageLine = regexp.MustCompile(`^(\S+)-(\d[^-\s]*-r\d+) (\S+) \{(\S+)\}`)
-	hashLine    = regexp.MustCompile(`^([0-9a-f]{64})  /usr/sbin/caddy$`)
+	hashLine    = regexp.MustCompile(`^([0-9a-f]{64})  (/usr/local/bin|/usr/sbin)/caddy$`)
 )
 
 // inventory reads a kiosk's list and the service's build information. The
@@ -42,7 +51,9 @@ func inventory(kiosk, build string) parts {
 		} else if m := releaseLine.FindStringSubmatch(line); m != nil {
 			p.release = m[1]
 		} else if m := hashLine.FindStringSubmatch(line); m != nil {
-			p.caddyHash = m[1]
+			p.caddyHash, p.caddyBuilt = m[1], m[2] == "/usr/local/bin"
+		} else if version, ok := strings.CutPrefix(line, "build\tGOFIPS140="); ok {
+			p.caddyCrypto = version
 		} else if m := packageLine.FindStringSubmatch(line); m != nil {
 			p.packages = append(p.packages, alpinePackage{m[1], m[2], m[3], m[4]})
 		} else if !strings.HasPrefix(line, "\t") {
@@ -157,8 +168,12 @@ func partsList(p parts, a assessment) ([]byte, error) {
 	}
 	d.Components = modules(partService, p.service, p.serviceGo)
 	if p.caddyVersion != "" {
+		all := p.caddy
+		if p.caddyCrypto != "" {
+			all = append(slices.Clone(all), place{name: cryptoModule, version: p.caddyCrypto})
+		}
 		caddy := component{Type: "application", Ref: partCaddy, Name: "caddy", Version: strings.TrimPrefix(p.caddyVersion, "v"),
-			Components: modules(partCaddy, p.caddy, p.caddyGo)}
+			Components: modules(partCaddy, all, p.caddyGo)}
 		if p.caddyHash != "" {
 			caddy.Hashes = []hash{{"SHA-256", p.caddyHash}}
 		}

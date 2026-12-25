@@ -283,8 +283,11 @@ func TestPageIsCompletedFromWhatTheReleaseKept(t *testing.T) {
 	if err := os.Remove(filepath.Join(d.stand, "refused")); err != nil {
 		t.Fatal(err)
 	}
+	// Meanwhile a run of other files left its own list and assessment.
+	d.write(filepath.Join(d.tree, ".lab/kiosk.txt"), "of other files")
+	d.write(filepath.Join(d.tree, ".lab/advisories/assessment.md"), "Of other files.")
 	page := func() (string, error) { return d.command("sh", "scripts/release.sh", "page", "v1.0.0") }
-	if out, err := page(); err != nil || d.left("changed") != made+attached || !strings.Contains(d.notes(), "Scanned.") {
+	if out, err := page(); err != nil || d.left("changed") != made+attached || !strings.Contains(d.notes(), "Scanned.") || strings.Contains(d.notes(), "Of other files.") {
 		t.Errorf("the page after the failure: %v, changed %q, want the page and its file:\n%s", err, d.left("changed"), out)
 	}
 	// Another file under a name is reported, not replaced.

@@ -8,10 +8,11 @@
 #   scripts/lab/advisories TAG LIST    leaves SECURITY.md alone: for the release
 #                                      TAG, whose page scripts/release.sh makes
 #
-# What Alpine installs, Caddy included, comes from a list that an end-to-end
-# run left of one of its kiosks: LIST, of the run that passed on the release,
-# or that of the last run to pass (.lab/kiosk.txt). The page, the files of a
-# release and the scanner's reports are left in .lab/advisories.
+# What a kiosk has installed, its own build of Caddy included, comes from a
+# list that an end-to-end run left of one of its kiosks: LIST, of the run that
+# passed on the release, or that of the last run to pass (.lab/kiosk.txt). The
+# page, the files of a release and the scanner's reports are left in
+# .lab/advisories.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -24,10 +25,14 @@ listed=${2:-$LAB_STATE/kiosk.txt}
 [ -f "$listed" ] || die "there is no list of what a kiosk runs ($listed): run scripts/lab/e2e"
 
 lab_init
-# An assessment holds for the web server as the tree sets it up. Whoever looks
-# at the records again writes the day into them, which ends this.
+# An assessment holds for the web server as the tree builds it and sets it
+# up. Of two files, only the lines count that decide what the compiler makes.
+# Whoever looks at the records again writes the day into them, which ends
+# this.
 since=$(cd "$LAB_ROOT" && git log -1 --format=%H -- security/assessments.json)
-changed=$(cd "$LAB_ROOT" && git diff --name-only "$since" -- deploy/caddy internal/system/caddyfile.go)
+decides='GOFIPS140=|tags=-tags|out/caddy|\{"v[0-9]'
+changed=$(cd "$LAB_ROOT" && git diff --name-only "$since" -- deploy/caddy deploy/openrc/caddy internal/caddy internal/system/caddyfile.go &&
+  git diff --name-only -G"$decides" "$since" -- deploy/update/visitor-update internal/system/policy.go)
 [ -z "$changed" ] || say "changed since the last assessment, so look again at what is not affected: $changed"
 
 address=$(lab_builder)
