@@ -60,6 +60,7 @@ func TestImportDirection(t *testing.T) {
 		"system":      {"internal/atomicfile", "internal/certs", "internal/web"},
 		"apply":       {"internal/acme", "internal/brand", "internal/certs", "internal/logfile", "internal/system"},
 		"acme":        {"internal/atomicfile", "internal/dnsq", "internal/system"},
+		"caddy":       {},
 		"store":       {"internal/atomicfile", "internal/brand", "internal/visit", "migrations"},
 		"notify":      {"internal/brand", "internal/email", "internal/m365", "internal/pace", "internal/sched", "internal/settings", "internal/store", "internal/web"},
 		"audit":       {"internal/atomicfile", "internal/brand", "internal/certs", "internal/logfile", "internal/m365", "internal/pace", "internal/store", "internal/web"},
@@ -108,13 +109,13 @@ func TestImportDirection(t *testing.T) {
 }
 
 // Only internal/store imports the SQLite driver. Only backup (as the
-// service), apply (as root) and acme (as the ACME user) start programs, and
-// browsertest, which is in neither build.
+// service), apply (as root), acme (as the ACME user) and caddy (as the build
+// user) start programs, and browsertest, which is in neither build.
 func TestRestrictedImports(t *testing.T) {
 	t.Parallel()
 	only := map[string][]string{
 		"modernc.org/sqlite":                 {"store"},
-		"os/exec":                            {"backup", "apply", "acme", "browsertest"},
+		"os/exec":                            {"backup", "apply", "acme", "caddy", "browsertest"},
 		"github.com/go-ldap/ldap/v3":         {"auth"},
 		"github.com/coreos/go-oidc/v3/oidc":  {"auth"},
 		"golang.org/x/oauth2":                {"auth"},

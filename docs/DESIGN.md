@@ -739,7 +739,7 @@ Code standards (**must**):
 - Dependencies point one way. `cmd/visitor/rules_test.go` lists every package with exactly what it imports, so an added or dropped import changes the list; a new package gets its rules there. It also enforces the dependency budget for `go.mod` and these rules:
   - `visit`, the domain, does no I/O. `brand` and `atomicfile` import nothing.
   - `store` is the only importer of the SQLite driver, `auth` of the OIDC and LDAP modules, and `certs` of the PKCS #12 module.
-  - `os/exec` is restricted to `backup` and `acme`, the packages that start another program (the backup transfer, lego), `apply`, the root job, and `browsertest`, which starts the test browser.
+  - `os/exec` is restricted to `backup`, `acme` and `caddy`, the packages that start another program (the backup transfer, lego, the go command), `apply`, the root job, and `browsertest`, which starts the test browser.
   - `kiosk` (the guest handlers) and `admin` (the staff handlers) never import each other; each reaches the store through its own small interface, which lists every operation it can perform on the record. `cmd/visitor` is the only place that wires concrete types together.
 - The test doubles, the browser driver and the migrated test database (`oidctest`, `ldaptest`, `smtptest`, `syslogtest`, `m365test`, `browsertest`, `storetest`) are never compiled into the binary.
 
