@@ -18,7 +18,7 @@ The lobby tablet runs Android 10 or later with Chrome 137 or later, locked to th
 
 ## Set up a kiosk
 
-Requirements: a Proxmox host, and a network from which the container reaches the Alpine package mirrors, `github.com`, and Go's module proxy and checksum database (`proxy.golang.org` and `sum.golang.org`) over HTTPS. No key, certificate or settings file is required.
+Requirements: a Proxmox host, and a network from which the container reaches the Alpine package mirrors, `github.com`, and Go's module proxy and checksum database (`proxy.golang.org`, which redirects large downloads to `storage.googleapis.com`, and `sum.golang.org`) over HTTPS. No key, certificate or settings file is required.
 
 **1. Create the container** on the Proxmox host from the latest Alpine template available:
 

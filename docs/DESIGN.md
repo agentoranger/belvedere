@@ -353,7 +353,7 @@ The kiosk is an untrusted device in a public lobby: it can add records and close
 - Outbound traffic goes only to:
   - the package repositories;
   - GitHub, over HTTPS for a read-only fetch, or over SSH with a deploy key for a private copy of the repository;
-  - Go's module proxy (`proxy.golang.org`, or the one in `/etc/visitor/goproxy`) and Go's checksum database (`sum.golang.org`), over HTTPS;
+  - Go's module proxy (`proxy.golang.org`, which redirects large downloads to `storage.googleapis.com`, or the one in `/etc/visitor/goproxy`) and Go's checksum database (`sum.golang.org`), over HTTPS;
   - with Microsoft 365 set up, the sign-in and Microsoft Graph endpoints of the registration's cloud;
   - with Active Directory on, the domain controllers on TCP 636, or TCP 389 if plain LDAP was chosen;
   - with SMTP email, the SMTP server (one host, the configured port);

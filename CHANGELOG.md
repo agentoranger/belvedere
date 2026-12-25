@@ -2,6 +2,43 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.30.0 (2026-12-25)
+
+This release adds reliable forwarding of the service log to a syslog server, a Service Log page, and a configurable retention period for logs.
+
+**Database migration:** None
+
+### What's new
+
+- **Syslog forwarding:** Lines written while the service restarts, or while the syslog server is unreachable over TLS or TCP, are delivered afterwards, for as long as the log is kept. Over UDP, lines sent to an unreachable server can be lost. The Auditing page displays the connection, the last line sent, and the number of lines waiting, and sends a test message.
+- **Syslog client certificate:** The Auditing page imports a client certificate for syslog servers that require mutual TLS.
+- **Service Log page:** Administrators search the service log by date, level, and text, and download it.
+- **Log retention:** The Settings page configures how long the service log and the update log are kept, from 30 to 3,650 days. A new installation keeps them for 90 days. An existing installation keeps the service log for two years, as before, and the update log for two years instead of one.
+
+### Changes
+
+- A new installation starts with a retention period of two years for guest details. Existing installations keep their setting.
+- After a start, the service responds while the visit log is being verified, so a start no longer takes longer as the visit log grows. In the service log, the number of events and the chain head moved from the line `serving` to the new line `the visit log was verified`.
+- When the disk is full, the service continues to respond. Previously it restarted. Log lines written during that time are lost.
+- The service log and the update log are rotated daily and compressed one day later. They were rotated weekly and monthly.
+- After a manual rollback to v0.29.0, that release keeps only the 104 newest files of the service log and the 12 newest files of the update log. If the log retention period was changed, it also applies no web server change, renews no certificate from Let's Encrypt, and starts no update run ([Recover from a failed release](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#recover-from-a-failed-release)).
+- The web server log no longer records a request whose response was interrupted. Such an entry contains the URL, which can include a name searched for on the Visits page. Existing entries remain: to remove them, delete the files in `/var/log/caddy/` as root and restart the web server (`rc-service caddy restart`).
+- Web server settings that were rejected or not confirmed are no longer applied again by an update.
+- For Let's Encrypt certificates, the ACME client responds to HTTP-01 validation itself, on the loopback address. The folder `/var/lib/visitor-acme-http` is no longer used and can be deleted.
+- Forwarded syslog messages contain the time at which the line was written, no process ID, and at most 8,192 bytes.
+- The staff pages submit changes made in quick succession in the order in which they were made, and keep an open confirmation unchanged while another action completes. In Firefox, a link selected while a change is being submitted opens its page. Previously, the current page was reloaded instead.
+- Repository addresses that contain a password, or a user name over HTTPS or HTTP, are refused.
+- The repository no longer contains a copy of the Go modules, which an installation has downloaded for each build since v0.28.0.
+
+### Required actions
+
+None for an installation set up as described in the README. An action is required in four cases:
+
+- **The repository address in `/etc/visitor/repository` contains a password, or a user name over HTTPS or HTTP:** Replace it with an SSH address and a deploy key before or after the update ([A private repository](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#a-private-repository)). Until then, update runs of this release fail and raise the alert `update_failed`. The kiosk continues to operate.
+- **A firewall allows the container's outbound connections by hostname:** Allow `storage.googleapis.com` in addition to `proxy.golang.org` and `sum.golang.org`. The Go module proxy redirects large downloads to it.
+- **A monitoring rule matches a message about syslog forwarding:** Two messages have a new text. `the syslog collector is not accepting lines, and they wait in the log` replaces `the syslog collector is not accepting lines, and lines are queued`. `lines may be missing here: the log no longer holds the last line that was forwarded` replaces `lines of the log were not forwarded: the collector was away`.
+- **The installation runs v0.27.1 or earlier:** Its update runs fail, and it continues to run its current release. Update through v0.29.0 ([Update from v0.27.1 or earlier](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#update-from-v0271-or-earlier)).
+
 ## v0.29.0 (2026-12-24)
 
 This release introduces a component inventory, published security assessments, and a software bill of materials (SBOM).

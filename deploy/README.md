@@ -112,6 +112,19 @@ If the newer release saved the settings of the web server, the updates and the l
 
 If every update run stops at `Fetching the repository` with an error about the copy itself, such as `bad object refs/heads/main`, a power failure cut a fetch short. Remove `/var/lib/visitor-update/repo.git` and run `/etc/periodic/daily/visitor-update --now`: the run makes the copy again.
 
+## Update from v0.27.1 or earlier
+
+These releases compile only from the copy of the Go modules that the repository held up to v0.29.0. The update run therefore fails at `Building` each later release, and the kiosk continues to run the release it has. To update it, let its update script skip the later releases: the first run then installs v0.29.0, whose own update script downloads the modules, and the second run installs the newest release.
+
+```sh
+cd /var/lib/visitor-update
+git -C repo.git tag | sort -V | sed '1,/^v0\.29\.0$/d; s/$/ skipped modules/' >>failed
+/etc/periodic/daily/visitor-update --now   # installs v0.29.0
+/etc/periodic/daily/visitor-update --now   # installs the newest release
+```
+
+The first run counts as failed because it skipped a release, although it installed v0.29.0, which the status file reports as running. The second run needs the module proxy and the checksum database named in the main page's requirements. The added lines have no effect on the later releases and can stay. On a kiosk whose automatic updates are disabled, start one run before the first command, so that `repo.git` contains the later releases.
+
 ## Move the container to another host
 
 On x86-64, a release is built for the processor of the host it was built on, and its folder name holds the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts; the daily job detects this and rebuilds the release within one day. Likewise, if an update run is cut short after switching to a new release (a power failure or a kill), the next run, at the latest the daily job, finishes its health check and rolls back if needed. Such a run does only that: it upgrades no package and installs no newer release. To rebuild at once, start the daily job by hand:
@@ -245,7 +258,7 @@ To stop using Let's Encrypt for good, select Turn off, remove the CNAME or the p
 
 ## Recover from a web server lockout
 
-Two safeguards prevent most lockouts. The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames. A change that refuses connections the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings (see "Scheduled tasks" for every revert). If the settings still block access from the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults return, without a confirmation: every hostname is accepted, only TLS 1.3 is enabled, port 80 redirects to HTTPS, FIPS mode is off, the default update schedule applies from its next hour on, and certificates from Let's Encrypt are turned off. The certificate in force stays, and nothing renews it until they are turned on again on the TLS Certificate page.
+Two safeguards prevent most lockouts. The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames. A change that refuses connections the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings (see "Scheduled tasks" for every revert). If the settings still block access from the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults return, without a confirmation: every hostname is accepted, only TLS 1.3 is enabled, port 80 redirects to HTTPS, FIPS mode is off, the default update schedule applies from its next hour on, and certificates from Let's Encrypt are turned off. The log retention period does not change. The certificate in force stays, and nothing renews it until they are turned on again on the TLS Certificate page.
 
 ## Recover from a database that cannot be opened
 
