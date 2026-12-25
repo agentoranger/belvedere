@@ -44,8 +44,8 @@ type journal struct {
 	// change is proven, and then set only if it waits for a confirmation.
 	Serial   int64     `json:"serial"`
 	Deadline time.Time `json:"deadline,omitzero"`
-	// Active is the choices in force before the change, and Tried the
-	// change's own (tried), which a run that undoes it remembers.
+	// Active is the choices in force before the change, and Tried the digest
+	// of the change's own, which a run that undoes it remembers.
 	Active *system.Web `json:"active,omitempty"`
 	Tried  string      `json:"tried"`
 	// Files lists the files the change replaced. The copy of the nth file is
@@ -60,11 +60,12 @@ type kept struct {
 	Was   bool        `json:"was"`
 }
 
-// tried returns a short fingerprint of choices, by which a run knows those it
-// tried already. FIPS mode counts beside the configuration, as Caddy has no
-// directive for it.
-func tried(choices system.Web) string {
-	sum := sha256.Sum256([]byte(choices.Caddyfile() + choices.FIPS))
+// digest returns a short fingerprint by which a run knows what it tried
+// already: choices, which stay the same when another release writes them
+// differently, or the configuration that this release writes.
+func digest(tried any) string {
+	text, _ := json.Marshal(tried)
+	sum := sha256.Sum256(text)
 	return hex.EncodeToString(sum[:12])
 }
 
@@ -120,7 +121,7 @@ func begin(p Paths, st *state, serial int64, choices system.Web, files []kept) (
 			return nil, false, err
 		}
 	}
-	j.Serial, j.Deadline, j.Tried = serial, time.Time{}, tried(choices)
+	j.Serial, j.Deadline, j.Tried = serial, time.Time{}, digest(choices)
 	for _, file := range files {
 		if j.holds(file.Path) {
 			continue

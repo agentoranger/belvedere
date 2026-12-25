@@ -170,11 +170,13 @@ type state struct {
 	// Capabilities is what the program can do (inventory).
 	Capabilities system.Capabilities `json:"capabilities,omitzero"`
 	// Active holds the choices in force, or nil for the defaults. Tried is
-	// the configuration that last failed or was not confirmed, which is
+	// the digest of those that last failed or were not confirmed, which are
 	// not tried again until the choices change or the request asks for it
-	// with a Retry above Retried.
+	// with a Retry above Retried. Failed is the digest of the configuration
+	// that last failed for Active while others wait.
 	Active  *system.Web `json:"active,omitempty"`
 	Tried   string      `json:"tried,omitempty"`
+	Failed  string      `json:"failed,omitempty"`
 	Retried int64       `json:"retried,omitempty"`
 	// Verified is the last proof of what the web server serves, and Checked
 	// what it was made against (mark).
@@ -452,9 +454,14 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// Choices that failed, or that no browser confirmed, are not tried again
 	// every minute (restarting the web server each time) nor by a request of
 	// another kind: they wait for other choices, a new certificate, or the
-	// Administrator's retry.
-	if wanted := tried(request.Web); problem == "" &&
-		(offered || st.Problem == "" || wanted != st.Tried || request.Retry > st.Retried) {
+	// Administrator's retry. The defaults of a missing request do not wait,
+	// and neither does one that follows a request that could not be read.
+	wanted := digest(request.Web)
+	fresh := st.Serial != request.Serial && (wanted != st.Tried || !asked || st.Serial < 0)
+	switch {
+	case problem != "":
+		st.Problem = problem
+	case offered || fresh || st.Problem == "" || request.Retry > st.Retried:
 		var bundle *certs.Bundle
 		refused := ""
 		if offered {
@@ -467,8 +474,17 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		if problem != "" {
 			st.Tried = wanted
 		}
-	} else if problem != "" {
-		st.Problem = problem
+	default:
+		// They go on waiting. A state from before release 0.30 names them by
+		// the text its release wrote for them.
+		st.Tried = wanted
+		// The choices in force get this release's text, unless it failed
+		// already, or a change is still to be confirmed or undone.
+		if text := digest(st.inForce().Caddyfile()); st.Active != nil && st.Failed != text && readJournal(p) == nil {
+			if problem = st.apply(ctx, p, tools, *st.Active, nil, true, request.Serial, now); problem != "" {
+				st.Problem, st.Failed = problem, text
+			}
+		}
 	}
 	st.Serial = request.Serial
 	// An unreadable request was not answered. Serial -1 makes whatever
@@ -562,7 +578,9 @@ func (st *state) answer(p Paths, request system.Request, failed string, now time
 func readRequest(data *os.Root) (request system.Request, asked bool, problem string) {
 	text, err := handed(data, filepath.Join(system.Folder, system.RequestFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return system.Defaults(), false, ""
+		// In the form of a saved request, whose choices have the same digest.
+		request, _ = system.Defaults().Clean()
+		return request, false, ""
 	}
 	if err == nil {
 		request, err = system.ReadRequest(text)

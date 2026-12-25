@@ -483,6 +483,48 @@ func TestRemovedRequestRestoresDefaultsWithoutConfirmation(t *testing.T) {
 	}
 }
 
+// So it is when the defaults are what no browser confirmed before.
+func TestRemovedRequestRestoresDefaultsThatWereRefused(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	web := system.Defaults().Web
+	web.TLS12 = true
+	b.save(web)
+	b.run(noon)
+	defaults, err := system.Defaults().Web.Clean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.save(defaults)
+	b.run(noon.Add(time.Minute))
+	b.run(noon.Add(5 * time.Minute))
+	if status := b.desk.Status(); b.config() == defaults.Caddyfile() || !strings.Contains(status.Problem, "no browser confirmed it") {
+		t.Fatalf("defaults that no browser confirmed: %+v, want the earlier choices in force", status)
+	}
+	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+	request := b.read(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// A web server that does not start with them is not restarted every
+	// minute.
+	b.down = true
+	b.run(noon.Add(6 * time.Minute))
+	b.down = false
+	if ran, status := b.run(noon.Add(7*time.Minute)), b.desk.Status(); ran != "" || !strings.Contains(status.Problem, "the web server did not respond") {
+		t.Errorf("the run after defaults that the web server did not start with ran %q with the status %+v, want no program and that problem", ran, status)
+	}
+	b.write(path, request)
+	b.run(noon.Add(8 * time.Minute))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(9 * time.Minute))
+	if status := b.desk.Status(); b.config() != defaults.Caddyfile() || status.Web.Pending != nil || status.Problem != "" {
+		t.Errorf("after the request file was removed: %+v; want the defaults in force, nothing waiting and no problem", status)
+	}
+}
+
 // The web server is proven again when the program starts again, and every
 // hour. A failure is reported and changes nothing.
 func TestServedPolicyIsProvenAgain(t *testing.T) {
@@ -554,20 +596,167 @@ func TestUpgradeTakesTheRequestAsTheChoicesInForce(t *testing.T) {
 	}
 }
 
+// older makes the configuration in a file what a release that writes it
+// differently would have left. A record is given for a release before 0.30,
+// which named the choices it tried by the text it wrote for them.
+func (b *box) older(config string, record ...string) {
+	b.t.Helper()
+	b.write(config, "# An older release's text.\n"+b.read(config))
+	for _, path := range record {
+		b.write(path, strings.ReplaceAll(b.read(path), digest(b.desk.Request().Web), "older"))
+	}
+}
+
+// waiting returns a box in which choices that no browser will confirm wait
+// for one until four minutes past noon. runs performs the run of a minute in
+// which the choices before them are in force: it checks the restarts of the
+// web server, their text, and that the problem is kept.
+func waiting(t *testing.T) (b *box, choices system.Web, runs func(minute, restarts int, when string)) {
+	t.Helper()
+	b = newBox(t)
+	inForce := system.Defaults().Web
+	inForce.HTTP3 = true
+	b.save(inForce)
+	b.run(noon)
+	choices = inForce
+	choices.Groups = []string{"x25519mlkem768"}
+	b.save(choices)
+	b.run(noon.Add(time.Minute))
+	return b, choices, func(minute, restarts int, when string) {
+		t.Helper()
+		ran := b.run(noon.Add(time.Duration(minute) * time.Minute))
+		if status := b.desk.Status(); strings.Count(ran, "rc-service caddy restart") != restarts || b.config() != inForce.Caddyfile() ||
+			status.Web.Pending != nil || !strings.Contains(status.Problem, "no browser confirmed it") {
+			t.Errorf("%s ran %q with %+v and the configuration\n%s\nwant %d restarts, the choices in force in this release's text, and the problem kept",
+				when, ran, status, b.config(), restarts)
+		}
+	}
+}
+
+// A release that writes the configuration differently does not try choices
+// again that failed or went unconfirmed under the one before, also when the
+// first request it finds is a new one of another kind. It brings the text of
+// those in force up to date, once.
+func TestUpgradeLeavesChoicesThatFailed(t *testing.T) {
+	t.Parallel()
+	b, refused, runs := waiting(t)
+	config, journal := filepath.Join(b.paths.Web, configFile), filepath.Join(b.paths.Web, journalDir)
+	other := func() {
+		t.Helper()
+		if err := b.desk.SaveUpdates(system.Updates{Hour: 2, Days: []string{"sat"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.older(filepath.Join(journal, "0"), filepath.Join(journal, journalFile))
+	runs(5, 2, "the first run, which finds the deadline passed")
+	runs(6, 0, "the second run")
+	b.older(config, filepath.Join(b.paths.Web, stateFile))
+	runs(7, 1, "the first run after an upgrade from a release before 0.30")
+	other()
+	runs(8, 0, "a request of another kind")
+	b.older(config)
+	other()
+	runs(9, 1, "the first run after an upgrade, with a request of another kind")
+	b.save(refused)
+	if b.run(noon.Add(10 * time.Minute)); b.desk.Status().Web.Pending == nil {
+		t.Error("the same choices saved again were not tried again")
+	}
+	runs(13, 1, "the run after their deadline")
+
+	b.older(config)
+	b.down = true
+	ran := b.run(noon.Add(14 * time.Minute))
+	problem := b.desk.Status().Problem
+	if strings.Count(ran, "restart") != 2 || !strings.HasPrefix(problem, "Failed to apply the change: the web server did not respond.") {
+		t.Errorf("a new text that the web server does not start with ran %q and reported %q; want it tried and undone, and that problem", ran, problem)
+	}
+	b.down = false
+	if ran := b.run(noon.Add(15 * time.Minute)); ran != "" || b.desk.Status().Problem != problem {
+		t.Errorf("the run after it ran %q and reported %q, want the text not tried again and the problem kept", ran, b.desk.Status().Problem)
+	}
+}
+
+// Choices that wait for a confirmation during an upgrade are renewed with a
+// new deadline. Once that has passed, those in force before them are renewed
+// too: the journal holds them in the older release's text.
+func TestUpgradeRenewsWhatAnUnconfirmedChangeRestores(t *testing.T) {
+	t.Parallel()
+	b, choices, runs := waiting(t)
+	b.older(filepath.Join(b.paths.Web, configFile))
+	b.older(filepath.Join(b.paths.Web, journalDir, "0"))
+	ran := b.run(noon.Add(3 * time.Minute))
+	if pending := b.desk.Status().Web.Pending; strings.Count(ran, "restart") != 1 || b.config() != choices.Caddyfile() || pending == nil || !pending.Deadline.Equal(noon.Add(6*time.Minute)) {
+		t.Errorf("the first run after the upgrade ran %q with %+v waiting; want one restart, the choices in this release's text and three more minutes", ran, pending)
+	}
+	runs(6, 2, "the run after the deadline")
+	runs(7, 0, "the run after that")
+}
+
+// While an undo cannot restore a file, the choices in force are not written
+// over it: that would end the undo with the other files as the change left
+// them.
+func TestUnfinishedUndoIsLeftToTheNextRun(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	web := system.Defaults().Web
+	web.HTTP3 = true
+	b.save(web)
+	b.run(noon)
+	good, config := b.config(), filepath.Join(b.paths.Web, configFile)
+	if _, _, err := begin(b.paths, &state{Active: &web}, 1, b.desk.Request().Web, []kept{{Path: config}}); err != nil {
+		t.Fatal(err)
+	}
+	b.write(config, "broken\n")
+	saved := filepath.Join(b.paths.Web, journalDir, "0")
+	if err := os.Rename(saved, saved+".away"); err != nil {
+		t.Fatal(err)
+	}
+	ran := b.run(noon.Add(time.Minute))
+	if problem := b.desk.Status().Problem; ran != "" || b.config() != "broken\n" || !strings.Contains(problem, "not restored yet") {
+		t.Errorf("the run that cannot restore the configuration ran %q and reported %q, want no program and that it is tried again", ran, problem)
+	}
+	if err := os.Rename(saved+".away", saved); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "rc-service caddy restart" || b.config() != good {
+		t.Errorf("the run that can restore it ran %q, want a restart with the earlier configuration", ran)
+	}
+}
+
+// A change that waits for its confirmation is not kept by an upgrade, also
+// when the problem reported is that of a certificate offered meanwhile.
+func TestUpgradeKeepsNoUnconfirmedChange(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	narrower := system.Defaults().Web
+	narrower.Groups = []string{"x25519mlkem768"}
+	b.save(narrower)
+	b.run(noon)
+	b.write(filepath.Join(b.paths.Data, system.Folder, system.Offered), "no certificate\n")
+	b.announce()
+	b.run(noon.Add(time.Minute))
+	b.older(filepath.Join(b.paths.Web, configFile))
+	ran := b.run(noon.Add(2 * time.Minute))
+	if status := b.desk.Status(); ran != "" || status.Web.Pending == nil || !strings.HasPrefix(status.Problem, "Failed to apply the certificate") {
+		t.Errorf("the first run after the upgrade ran %q with %+v; want no program, the change still waiting and the certificate's problem", ran, status)
+	}
+}
+
 // Only choices answered without a problem, with a configuration generated
 // here, are taken as in force; otherwise the defaults are, so narrower
-// choices wait for a confirmation.
+// choices wait for a confirmation. Beside choices answered with a problem,
+// nothing says which are in force, so the file is left as it is.
 func TestUpgradeTakesOnlyAnsweredChoices(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		config, state string
-		waits         bool
+		waits, stays  bool
 	}{
-		"answered":                 {"an older release's text\n", `{"serial": 1}`, false},
-		"no generated text":        {"", `{"serial": 1}`, true},
-		"answered with a problem":  {"an older release's text\n", `{"serial": 1, "problem": "Failed."}`, true},
-		"not answered":             {"an older release's text\n", `{"serial": 0}`, true},
-		"choices in force already": {"an older release's text\n", `{"serial": 1, "active": {"groups": ["x25519mlkem768", "x25519", "secp256r1", "secp384r1"]}}`, true},
+		"answered":                 {"an older release's text\n", `{"serial": 1}`, false, false},
+		"no generated text":        {"", `{"serial": 1}`, true, false},
+		"answered with a problem":  {"an older release's text\n", `{"serial": 1, "problem": "Failed."}`, false, true},
+		"not answered":             {"an older release's text\n", `{"serial": 0}`, true, false},
+		"choices in force already": {"an older release's text\n", `{"serial": 1, "active": {"groups": ["x25519mlkem768", "x25519", "secp256r1", "secp384r1"]}}`, true, false},
 	} {
 		b := newBox(t)
 		web := system.Defaults().Web
@@ -578,8 +767,8 @@ func TestUpgradeTakesOnlyAnsweredChoices(t *testing.T) {
 		}
 		b.write(filepath.Join(b.paths.Web, stateFile), c.state)
 		b.run(noon)
-		if waits := b.desk.Status().Web.Pending != nil; waits != c.waits {
-			t.Errorf("%s: the narrower choices wait for a confirmation: %v, want %v", name, waits, c.waits)
+		if waits, stays := b.desk.Status().Web.Pending != nil, b.config() == c.config; waits != c.waits || stays != c.stays {
+			t.Errorf("%s: the narrower choices wait for a confirmation: %v, and the file stays as it was: %v, want %v and %v", name, waits, stays, c.waits, c.stays)
 		}
 	}
 }

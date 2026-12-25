@@ -800,6 +800,27 @@ func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 	}
 }
 
+// A request that an earlier release could not read during a rollback counts
+// as new once this one is back: the problem reported then goes, and choices
+// that had failed are tried again, which brings back their own.
+func TestRequestReadAgainAfterARollbackIsNew(t *testing.T) {
+	t.Parallel()
+	b, choices, _ := waiting(t)
+	b.run(noon.Add(5 * time.Minute))
+	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+	request := b.read(path)
+	b.write(path, `{"version":99}`)
+	b.run(noon.Add(6 * time.Minute))
+	if problem := b.desk.Status().Problem; problem != string(system.ErrNewer) {
+		t.Fatalf("the problem with a request in a newer format: %q, want the ErrNewer text", problem)
+	}
+	b.write(path, request)
+	b.run(noon.Add(7 * time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Pending == nil || b.config() != choices.Caddyfile() {
+		t.Errorf("status once the request can be read again: %+v, want no problem and its choices waiting for a confirmation", status)
+	}
+}
+
 // An unreadable request was not answered, so whatever replaces it is new,
 // including no request at all once the file is deleted.
 func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
