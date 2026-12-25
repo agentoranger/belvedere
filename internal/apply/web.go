@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -98,12 +99,56 @@ func healthy(ctx context.Context, host string) error {
 	return err
 }
 
-// options returns the file content that tells Caddy's service to run the
-// configuration generated here.
-func options(p Paths) string {
-	return "# Written by " + brand.Name + " (visitor system). Caddy runs the configuration\n" +
-		"# that is made from the choices on the Web server page.\n" +
-		"caddy_opts=\"--config " + filepath.Join(p.Web, configFile) + " --adapter caddyfile\"\n"
+// options returns what the options file of Caddy's service must hold for the
+// choices: which configuration it runs, and its FIPS mode. The lines of anyone
+// else in the file stay, before these: of two that set one variable, the
+// shell takes the last.
+func options(p Paths, choices system.Web) string {
+	ours := []string{
+		"# Written by " + brand.Name + " (visitor system). Caddy runs the configuration",
+		"# that is made from the choices on the Web server page.",
+		"caddy_opts=\"--config " + filepath.Join(p.Web, configFile) + " --adapter caddyfile\"",
+	}
+	have, _ := os.ReadFile(p.Options)
+	var lines []string
+	for line := range strings.Lines(string(have)) {
+		line = strings.TrimSuffix(line, "\n")
+		if _, mode := fipsLine(line); !mode && !slices.Contains(ours, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(append(append(lines, ours...), fipsVariable+fipsMode(choices)), "\n") + "\n"
+}
+
+// fipsVariable starts the line of the options file that states the FIPS mode.
+const fipsVariable = "caddy_fips="
+
+// fipsLine returns the mode that a line states, as the shell reads it: a
+// comment can follow.
+func fipsLine(line string) (mode string, found bool) {
+	mode, found = strings.CutPrefix(strings.TrimSpace(line), fipsVariable)
+	mode, _, _ = strings.Cut(strings.ReplaceAll(mode, "\t", " "), " ")
+	return strings.Trim(mode, `"'`), found
+}
+
+// fipsMode returns the choices' FIPS mode as Caddy's service and Go name it.
+func fipsMode(choices system.Web) string {
+	if choices.FIPS == system.FIPSRequired {
+		return "on"
+	}
+	return "off"
+}
+
+// fipsOption returns the FIPS mode that the options file states, or "".
+func fipsOption(p Paths) string {
+	stated := ""
+	have, _ := os.ReadFile(p.Options)
+	for line := range strings.Lines(string(have)) {
+		if mode, found := fipsLine(line); found {
+			stated = mode
+		}
+	}
+	return stated
 }
 
 // keep writes a file as put does, unless it already has that content.

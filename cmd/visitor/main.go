@@ -27,6 +27,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/caddy"
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/kiosk"
 	"github.com/agentoranger/belvedere/internal/logfile"
@@ -59,6 +60,8 @@ func main() {
 		fmt.Println(build)
 	case name == "system":
 		os.Exit(apply.Main(os.Args))
+	case name == "caddy":
+		os.Exit(caddy.Main(os.Args[2:]))
 	case name == "acme":
 		if err := acme.Run(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, "visitor acme:", err)
@@ -85,33 +88,56 @@ func main() {
 
 // command returns the command the arguments name ("" for the service), and
 // false for a refused line. Only the root job ("system", which cron starts
-// every minute) runs as root. "acme" and the service refuse root: the root
-// job starts acme as the ACME user, and a root service would take over the
-// running service's socket and open its database a second time.
+// every minute) runs as root. The service, "acme" and "caddy" refuse root:
+// a root service would take over the running service's socket and open its
+// database a second time, and the other two are started as users of their
+// own, because they handle what comes from outside.
 func command(words []string, root bool) (string, bool) {
 	switch {
-	case surplus(words):
-		return "", false
 	case len(words) == 0:
 		return "", !root
-	case words[0] == "version", words[0] == "system", words[0] == "acme" && !root:
+	case !known(words):
+		return "", false
+	case words[0] == "version", words[0] == "system", !root:
 		return words[0], true
 	}
 	return "", false
 }
 
-// surplus reports whether there are too many arguments, so that a mistyped
-// line is not run as the command it starts with. The one two-word line is
-// "system watch", the root job's second process.
-func surplus(words []string) bool {
-	return len(words) > 1 && !(len(words) == 2 && words[0] == "system" && words[1] == "watch")
+// longer holds the lines of more than one word, with the least and the most
+// words that may follow. "system watch" is the root job's second process, and
+// the update run uses the others.
+var longer = map[string][2]int{
+	"system watch": {0, 0}, "system verify": {0, 1}, "system module": {1, 1},
+	"caddy release": {0, 1}, "caddy unchanged": {0, 0}, "caddy newest": {1, 1}, "caddy compatible": {1, 1}, "caddy own": {1, 1},
+}
+
+// known reports whether the words are a whole line, so that a mistyped one is
+// not run as the command it starts with.
+func known(words []string) bool {
+	if len(words) == 1 {
+		return words[0] == "version" || words[0] == "system" || words[0] == "acme"
+	}
+	more, found := longer[words[0]+" "+words[1]]
+	return found && len(words)-2 >= more[0] && len(words)-2 <= more[1]
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
-	fmt.Fprintln(os.Stderr, "       visitor version    the build")
-	fmt.Fprintln(os.Stderr, "       visitor system     the root job, which cron starts each minute")
-	fmt.Fprintln(os.Stderr, "       visitor acme       a certificate order, which the root job starts as visitor-acme")
+	fmt.Fprint(os.Stderr, `usage: visitor                          the service, as its own user and never as root
+       visitor version                  the build
+       visitor system                   the root job, which cron starts each minute
+       visitor system verify            what the web server serves, checked against the settings
+       visitor system verify PROGRAM    whether that build of Caddy fits them
+       visitor system module GOROOT     the validated FIPS module that this Go has
+       visitor acme                     a certificate order, which the root job starts as visitor-acme
+
+The update run starts these as visitor-build, in the folder where it builds Caddy:
+       visitor caddy release [RUNNING]   the release to build
+       visitor caddy unchanged           whether the running build still has the newest modules
+       visitor caddy newest VERSION      the newest modules
+       visitor caddy compatible VERSION  the newest that compile, when those did not
+       visitor caddy own VERSION         the modules that the release names itself
+`)
 	os.Exit(2)
 }
 

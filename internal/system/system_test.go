@@ -2,6 +2,7 @@ package system
 
 import (
 	"crypto"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -480,6 +481,36 @@ func TestDeskKeepsARequestItCannotRead(t *testing.T) {
 	}
 	if err := desk.UpdateNow(); err != nil || desk.Request().UpdateNow != 1 {
 		t.Errorf("UpdateNow over a damaged request: error %v, request %+v; want it replaced by the defaults and the change", err, desk.Request())
+	}
+}
+
+// With the request file gone or damaged, the next request keeps the FIPS mode
+// that is in force, whatever it asks for. It brings back no other choice: root
+// may have removed the file to get rid of one that locked everyone out.
+func TestRequestAfterALostOneKeepsOnlyFIPSMode(t *testing.T) {
+	t.Parallel()
+	active := Defaults().Web.RequireFIPS()
+	active.Restrict, active.Names, active.TLS12 = true, []string{"visitor.example.com"}, true
+	report, err := json.Marshal(Status{Web: WebState{Active: &active}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, left := range map[string]string{"gone": "", "damaged": "{"} {
+		desk := openDesk(t)
+		if err := os.WriteFile(filepath.Join(desk.answers, StatusFile), report, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if left != "" {
+			if err := desk.write(RequestFile, []byte(left)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := desk.CheckNow(); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := desk.Request().Web, Defaults().Web.RequireFIPS(); got.Caddyfile() != want.Caddyfile() || got.FIPS != want.FIPS {
+			t.Errorf("after a check for updates over a request that is %s: %+v, want %+v", what, got, want)
+		}
 	}
 }
 

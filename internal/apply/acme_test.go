@@ -266,6 +266,11 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 	if e := b.proved[len(b.proved)-1]; e.Public != acmeName || e.Roots != filepath.Join(b.paths.ACME, "roots.pem") {
 		t.Errorf("a day later the proof checked trust for %q under %q, want %q under the configuration's roots", e.Public, e.Roots, acmeName)
 	}
+	// A new build of the web server is not judged by that.
+	b.ask("verify")
+	if e := b.proved[len(b.proved)-1]; e.Public != "" || e.Leaf == nil {
+		t.Errorf("for the update run the proof checked trust for %q, want only that the installed certificate is served", e.Public)
+	}
 }
 
 func TestOnlyTheCertificateTheACMEClientIssuedIsCheckedForTrust(t *testing.T) {
@@ -296,6 +301,29 @@ func TestOnlyTheCertificateTheACMEClientIssuedIsCheckedForTrust(t *testing.T) {
 		if e.Public != c.public || e.Roots != "" {
 			t.Errorf("%s: the proof checks trust for %q under %q, want %q under the system's roots", c.what, e.Public, e.Roots, c.public)
 		}
+	}
+}
+
+// A certificate is installed with the choices in force, so it is in the FIPS
+// mode that the options file states, also where the saved state that named
+// them was lost and the request cannot be applied.
+func TestACMEInstallsInTheStatedFIPSMode(t *testing.T) {
+	t.Parallel()
+	b, ca := acmeBox(t)
+	b.info, b.reject = validatedInfo, []string{"secp521r1"}
+	b.write(b.paths.Options, "caddy_fips=on\n")
+	web := system.Defaults().Web.RequireFIPS()
+	web.Groups = append(web.Groups, "secp521r1")
+	b.save(web)
+	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
+	b.run(noon)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(time.Second))
+	certificate, key := ca.issue(t, ecKey(t), acmeName)
+	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
+	b.run(noon.Add(2 * time.Minute))
+	if status := b.desk.Status(); b.read(b.paths.Certificate) != string(certificate) || b.mode != "on" || status.Web.Active == nil || status.Web.Active.FIPS != system.FIPSRequired {
+		t.Errorf("the issued certificate came in force with %+v and FIPS mode %q, want it served in the mode", status.Web.Active, b.mode)
 	}
 }
 

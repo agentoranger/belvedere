@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -83,12 +82,16 @@ type Capabilities struct {
 	// it, as `caddy build-info` reports.
 	Caddy string `json:"caddy,omitempty"`
 	Go    string `json:"go,omitempty"`
+	// Build is the name the update run gave its build of the program, or
+	// empty for Alpine's, and SHA256 the digest of the program's file.
+	Build  string `json:"build,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 	// Groups and Suites are the values of the lists above that `caddy
 	// validate` accepted, in list order.
 	Groups []string `json:"groups"`
 	Suites []string `json:"suites"`
-	// Module is the Go Cryptographic Module version that Caddy was built
-	// with (GOFIPS140), or empty for Go's development module, which no
+	// Module is the version of the Go Cryptographic Module that Caddy was
+	// built with (GOFIPS140), or empty for Go's development module, which no
 	// certificate covers.
 	Module string `json:"module,omitempty"`
 }
@@ -116,87 +119,47 @@ func (c Capabilities) Assumed() Capabilities {
 // Module is a version of the Go Cryptographic Module that NIST's
 // Cryptographic Module Validation Program has validated.
 type Module struct {
-	Version     string
+	// Version is the version as a build records it (GOFIPS140), exactly. It
+	// also names the archive in Go's lib/fips140 that a build takes the
+	// module from, and Archive is that archive's SHA-256 digest.
+	Version, Archive string
+	// Certificate is the number of the CMVP certificate.
 	Certificate string
-	// Go lists, for each line of Go releases, the first release that
-	// carries the validated build of the module; every line after the last
-	// one listed carries it too. An earlier release of a listed line has an
-	// earlier, unvalidated iteration of the same version.
-	Go []string
 }
 
-// Validated holds the validated module versions, as go.dev/doc/security/fips140
-// and the CMVP certificates state them (checked 2026-12-19). A module that is
-// not here is not offered as FIPS mode, whatever else is true.
+// Validated lists the validated modules, newest first, with the digest that
+// section 11.1 of each certificate's security policy states (read
+// 2026-12-25). It is maintained by hand, after reading a new certificate's
+// status and policy: nothing found at run time is trusted. The web server is
+// built with the first one that the installed Go carries.
 var Validated = []Module{
-	{"v1.0.0", "5247", []string{"go1.24.8", "go1.25.2", "go1.26"}},
-	{"v1.26.0", "5581", []string{"go1.26.12", "go1.27.5", "go1.28"}},
-}
-
-// goRelease splits a Go version such as go1.27.4 into its line (27) and
-// release (4).
-func goRelease(version string) (line, release int, ok bool) {
-	parts := strings.Split(strings.TrimPrefix(version, "go"), ".")
-	if len(parts) < 2 || parts[0] != "1" {
-		return 0, 0, false
-	}
-	line, err := strconv.Atoi(parts[1])
-	if err == nil && len(parts) > 2 {
-		release, err = strconv.Atoi(parts[2])
-	}
-	return line, release, err == nil
-}
-
-// carries reports whether a Go release carries the validated build of m.
-func (m Module) carries(goVersion string) bool {
-	line, release, ok := goRelease(goVersion)
-	if !ok {
-		return false
-	}
-	for i, first := range m.Go {
-		l, r, _ := goRelease(first)
-		if line == l {
-			return release >= r
-		}
-		if i == len(m.Go)-1 {
-			return line > l
-		}
-	}
-	return false
+	{"v1.26.0-cd900eea", "9d85129ac28dfceee1634777673d2f712557d16da31534e608dd36a507be2912", "5581"},
+	{"v1.0.0-c2097c7c", "daf3614e0406f67ae6323c902db3f953a1effb199142362a039e7526dfb9368b", "5247"},
 }
 
 // FIPSReady returns why FIPS mode cannot be required with these
-// capabilities, or "" if it can: a Caddy built with a module version that
-// has a validation certificate, by a Go release that carries its validated
-// build. The root job checks after a restart that the module runs in its
-// approved mode; that the platform is one the module's security policy
-// names stays the operator's attestation.
+// capabilities, or "" if it can: with a Caddy whose build records a
+// validated module. The root job checks after a restart that the module runs
+// in its approved mode; that the platform is one the module's security
+// policy names stays the operator's attestation.
 func (c Capabilities) FIPSReady() string {
-	if !c.Known() {
+	switch {
+	case !c.Known():
 		return "Caddy's capabilities are not known yet."
-	}
-	if c.Module == "" {
+	case c.Module == "":
 		return "Caddy has no validated FIPS module."
+	case c.Certificate() == "":
+		return "FIPS module " + c.Module + " is not validated."
 	}
-	// A build may name the module with a suffix after its version.
-	version, _, _ := strings.Cut(c.Module, "-")
-	for _, m := range Validated {
-		if m.Version == version {
-			if !m.carries(c.Go) {
-				return "Caddy's " + c.Go + " predates validated " + version + "."
-			}
-			return ""
-		}
-	}
-	return "Caddy's FIPS module " + c.Module + " is not validated."
+	return ""
 }
 
 // Certificate returns the CMVP certificate number of the module the
-// capabilities name, or "" if it has none.
+// capabilities name, or "" if it has none. The whole version must match: one
+// without its suffix, or with another, can be an earlier iteration.
 func (c Capabilities) Certificate() string {
-	version, _, _ := strings.Cut(c.Module, "-")
 	for _, m := range Validated {
-		if m.Version == version && c.FIPSReady() == "" {
+		if m.Version == c.Module {
 			return m.Certificate
 		}
 	}
@@ -220,6 +183,16 @@ type Effective struct {
 	// listens on.
 	Protocols []string
 	Ports     []string
+}
+
+// RequireFIPS returns the choices with FIPS mode required, without the groups
+// and suites that the mode does not allow.
+func (w Web) RequireFIPS() Web {
+	refused := func(value string) bool { return !FIPSAllows(value) }
+	w.FIPS = FIPSRequired
+	w.Groups = slices.DeleteFunc(slices.Clone(w.Groups), refused)
+	w.Suites = slices.DeleteFunc(slices.Clone(w.Suites), refused)
+	return w
 }
 
 // mode returns the post-quantum mode that a list of groups amounts to.
@@ -292,14 +265,14 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	e := Effective{Mode: w.Mode(), FIPS: w.FIPS == FIPSRequired, TLS12: w.TLS12, Groups: w.Groups}
 	for _, group := range w.Groups {
 		if !slices.Contains(caps.Groups, group) {
-			return e, web.Problem("The installed web server does not support the key exchange group " + label(Groups, group) + ".")
+			return e, web.Problem("Caddy does not support the key exchange group " + label(Groups, group) + ".")
 		}
 	}
 	if w.TLS12 {
 		e.Suites = w.Suites
 		for _, suite := range w.Suites {
 			if !slices.Contains(caps.Suites, suite) {
-				return e, web.Problem("The installed web server does not support the cipher suite " + suite + ".")
+				return e, web.Problem("Caddy does not support the cipher suite " + suite + ".")
 			}
 		}
 	}

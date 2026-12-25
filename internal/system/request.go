@@ -310,7 +310,7 @@ func (r Request) Clean() (Request, error) {
 		}
 	}
 	// No page sends such a request. The root job reports it, after "Failed to
-	// read the request: ", as it reports a file that is no request.
+	// read the saved settings: ", as it reports a file that is no request.
 	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || r.Confirm < 0 || r.Confirm > r.Serial || r.Retry < 0 || r.Retry > r.Serial || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial ||
 		r.ACME.Test < 0 || r.ACME.Test > r.Serial || r.ACME.Renew < 0 || r.ACME.Renew > r.Serial {
 		return r, web.Problem("the serial numbers in the request file are out of order.")
@@ -440,12 +440,13 @@ type Status struct {
 // program can do, what is in force, and what a connection to it showed.
 type WebState struct {
 	Capabilities Capabilities `json:"capabilities,omitzero"`
-	// Active holds the choices in force. A change that was refused, rolled
-	// back or not confirmed leaves the previous choices here, while the
-	// request still holds the new ones.
+	// Active holds the choices in force: the defaults if none were made, in
+	// the FIPS mode the web server starts in. A change that was refused,
+	// rolled back or not confirmed leaves the previous choices here, while
+	// the request still holds the new ones.
 	Active *Web `json:"active,omitempty"`
 	// Pending is a change in force that waits for a browser's confirmation
-	// until Deadline, after which the root job restores Active.
+	// until Deadline, after which the root job restores those before it.
 	Pending *Pending `json:"pending,omitempty"`
 	// Verified is the last connection that checked the served certificate
 	// and policy.

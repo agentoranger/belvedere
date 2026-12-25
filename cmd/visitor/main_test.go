@@ -70,8 +70,8 @@ func (s *safeBuilder) String() string {
 	return s.b.String()
 }
 
-// A word too many, an unknown word, and the service or acme as root are
-// refused; "system watch" is the one two-word line.
+// A word too many or too few, an unknown word, and the service, acme or caddy
+// as root are refused.
 func TestCommandLine(t *testing.T) {
 	t.Parallel()
 	refused := "refused"
@@ -86,6 +86,11 @@ func TestCommandLine(t *testing.T) {
 		{"acme", false, "acme"}, {"acme", true, refused},
 		{"serve", false, refused}, {"system now", true, refused}, {"acme now", false, refused}, {"version extra", false, refused},
 		{"watch system", true, refused}, {"system watch again", true, refused},
+		{"system verify", true, "system"}, {"system verify /srv/caddy", true, "system"}, {"system verify /srv/caddy again", true, refused},
+		{"system module /usr/lib/go", true, "system"}, {"system module", true, refused}, {"system module /usr/lib/go again", true, refused},
+		{"caddy release", false, "caddy"}, {"caddy release v2.11.9", false, "caddy"}, {"caddy release v2.11.9 again", false, refused}, {"caddy release", true, refused},
+		{"caddy", false, refused}, {"caddy run", false, refused}, {"caddy newest", false, refused}, {"caddy newest v2.11.9", false, "caddy"}, {"caddy own v2.11.9", true, refused},
+		{"caddy own v2.11.9", false, "caddy"}, {"caddy unchanged", false, "caddy"}, {"caddy unchanged v2.11.9", false, refused}, {"caddy compatible v2.11.9", false, "caddy"}, {"caddy compatible v2.11.9 v2.11.8", false, refused},
 	} {
 		got, ok := command(strings.Fields(test.line), test.root)
 		if !ok {

@@ -54,9 +54,14 @@ type Paths struct {
 	// Options is the file that tells Caddy's service which configuration to
 	// run.
 	Options string
-	// Caddy is the web server's program, and Process the pid file of its
-	// supervisor, which every start of its service writes again.
-	Caddy, Process string
+	// Caddy is the web server's program, the update run's own build, and
+	// Stock Alpine's, which runs until there is one. Shipped is the release's
+	// configuration, which it runs until one is generated from choices.
+	Caddy, Stock, Shipped string
+	// Process is the pid file of the web server's supervisor, which every
+	// start of its service writes again, and Processes the folder with every
+	// process.
+	Process, Processes string
 	// Lock is the update run's lock, so the two never change the web server
 	// at the same time.
 	Lock string
@@ -86,8 +91,11 @@ var Production = Paths{
 	Certificate: system.CertificateFile,
 	Key:         system.KeyFile,
 	Options:     "/etc/conf.d/caddy",
-	Caddy:       "/usr/sbin/caddy",
+	Caddy:       "/usr/local/bin/caddy",
+	Stock:       "/usr/sbin/caddy",
+	Shipped:     "/etc/caddy/Caddyfile",
 	Process:     "/run/supervise-caddy.pid",
+	Processes:   "/proc",
 	Lock:        "/run/visitor-update.lock",
 	Watch:       "/run/visitor-system.lock",
 	Update:      "/etc/periodic/daily/visitor-update",
@@ -100,6 +108,15 @@ var Production = Paths{
 	ACMEUser:    "visitor-acme",
 	Lego:        "/usr/bin/lego",
 	Binary:      "/usr/local/bin/visitor",
+}
+
+// installed returns the paths with the web server's program that runs: the
+// update run's build, or Alpine's until there is one.
+func (p Paths) installed() Paths {
+	if _, err := os.Stat(p.Caddy); err != nil {
+		p.Caddy = p.Stock
+	}
+	return p
 }
 
 // toolset holds the programs and the health check this run needs. The tests
@@ -144,10 +161,14 @@ var real = toolset{
 const (
 	configFile = "Caddyfile"
 	stateFile  = "state.json"
-	// hostFile holds the host name the update run uses for its health check
-	// while the web server responds only to certain names.
+	// hostFile holds the host name the update run uses for its health check:
+	// the web server may respond only to certain names.
 	hostFile = "host"
 )
+
+// failedFile is the update run's record, beside its answers, of the builds
+// of the web server that failed here and are not tried again.
+const failedFile = "failed.caddy"
 
 // state is the state a run keeps for the next run.
 type state struct {
@@ -168,7 +189,7 @@ type state struct {
 	// in effect until another change is requested.
 	Problem string `json:"problem,omitempty"`
 	Serial  int64  `json:"serial"`
-	// Caddy is the web server's version, and CaddyFile the size and
+	// Caddy is the web server's version, and CaddyFile the file, size and
 	// modification time of the program that reported it. The program is
 	// asked again only when those have changed.
 	Caddy     string `json:"caddy,omitempty"`
@@ -178,10 +199,12 @@ type state struct {
 	// Active holds the choices in force, or nil for the defaults. Tried is
 	// the digest of those that last failed or were not confirmed, which are
 	// not tried again until the choices change or the request asks for it
-	// with a Retry above Retried. Failed is the digest of the configuration
-	// that last failed for Active while others wait.
+	// with a Retry above Retried. Offered is whether they came with a
+	// certificate, which the problem may be about. Failed is the digest of
+	// the configuration that last failed for Active while others wait.
 	Active  *system.Web `json:"active,omitempty"`
 	Tried   string      `json:"tried,omitempty"`
+	Offered bool        `json:"offered,omitempty"`
 	Failed  string      `json:"failed,omitempty"`
 	Retried int64       `json:"retried,omitempty"`
 	// Verified is the last proof of what the web server serves, and Checked
@@ -231,13 +254,25 @@ func limit(span, patience time.Duration) time.Duration {
 }
 
 // Main is the root job: `visitor system`, as cron starts it, and
-// `visitor system watch`, the process that takes the minute. args are the
+// `visitor system watch`, the process that takes the minute. The other words
+// after `visitor system` are the update run's questions. args are the
 // process's own, and the result is its exit code.
 func Main(args []string) int {
 	// Cron gives its jobs a short PATH that does not include the web server
 	// or the service manager.
 	os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-	if err := job(args, Production, real); err != nil {
+	var err error
+	if words := args[2:]; len(words) == 0 || words[0] == "watch" {
+		err = job(args, Production, real)
+	} else {
+		var answer string
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
+		if answer, err = question(ctx, Production, real, words, time.Now()); answer != "" {
+			fmt.Println(answer)
+		}
+		cancel()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "visitor system:", err)
 		return 1
 	}
@@ -260,6 +295,10 @@ func job(args []string, p Paths, tools toolset) error {
 	})
 	return watch(context.Background(), p, tools, span, tick, patience)
 }
+
+// errHeld says that an update run is in progress, which alone changes the
+// web server meanwhile.
+var errHeld = errors.New("an update run is in progress")
 
 // watch covers root's minute: it runs once, then again whenever the service
 // makes a request, until cron starts the next minute. An idle second costs
@@ -286,15 +325,20 @@ func watch(ctx context.Context, p Paths, tools toolset, span, tick, patience tim
 	defer data.Close()
 
 	var errs []error
-	seen := ""
-	for first := true; ; first = false {
+	due, seen := true, ""
+	for {
 		// A result of the ACME client is a reason to run as well, so that a
 		// test's outcome reaches the page within seconds.
-		if now := fingerprint(data) + stampOf(filepath.Join(p.ACMEHome, acme.ResultFile)); first || now != seen {
-			seen = now
+		if now := fingerprint(data) + stampOf(filepath.Join(p.ACMEHome, acme.ResultFile)); due || now != seen {
 			limited, cancel := context.WithTimeout(ctx, patience)
-			errs = append(errs, run(limited, p, tools, time.Now()))
+			err := run(limited, p, tools, time.Now())
 			cancel()
+			// What an update run holds up is due as soon as that run ends, so
+			// that the pages show the web server it started at once.
+			due, seen = errors.Is(err, errHeld), now
+			if !due {
+				errs = append(errs, err)
+			}
 		}
 		if time.Since(start)+tick >= span {
 			return errors.Join(errs...)
@@ -321,18 +365,17 @@ func fingerprint(data *os.Root) string {
 
 // run performs one run: at most one web server change, at most one update
 // run started, and the status written. The steps must stay in this order:
-// load the previous state and the request, read what a replaced web server
-// can do, settle a change an earlier run left, change the web server, take
-// or order a certificate from Let's Encrypt, prove what it serves, copy the
-// certificate for the service, delete the expired logs, write the state for
-// the next run and start the update run (after releasing the lock), and write
-// the status for the pages.
+// leave everything to an update run that was cut short, load the previous
+// state and the request, read what a replaced web server can do, settle a
+// change an earlier run left, repair what the web server starts from, change
+// it, take or order a certificate from Let's Encrypt, prove what it serves,
+// copy the certificate for the service, delete the expired logs, write the
+// state for the next run and start the update run (after releasing the
+// lock), and write the status for the pages.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
 	}
-	// While an update run is in progress, this run defers to the next
-	// minute.
 	lock, err := os.OpenFile(p.Lock, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -345,7 +388,14 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 		return err
 	}
 	if err := lockFile(lock); err != nil {
-		return nil
+		return errHeld
+	}
+	// An update run that was cut short between starting a build and its
+	// verdict left the file that names the build, which may not work. The run
+	// started here gives the verdict.
+	if pending, _ := filepath.Glob(filepath.Join(p.Answers, "pending*")); len(pending) > 0 {
+		lock.Close()
+		return tools.Start(p.Update)
 	}
 	data, err := os.OpenRoot(p.Data)
 	if err != nil {
@@ -353,11 +403,26 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	}
 	defer data.Close()
 
+	p = p.installed()
 	st, first := remembered(p)
 	request, asked, problem := readRequest(data)
 	copied := problem == "" && st.adopt(handOver(data), request)
+	program := st.CaddyFile
 	st.inventory(ctx, p, tools)
+	// The defaults of a missing request are tried with every program, since
+	// the one that they failed with may have been missing, and at every hour:
+	// they are the way back for an Administrator whom no page lets ask again.
+	if !asked && (st.CaddyFile != program || now.Minute() == 0) {
+		st.Tried = ""
+	}
 	st.settle(ctx, p, tools, request, now)
+	// A request that is gone gives the defaults, except that FIPS mode stays:
+	// nothing tells whether root removed the file or it was lost. What root
+	// states about the mode counts, also after a change that was just undone.
+	if !asked && st.requiresFIPS(p) {
+		request.Web = request.Web.RequireFIPS()
+	}
+	st.repair(ctx, p, tools, request, problem != "")
 	st.webServer(ctx, p, data, tools, request, asked, !asked || copied, problem, now)
 	st.acme(ctx, p, tools, request, problem != "", now)
 	st.check(ctx, p, tools, now)
@@ -376,12 +441,19 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 }
 
 // remembered loads the state the last run saved. first is true if there is
-// no saved state, or it cannot be read.
+// no saved state, or it cannot be read. Then the last answer still names the
+// choices in force, unless those wait for a confirmation.
 func remembered(p Paths) (st *state, first bool) {
 	st, first = &state{}, true
 	text, err := os.ReadFile(filepath.Join(p.Web, stateFile))
 	if err == nil {
 		first = json.Unmarshal(text, st) != nil
+	}
+	if first {
+		last := answered(p).Web
+		if st.Active = last.Active; last.Pending != nil || digest(last.Active) == digest(system.Defaults().Web) {
+			st.Active = nil
+		}
 	}
 	if st.LogDays == 0 {
 		st.LogDays = earlierLogDays
@@ -458,19 +530,6 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	if st.Retried > request.Serial {
 		st.Retried = 0
 	}
-	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
-		// Nothing is requested and nothing was generated here, so no
-		// problem remains. The missing request is answered all the same: the
-		// count of the one that follows starts again, and a certificate
-		// offered with a serial of the earlier count would be left unread.
-		st.Problem, st.Serial = "", request.Serial
-		return
-	}
-	// State without Active: a configuration generated here for a request
-	// answered without a problem is that request's.
-	if _, err := os.Stat(filepath.Join(p.Web, configFile)); err == nil && st.Active == nil && st.Problem == "" && problem == "" && st.Serial == request.Serial {
-		st.Active = &request.Web
-	}
 	// Once the web server runs a configuration generated here, it always
 	// does: without a request, that is the defaults again. That is the way
 	// back from choices that shut everyone out, so a change made for a
@@ -480,9 +539,10 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// every minute (restarting the web server each time) nor by a request of
 	// another kind: they wait for other choices, a new certificate, or the
 	// Administrator's retry. The defaults of a missing request do not wait,
-	// and neither does one that follows a request that could not be read.
+	// also once root has ended FIPS mode for them, and neither does one that
+	// follows a request that could not be read.
 	wanted := digest(request.Web)
-	fresh := st.Serial != request.Serial && (wanted != st.Tried || !asked || st.Serial < 0)
+	fresh := st.Serial != request.Serial && (wanted != st.Tried || !asked || st.Serial < 0) || !asked && wanted != st.Tried
 	switch {
 	case problem != "":
 		st.Problem = problem
@@ -495,7 +555,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		if problem = st.apply(ctx, p, tools, request.Web, bundle, unattended, request.Serial, now); problem == "" {
 			problem = refused
 		}
-		st.Problem, st.Tried, st.Retried = problem, "", request.Retry
+		st.Problem, st.Tried, st.Offered, st.Retried = problem, "", offered, request.Retry
 		if problem != "" {
 			st.Tried = wanted
 		}
@@ -504,11 +564,18 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		// the text its release wrote for them.
 		st.Tried = wanted
 		// The choices in force get this release's text, unless it failed
-		// already, or a change is still to be confirmed or undone.
-		if text := digest(st.inForce().Caddyfile()); st.Active != nil && st.Failed != text && readJournal(p) == nil {
-			if problem = st.apply(ctx, p, tools, *st.Active, nil, true, request.Serial, now); problem != "" {
-				st.Problem, st.Failed = problem, text
-			}
+		// already, or a change is still to be confirmed or undone, or there is
+		// no web server.
+		choices, proof := st.inForce(p), st.Verified
+		text := digest(choices.Caddyfile())
+		if st.Active == nil || st.Failed == text || readJournal(p) != nil || st.CaddyFile == "" {
+			break
+		}
+		if problem = st.apply(ctx, p, tools, choices, nil, true, request.Serial, now); problem != "" {
+			st.Problem, st.Failed = problem, text
+		} else if st.Verified != proof && digest(choices) == wanted && !st.Offered {
+			// They are the request's own, and only the first attempt failed.
+			st.Problem, st.Tried = "", ""
 		}
 	}
 	st.Serial = request.Serial
@@ -582,10 +649,20 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	return ""
 }
 
+// answered returns the status that the last run wrote for the pages, or the
+// zero value if there is none that can be read.
+func answered(p Paths) (last system.Status) {
+	if text, err := os.ReadFile(filepath.Join(p.Answers, system.StatusFile)); err != nil || json.Unmarshal(text, &last) != nil {
+		return system.Status{}
+	}
+	return last
+}
+
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, failed string, now time.Time) error {
+	active := st.inForce(p)
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
-		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState, LogDays: st.LogDays}
+		Web: system.WebState{Capabilities: st.Capabilities, Active: &active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState, LogDays: st.LogDays}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
 	}
@@ -598,15 +675,12 @@ func (st *state) answer(p Paths, request system.Request, failed string, now time
 	}
 	// A status that matches the last one, apart from its time, is not
 	// written, so a minute in which nothing changed writes nothing.
-	path := filepath.Join(p.Answers, system.StatusFile)
-	var last system.Status
-	if have, err := os.ReadFile(path); err == nil && json.Unmarshal(have, &last) == nil {
-		last.At = status.At
-		if same, err := json.MarshalIndent(last, "", "\t"); err == nil && bytes.Equal(same, text) {
-			return nil
-		}
+	last := answered(p)
+	last.At = status.At
+	if same, err := json.MarshalIndent(last, "", "\t"); err == nil && bytes.Equal(same, text) {
+		return nil
 	}
-	return put(path, append(text, '\n'), 0o644, "")
+	return put(filepath.Join(p.Answers, system.StatusFile), append(text, '\n'), 0o644, "")
 }
 
 // readRequest reads the service's request. asked is false when there is no

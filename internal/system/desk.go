@@ -51,29 +51,33 @@ func (d *Desk) write(name string, body []byte) error {
 	return atomicfile.Write(d.root, filepath.Join(Folder, name), body)
 }
 
-// Request returns the current request, or the defaults if there is no
-// request or it cannot be read.
+// Request returns the current request, or what stands in for it if there is
+// none or it cannot be read (stored).
 func (d *Desk) Request() Request {
 	request, _ := d.stored()
 	return request
 }
 
-// stored returns the request, and the defaults for none. If it returns the
-// defaults because the file could not be read or parsed, it also returns
-// the reason.
+// stored returns the request. For none it returns the defaults, in FIPS mode
+// if that is in force: the root job keeps the mode when the file is lost, and
+// the next request, of whatever kind, must not end it. If it returns these
+// because the file could not be read or parsed, it also returns the reason.
 func (d *Desk) stored() (Request, error) {
 	text, err := d.read(RequestFile)
+	if err == nil {
+		var request Request
+		if request, err = ReadRequest(text); err == nil {
+			return request, nil
+		}
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return Defaults(), nil
+		err = nil
 	}
-	if err != nil {
-		return Defaults(), err
+	request := Defaults()
+	if active := d.Status().Web.Active; active != nil && active.FIPS == FIPSRequired {
+		request.Web = request.Web.RequireFIPS()
 	}
-	request, err := ReadRequest(text)
-	if err != nil {
-		return Defaults(), err
-	}
-	return request, nil
+	return request, err
 }
 
 // State is the request and the root job's status, read once each, so that
@@ -313,9 +317,9 @@ func ended(line string) bool {
 	return slices.ContainsFunc(runEnded, func(end string) bool { return strings.HasSuffix(line, end) })
 }
 
-// Silence is the longest a running update run goes without writing a line
-// (its longest quiet step waits a minute for a release server). Older output
-// without a final line belongs to a run that stopped.
+// Silence is the longest a running update run goes without writing a line:
+// fetching Caddy's newest modules may take nine minutes. Older output without
+// a final line belongs to a run that stopped.
 const Silence = 10 * time.Minute
 
 // Progress is the state of an update run or an update check.

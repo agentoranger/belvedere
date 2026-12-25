@@ -2,10 +2,14 @@ package apply
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,8 +110,9 @@ func TestInterruptedChangeIsUndone(t *testing.T) {
 	}
 }
 
-// A file that cannot be restored keeps the journal, and the web server is
-// not restarted with files of both: a later run restores all of them.
+// A file that cannot be restored keeps the journal, and nothing is changed
+// before its copy could be read: the web server never starts with files of
+// both. A later run restores all of them.
 func TestUndoThatCannotRestoreAFileIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -116,6 +121,7 @@ func TestUndoThatCannotRestoreAFileIsTriedAgain(t *testing.T) {
 	if _, _, err := begin(b.paths, &state{}, 9, system.Defaults().Web, []kept{{Path: config}, {Path: b.paths.Certificate}}); err != nil {
 		t.Fatal(err)
 	}
+	b.write(config, "a configuration that never worked\n")
 	b.write(b.paths.Certificate, "a certificate that never worked\n")
 	saved := filepath.Join(b.paths.Web, journalDir, "1")
 	if err := os.Rename(saved, saved+".away"); err != nil {
@@ -123,16 +129,80 @@ func TestUndoThatCannotRestoreAFileIsTriedAgain(t *testing.T) {
 	}
 	st := &state{}
 	st.settle(t.Context(), b.paths, b.tools(), system.Request{}, noon)
-	if !strings.Contains(st.Problem, "The previous settings are not restored yet") || len(b.ran) != 0 {
-		t.Errorf("an undo that cannot restore the certificate reported %q and ran %q, want that it is tried again and no program", st.Problem, b.ran)
+	if !strings.Contains(st.Problem, "The previous settings are not restored yet") || len(b.ran) != 0 || b.config() != "a configuration that never worked\n" {
+		t.Errorf("an undo that cannot restore the certificate reported %q, ran %q and left the configuration %q, want that it is tried again, no program and no file changed", st.Problem, b.ran, b.config())
 	}
 	if err := os.Rename(saved+".away", saved); err != nil {
 		t.Fatal(err)
 	}
 	st.settle(t.Context(), b.paths, b.tools(), system.Request{}, noon.Add(time.Minute))
 	if !strings.Contains(st.Problem, "The previous settings were restored.") || !slices.Contains(b.ran, "rc-service caddy restart") ||
-		b.read(b.paths.Certificate) != "the first certificate\n" || readJournal(b.paths) != nil {
+		b.config() != "the earlier configuration\n" || b.read(b.paths.Certificate) != "the first certificate\n" || readJournal(b.paths) != nil {
 		t.Errorf("the next undo reported %q and ran %q, want both files restored, a restart and no journal", st.Problem, b.ran)
+	}
+}
+
+// The journal of a change that was undone goes only once the saved state no
+// longer names that change: the next run would take it for confirmed.
+func TestUndoneChangeIsNotTakenForConfirmed(t *testing.T) {
+	t.Parallel()
+	b, _, runs := waiting(t)
+	blocked := filepath.Join(b.paths.Web, stateFile+".new")
+	if err := os.MkdirAll(filepath.Join(blocked, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), b.paths, b.tools(), noon.Add(5*time.Minute)); err == nil {
+		t.Error("a run that cannot save its state reported no error")
+	}
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	runs(6, 1, "the run after one that could not save its state")
+	runs(7, 0, "the run after that")
+}
+
+// A run that is stopped right after an undo leaves a state that says what was
+// undone: the next run does not put it in force again, also when it answers a
+// request of another kind.
+func TestUndoneChangeIsNotTriedAgainAfterAStop(t *testing.T) {
+	t.Parallel()
+	b, _, runs := waiting(t)
+	st, _ := remembered(b.paths)
+	st.settle(t.Context(), b.paths, b.tools(), b.desk.Request(), noon.Add(5*time.Minute))
+	if len(b.ran) == 0 || readJournal(b.paths) != nil {
+		t.Fatalf("the undo ran %q, want a restart and no journal", b.ran)
+	}
+	if err := b.desk.SaveUpdates(system.Updates{Hour: 2, Days: []string{"sat"}}); err != nil {
+		t.Fatal(err)
+	}
+	runs(6, 0, "the run after one that was stopped after its undo")
+}
+
+// An undo that cannot write a file has not taken the configuration away: the
+// web server goes on, and is not restarted every minute.
+func TestUndoThatCannotWriteAFileRestartsNothing(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write(b.paths.Options, "# An operator's line.\n")
+	narrower := system.Defaults().Web
+	narrower.Groups = []string{"x25519mlkem768"}
+	b.save(narrower)
+	b.run(noon)
+	blocked := b.paths.Options + ".new"
+	if err := os.MkdirAll(filepath.Join(blocked, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for minute := 3; minute < 6; minute++ {
+		ran := b.run(noon.Add(time.Duration(minute) * time.Minute))
+		if problem := b.desk.Status().Problem; ran != "" || b.config() != narrower.Caddyfile() || !strings.Contains(problem, "not restored yet") {
+			t.Errorf("minute %d, in which the options file cannot be written: the run ran %q with the problem %q, want no program, the configuration as it was, and that it is tried again", minute, ran, problem)
+		}
+	}
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(6 * time.Minute)); strings.Count(ran, "restart") != 1 || b.config() != "" || !strings.Contains(b.desk.Status().Problem, "The previous settings were restored.") {
+		t.Errorf("the run that can write it ran %q with the problem %q, want one restart with the configuration of the release", ran, b.desk.Status().Problem)
 	}
 }
 
@@ -142,14 +212,14 @@ func TestRestoreRemovesAFileThatWasNotThere(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
 	file := kept{Path: filepath.Join(folder, "new")}
-	if err := file.restore(""); err != nil {
+	if err := file.restore(nil); err != nil {
 		t.Errorf("restoring a file that is gone already: error %v, want none", err)
 	}
 	// A folder that holds something cannot be removed as a file is.
 	if err := os.MkdirAll(filepath.Join(file.Path, "inside"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := file.restore(""); err == nil {
+	if err := file.restore(nil); err == nil {
 		t.Error("restoring a file that cannot be removed: no error, want one")
 	}
 }
@@ -276,7 +346,7 @@ func TestCapabilitiesLimitTheChoices(t *testing.T) {
 	web := system.Defaults().Web
 	web.Groups = []string{"secp256r1mlkem768", "secp256r1"}
 	b.save(web)
-	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "Failed to apply the change: The installed web server does not support the key exchange group NIST P-256 with ML-KEM-768." {
+	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "Failed to apply the change: Caddy does not support the key exchange group NIST P-256 with ML-KEM-768." {
 		t.Errorf("a group Caddy rejects ran %q and reported %q, want no program and the group named", ran, b.desk.Status().Problem)
 	}
 	web.FIPS = system.FIPSRequired
@@ -297,7 +367,7 @@ func TestBuildInfoNamesTheGoVersionAndTheModule(t *testing.T) {
 	}{
 		{"no output", "", "", ""},
 		{"a program built without the setting", "path\texample.com/caddy\ngo\tgo1.27.4\nbuild\tCGO_ENABLED=0\nbuild\tGOOS=linux\n", "go1.27.4", ""},
-		{"a frozen module among other settings", "go\tgo1.27.5\nbuild\t-trimpath=true\nbuild\tGOFIPS140=v1.26.0\nbuild\tGOOS=linux\n", "go1.27.5", "v1.26.0"},
+		{"a frozen module among other settings", "go\tgo1.27.5\nbuild\t-trimpath=true\nbuild\tGOFIPS140=v1.26.0-cd900eea\nbuild\tGOOS=linux\n", "go1.27.5", "v1.26.0-cd900eea"},
 		{"the module turned off", "go\tgo1.27.4\nbuild\tGOFIPS140=off\n", "go1.27.4", ""},
 		{"the development module", "go\tgo1.27.4\nbuild\tGOFIPS140=latest\n", "go1.27.4", ""},
 	} {
@@ -356,11 +426,11 @@ func TestCertificateFromAnotherAuthorityNarrows(t *testing.T) {
 		{"an authority of another name with the same key", inForce, from(authority("Renamed Intermediate", ca)), true},
 	} {
 		st := &state{}
-		next, err := st.inForce().Resolve(st.Capabilities, first(c.chain))
+		next, err := st.inForce(Paths{}).Resolve(st.Capabilities, first(c.chain))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if narrows := st.narrows(next, c.installed, c.chain); narrows != c.narrows {
+		if narrows := st.narrows(Paths{}, next, c.installed, c.chain); narrows != c.narrows {
 			t.Errorf("%s: the change waits for a browser: %v, want %v", c.what, narrows, c.narrows)
 		}
 	}
@@ -396,26 +466,68 @@ func TestStateWithoutCapabilitiesIsInventoried(t *testing.T) {
 func TestFIPSModeIsProvenInForce(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
-	b.info = "go\tgo1.27.5\nbuild\tGOFIPS140=v1.26.0\n"
+	b.info = validatedInfo
 	b.run(noon)
 	if caps := b.desk.Status().Web.Capabilities; caps.FIPSReady() != "" || caps.Certificate() != "5581" {
-		t.Fatalf("a Caddy built with v1.26.0 by go1.27.5: %q, certificate %q; want FIPS ready with certificate 5581", caps.FIPSReady(), caps.Certificate())
+		t.Fatalf("a Caddy built with a validated module: %q, certificate %q; want FIPS ready with certificate 5581", caps.FIPSReady(), caps.Certificate())
 	}
 	web := system.Defaults().Web
 	web.FIPS, web.Groups = system.FIPSRequired, []string{"x25519mlkem768", "secp256r1", "secp384r1"}
 	b.save(web)
 	b.weak = true
 	b.run(noon.Add(time.Minute))
-	if problem := b.desk.Status().Problem; !strings.Contains(problem, "not in its approved mode") || !strings.Contains(problem, "restored") {
-		t.Errorf("FIPS mode whose module accepts ChaCha20: %q, want the change undone", problem)
+	if problem := b.desk.Status().Problem; !strings.Contains(problem, "not in its approved mode") || !strings.Contains(problem, "restored") || strings.Contains(b.read(b.paths.Options), "caddy_fips=on") {
+		t.Errorf("FIPS mode whose module accepts ChaCha20: %q with the options %q, want the change undone", problem, b.read(b.paths.Options))
 	}
 	b.weak = false
 	b.save(web)
 	ran := b.run(noon.Add(2 * time.Minute))
 	status := b.desk.Status()
-	if !strings.Contains(ran, "openssl s_client -connect 127.0.0.1:443 -servername localhost -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256") ||
-		status.Problem != "" || status.Web.Pending == nil || status.Web.Verified.Checks != 10 {
-		t.Errorf("FIPS mode ran %q with %+v; want the ChaCha20 probe, no problem, the change waiting for a browser and ten checks", ran, status.Web)
+	const client = "openssl s_client -connect 127.0.0.1:443 -servername localhost -tls1_3 -groups X25519MLKEM768:secp256r1:secp384r1 -ciphersuites "
+	if !strings.Contains(ran, "GODEBUG=fips140=on caddy validate") || !strings.Contains(ran, client+"TLS_AES_128_GCM_SHA256 -brief\n"+client+"TLS_CHACHA20_POLY1305_SHA256 -brief") ||
+		status.Problem != "" || status.Web.Pending == nil || status.Web.Verified.Checks != 11 || !strings.HasSuffix(b.read(b.paths.Options), "\ncaddy_fips=on\n") {
+		t.Errorf("FIPS mode ran %q with %+v and the options %q; want the configuration validated in that mode, AES-GCM and then ChaCha20 offered, no problem, the change waiting for a browser, eleven checks and the mode in the options",
+			ran, status.Web, b.read(b.paths.Options))
+	}
+}
+
+// validatedInfo is what a Caddy built with a validated module says of its
+// build.
+const validatedInfo = "go\tgo1.27.5\nbuild\tGOFIPS140=v1.26.0-cd900eea\n"
+
+// Only the server's refusal of ChaCha20 to a client that connects otherwise
+// shows approved mode. A client that is missing, cannot connect at all or
+// fails for a reason of its own shows nothing.
+func TestApprovedModeNeedsTheServersRefusal(t *testing.T) {
+	t.Parallel()
+	refused, failed := "SSL routines:ssl/tls alert handshake failure:SSL alert number 40\n", errors.New("exit status 1")
+	for what, c := range map[string]struct {
+		control, output string
+		connects        error
+		err             error
+		want            string
+	}{
+		"the refusal":                         {"", refused, nil, failed, ""},
+		"a server that accepts it":            {"", "Ciphersuite: TLS_CHACHA20_POLY1305_SHA256\n", nil, nil, "not in its approved mode"},
+		"a client that is not installed":      {"", "", exec.ErrNotFound, exec.ErrNotFound, "AES-GCM failed to connect: " + exec.ErrNotFound.Error()},
+		"a server that refuses every client":  {refused, refused, failed, failed, "AES-GCM failed to connect: SSL routines"},
+		"a client that then fails by itself":  {"", "s_client: unknown option\n", nil, failed, "without the web server's refusal: s_client: unknown option"},
+		"a refusal for another reason":        {"", "SSL alert number 80\n", nil, failed, "without the web server's refusal: SSL alert number 80"},
+		"a client that then runs out of time": {"", "", nil, context.DeadlineExceeded, "without the web server's refusal: " + context.DeadlineExceeded.Error()},
+	} {
+		tools := toolset{Run: func(ctx context.Context, _ string, args ...string) (string, error) {
+			if _, limited := ctx.Deadline(); !limited {
+				t.Errorf("%s: the client runs without a time limit", what)
+			}
+			if slices.Contains(args, "TLS_AES_128_GCM_SHA256") {
+				return c.control, c.connects
+			}
+			return c.output, c.err
+		}}
+		e := expect{Host: "localhost", Address: "127.0.0.1:443", Effective: system.Effective{FIPS: true, Groups: []string{"secp256r1"}}}
+		if got := unapproved(t.Context(), tools, e); (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", what, got, c.want)
+		}
 	}
 }
 
@@ -425,7 +537,7 @@ func TestFIPSModeIsProvenInForce(t *testing.T) {
 func TestFIPSModeAloneIsAChange(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
-	b.info = "go\tgo1.27.5\nbuild\tGOFIPS140=v1.26.0\n"
+	b.info = validatedInfo
 	web := system.Defaults().Web
 	web.Groups = []string{"x25519mlkem768", "secp256r1", "secp384r1"}
 	b.save(web)
@@ -453,6 +565,384 @@ func TestFIPSModeAloneIsAChange(t *testing.T) {
 	b.run(noon.Add(4 * time.Minute))
 	if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != system.FIPSRequired || b.config() != allowed {
 		t.Errorf("FIPS mode alone: %+v, want the mode in force with the same configuration", status)
+	}
+}
+
+// The program that is installed is the one that must serve. An earlier one
+// that did not end, or no process at all, is found whatever the connections
+// show. Only a process of the web server's supervisor counts: another one of
+// that name could otherwise keep every new build from being accepted.
+func TestInstalledProgramMustBeTheOneThatServes(t *testing.T) {
+	t.Parallel()
+	for want, change := range map[string]func(*box){
+		"": func(b *box) {
+			b.process("7", "1", b.paths.Stock)
+			b.process("12", "411", b.paths.Stock)
+			b.process("9", "41", filepath.Join(b.paths.Data, "ended"))
+		},
+		"The web server's process runs another program than the installed one.": func(b *box) { b.process("42", "41", b.paths.Stock) },
+		"The web server's supervisor has no process.":                           func(b *box) { b.process("42", "1", b.paths.Caddy) },
+	} {
+		b := newBox(t)
+		b.write(b.paths.Stock, "Alpine's web server\n")
+		change(b)
+		b.run(noon)
+		if verified := b.desk.Status().Web.Verified; verified == nil || verified.Problem != want || (want == "") != (len(b.proved) == 1) {
+			t.Errorf("verification with %d connections: %+v, want the problem %q, found before a connection", len(b.proved), verified, want)
+		}
+	}
+	b := newBox(t)
+	if err := os.Remove(b.paths.Caddy); err != nil {
+		t.Fatal(err)
+	}
+	if b.run(noon); b.desk.Status().Web.Verified.Problem != "The web server's program is missing." {
+		t.Errorf("without any program: %+v, want that it is missing", b.desk.Status().Web.Verified)
+	}
+}
+
+// Until the update run has built the web server, Alpine's runs, and the page
+// names that one's version and capabilities.
+func TestAlpinesWebServerServesUntilOneIsBuilt(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write(b.paths.Stock, "Alpine's web server\n")
+	if err := os.Remove(b.paths.Caddy); err != nil {
+		t.Fatal(err)
+	}
+	b.process("42", "41", b.paths.Stock)
+	b.run(noon)
+	status := b.desk.Status()
+	stock := fmt.Sprintf("%x", sha256.Sum256([]byte("Alpine's web server\n")))
+	if caps := status.Web.Capabilities; status.Caddy != "v2.11.9" || caps.Build != "" || caps.SHA256 != stock || status.Web.Verified.Problem != "" {
+		t.Errorf("with Alpine's web server only: %+v, want its version and digest, no build name and no problem", status)
+	}
+	name := "v2.12.0-go1.27.5+v4_0a1b2c3d"
+	build := filepath.Join(b.paths.Data, "builds", name, "caddy")
+	b.write(build, "a build\n")
+	if err := os.Symlink(build, b.paths.Caddy); err != nil {
+		t.Fatal(err)
+	}
+	b.version = "v2.12.0 h1:def=\n"
+	b.process("42", "41", b.paths.Caddy)
+	b.run(noon.Add(time.Minute))
+	status = b.desk.Status()
+	if caps := status.Web.Capabilities; status.Caddy != "v2.12.0" || caps.Build != name || caps.SHA256 != digestOf(build) || status.Web.Verified.Problem != "" {
+		t.Errorf("after the first build: %+v, want its version, name and digest and no problem", status)
+	}
+}
+
+// required returns a box in which FIPS mode is required, confirmed and in
+// force since noon.
+func required(t *testing.T) (*box, system.Web) {
+	t.Helper()
+	b := newBox(t)
+	b.info = validatedInfo
+	web := system.Defaults().Web
+	web.FIPS, web.Groups = system.FIPSRequired, []string{"x25519mlkem768", "secp384r1"}
+	b.save(web)
+	b.run(noon.Add(-time.Minute))
+	if err := b.desk.Confirm(1); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon)
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Pending != nil || status.Web.Active.FIPS != system.FIPSRequired {
+		t.Fatalf("FIPS mode after its confirmation: %+v, want it in force", status)
+	}
+	return b, web
+}
+
+// What the web server starts from may be lost in part or as a whole, with the
+// saved state, and beside any request. What is left puts the choices back in
+// force without a confirmation, and FIPS mode stays required, also through
+// the next request. The trouble is that the web server started without the
+// files, and that the service does not answer for two runs. A request that is
+// gone may have been lost, too: then the other choices go back to the
+// defaults, but not the mode.
+func TestLostFilesChangeNothingInForce(t *testing.T) {
+	t.Parallel()
+	for _, fips := range []bool{false, true} {
+		for _, lost := range []string{"", "options", "config", "host", "state", "options config", "options state", "config host state"} {
+			for _, request := range []string{"kept", "refused", "damaged", "removed", "removed before"} {
+				for _, trouble := range []bool{false, true} {
+					when := fmt.Sprintf("FIPS mode %t, lost %q, the request %s, trouble %t", fips, lost, request, trouble)
+					b, web := required(t)
+					if !fips {
+						b = newBox(t)
+						web = system.Defaults().Web
+						web.TLS12, web.Restrict, web.Names = true, true, []string{"visitor.example.com"}
+						b.save(web)
+						b.run(noon)
+					}
+					saved := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+					mode, wants := map[bool]string{false: "off", true: "on"}[fips], web
+					switch request {
+					case "refused":
+						b.refuse = true
+						web.HTTP3 = true
+						b.save(web)
+					case "damaged":
+						b.write(saved, "{")
+					case "removed", "removed before":
+						if wants = system.Defaults().Web; fips {
+							wants = wants.RequireFIPS()
+						}
+						if err := os.Remove(saved); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if request == "refused" || request == "removed before" {
+						b.run(noon.Add(time.Minute))
+					}
+					for _, file := range strings.Fields(lost) {
+						if err := os.Remove(map[string]string{"options": b.paths.Options, "config": filepath.Join(b.paths.Web, configFile), "host": filepath.Join(b.paths.Web, hostFile), "state": filepath.Join(b.paths.Web, stateFile)}[file]); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if trouble {
+						b.serves, b.mode = "", ""
+					}
+					ran := ""
+					for i, minute := range []int{2, 3, 4, 5, 6, 7, 8, 60, 61} {
+						if b.down = trouble && i < 2; b.serves == "" {
+							_ = b.start()
+						}
+						ran = b.run(noon.Add(time.Duration(minute) * time.Minute))
+					}
+					status, config := b.desk.Status(), b.config()
+					if active := status.Web.Active; strings.Contains(ran, "restart") || status.Web.Pending != nil || active == nil || (active.FIPS != "") != fips || b.mode != mode || config == "" || b.serves != config {
+						t.Errorf("%s: the last run ran %q with %+v waiting and %+v in force, and the web server is in FIPS mode %q with the generated configuration %t; want no restart, nothing waiting, and what was in force served",
+							when, ran, status.Web.Pending, active, b.mode, config != "" && b.serves == config)
+					}
+					if host := b.read(filepath.Join(b.paths.Web, hostFile)); config != wants.Caddyfile() || host != checkedHost(wants)+"\n" {
+						t.Errorf("%s: left another configuration than that of %+v, or the health check at %q", when, wants, host)
+					}
+					b.refuse = false
+					if err := b.desk.CheckNow(); err != nil {
+						t.Fatal(err)
+					}
+					b.run(noon.Add(62 * time.Minute))
+					if active := b.desk.Status().Web.Active; active == nil || (active.FIPS != "") != fips || b.mode != mode {
+						t.Errorf("%s: a check for updates left %+v in force and the web server in FIPS mode %q, want the mode as it was", when, active, b.mode)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Without the root job's folder, the last answer does not make a change of
+// one that no browser had confirmed, nor of the defaults that every
+// installation starts with.
+func TestLostStateKeepsNoUnconfirmedChange(t *testing.T) {
+	t.Parallel()
+	b, choices, _ := waiting(t)
+	if err := os.RemoveAll(b.paths.Web); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(2 * time.Minute))
+	if b.desk.Status().Web.Pending == nil || b.config() != choices.Caddyfile() {
+		t.Errorf("after the folder was lost, choices that waited for a confirmation left %+v, want them waiting again", b.desk.Status().Web)
+	}
+
+	b = newBox(t)
+	b.run(noon)
+	if err := os.RemoveAll(b.paths.Web); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.config() != "" {
+		t.Errorf("after an installation without choices lost the folder, the run ran %q and wrote a configuration: %t; want neither", ran, b.config() != "")
+	}
+}
+
+// Root ends FIPS mode by stating so in the options file, once the request is
+// gone, whose choice the root job would put back there. The mode does not
+// come back if the defaults cannot be applied at first, or that is cut short.
+func TestRootEndsFIPSModeInTheOptionsFile(t *testing.T) {
+	t.Parallel()
+	for _, trouble := range []string{"none", "before", "after", "cut short"} {
+		b, _ := required(t)
+		if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+			t.Fatal(err)
+		}
+		b.down = trouble == "before"
+		b.run(noon.Add(time.Minute))
+		if status := b.desk.Status(); status.Web.Active.FIPS != system.FIPSRequired || (status.Problem != "") != b.down {
+			t.Fatalf("trouble %s, after root removed the request: %+v, want FIPS mode still required", trouble, status)
+		}
+		b.write(b.paths.Options, strings.Replace(b.read(b.paths.Options), "caddy_fips=on", "caddy_fips=off\t# ended by the operator", 1))
+		if trouble == "cut short" {
+			config := filepath.Join(b.paths.Web, configFile)
+			if _, _, err := begin(b.paths, &state{Active: b.desk.Status().Web.Active}, 0, system.Defaults().Web, []kept{{Path: config}, {Path: b.paths.Options}}); err != nil {
+				t.Fatal(err)
+			}
+			b.write(config, "half of the def")
+		}
+		b.down = trouble == "after"
+		for _, minute := range []int{2, 3, 4} {
+			b.run(noon.Add(time.Duration(minute) * time.Minute))
+			b.down = false
+			if status := b.desk.Status(); status.Web.Active.FIPS != "" || b.mode != "off" {
+				t.Errorf("trouble %s, minute %d after root stated the mode as off: %+v and the web server in FIPS mode %q, want it off", trouble, minute, status, b.mode)
+			}
+		}
+		b.run(noon.Add(time.Hour))
+		if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != "" || b.mode != "off" || b.serves != system.Defaults().Web.Caddyfile() || !strings.HasSuffix(b.read(b.paths.Options), "\ncaddy_fips=off\n") {
+			t.Errorf("trouble %s, an hour later: %+v with the options %q, want the defaults without FIPS mode", trouble, status, b.read(b.paths.Options))
+		}
+	}
+}
+
+// So root ends it also while no program serves in it: what is built next is
+// judged without the mode, and then the defaults follow, which could not be
+// applied before.
+func TestRootEndsFIPSModeWithoutAWebServer(t *testing.T) {
+	t.Parallel()
+	b, _ := required(t)
+	if err := errors.Join(os.Remove(b.paths.Caddy), os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile))); err != nil {
+		t.Fatal(err)
+	}
+	b.write(b.paths.Options, b.read(b.paths.Options)+"caddy_fips=off\n")
+	b.refuse, b.down = true, true
+	b.run(noon.Add(time.Minute))
+	if status := b.desk.Status(); status.Problem == "" || status.Web.Active.FIPS != "" {
+		t.Errorf("without a web server: %+v, want a problem, and the mode reported as ended", status)
+	}
+	if ran := b.run(noon.Add(2 * time.Minute)); strings.Contains(ran, "validate") {
+		t.Errorf("the run after that ran %q, want no further attempt without a program", ran)
+	}
+	b.refuse, b.down, b.weak = false, false, true
+	b.write(b.paths.Caddy, "the next build of the web server\n")
+	if judged, proven := b.ask("verify", b.paths.Caddy), b.ask("verify"); judged != "" || proven != "" {
+		t.Errorf("a build that runs without the mode: %q and %q, want no reason against it", judged, proven)
+	}
+	b.run(noon.Add(3 * time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Verified.Problem != "" || status.Web.Active.FIPS != "" || b.config() != system.Defaults().Web.Caddyfile() {
+		t.Errorf("after the build: %+v, want the defaults in force without FIPS mode", status)
+	}
+}
+
+// Caddy may have started without the mode since the line that states it was
+// lost, so the line is not only written again.
+func TestLostFIPSModeIsStatedWithARestart(t *testing.T) {
+	t.Parallel()
+	b, _ := required(t)
+	// The saved state alone is no such loss: the web server's own files say
+	// what is in force, and nobody has to confirm it again.
+	if err := os.Remove(filepath.Join(b.paths.Web, stateFile)); err != nil {
+		t.Fatal(err)
+	}
+	ran := b.run(noon)
+	if status := b.desk.Status(); strings.Contains(ran, "restart") || status.Problem != "" || status.Web.Pending != nil ||
+		status.Web.Active == nil || status.Web.Active.FIPS != system.FIPSRequired {
+		t.Errorf("after the saved state was lost, the run ran %q with %+v, want no restart and FIPS mode in force", ran, status)
+	}
+
+	stated := b.read(b.paths.Options)
+	if err := os.Remove(b.paths.Options); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(time.Minute)); strings.Count(ran, "rc-service caddy restart") != 1 || b.mode != "on" || b.read(b.paths.Options) != stated || b.desk.Status().Problem != "" {
+		t.Errorf("after the options file was lost, the run ran %q and left %q, want one restart, in the mode that is required", ran, b.read(b.paths.Options))
+	}
+}
+
+// A change to FIPS mode that no browser confirmed is no policy to keep: with
+// the request gone, the defaults are back without the mode. So it is the
+// other way round, where the mode was confirmed before.
+func TestRemovedRequestKeepsNoUnconfirmedFIPSMode(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.info = validatedInfo
+	web := system.Defaults().Web
+	web.FIPS, web.Groups = system.FIPSRequired, []string{"secp256r1"}
+	b.save(web)
+	b.run(noon)
+	if b.desk.Status().Web.Pending == nil {
+		t.Fatal("requiring FIPS mode did not wait for a browser")
+	}
+	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != "" || b.config() != system.Defaults().Web.Caddyfile() {
+		t.Errorf("after an unconfirmed change to FIPS mode lost its request: %+v, want the defaults without it", status)
+	}
+
+	b, web = required(t)
+	web.Groups = []string{"secp384r1"}
+	b.save(web)
+	b.run(noon.Add(time.Minute))
+	if b.desk.Status().Web.Pending == nil {
+		t.Fatal("taking a group away did not wait for a browser")
+	}
+	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(2 * time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != system.FIPSRequired {
+		t.Errorf("after an unconfirmed change under FIPS mode lost its request: %+v, want the mode still required", status)
+	}
+}
+
+// The options file keeps what an operator wrote there, before the lines that
+// state the choices, so that these count. A line that states the mode
+// otherwise is put right, with a restart.
+func TestOptionsKeepAnOperatorsLines(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write(b.paths.Options, "GODEBUG=gctrace=1\ncaddy_opts=\"--config /srv/other\"\ncaddy_fips=\"on\"\nrc_ulimit=\"-n 9000\"")
+	web := system.Defaults().Web
+	web.HTTP3 = true
+	b.save(web)
+	b.run(noon)
+	want := "GODEBUG=gctrace=1\ncaddy_opts=\"--config /srv/other\"\nrc_ulimit=\"-n 9000\"\n" +
+		"# Written by Belvedere (visitor system). Caddy runs the configuration\n# that is made from the choices on the Web server page.\n" +
+		"caddy_opts=\"--config " + filepath.Join(b.paths.Web, configFile) + " --adapter caddyfile\"\ncaddy_fips=off\n"
+	if got := b.read(b.paths.Options); got != want || b.desk.Status().Problem != "" {
+		t.Errorf("the options after a change:\n%s\nwant the operator's lines and then the choices':\n%s", got, want)
+	}
+	if ran := b.run(noon.Add(time.Minute)); ran != "" {
+		t.Errorf("a run with nothing to change ran %q, want no program", ran)
+	}
+	b.write(b.paths.Options, want+"caddy_fips=on\n")
+	if ran := b.run(noon.Add(2 * time.Minute)); !strings.HasSuffix(ran, "rc-service caddy restart") || b.read(b.paths.Options) != want {
+		t.Errorf("with FIPS mode stated after the choices, the run ran %q and left the options\n%s\nwant a restart with the choices last", ran, b.read(b.paths.Options))
+	}
+}
+
+// Off is off also where nothing was ever chosen: an options file that states
+// FIPS mode beside a request without it is put right.
+func TestStatedFIPSModeFollowsTheRequest(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write(b.paths.Options, "caddy_fips=on\n")
+	b.save(system.Defaults().Web)
+	if ran := b.run(noon); !strings.HasSuffix(ran, "rc-service caddy restart") || !strings.HasSuffix(b.read(b.paths.Options), "\ncaddy_fips=off\n") {
+		t.Errorf("the defaults beside a stated FIPS mode ran %q and left the options %q, want a restart and the mode off", ran, b.read(b.paths.Options))
+	}
+	b = newBox(t)
+	b.write(b.paths.Options, "rc_ulimit=\"-n 9000\"\n")
+	b.save(system.Defaults().Web)
+	if ran := b.run(noon); ran != "" || b.read(b.paths.Options) != "rc_ulimit=\"-n 9000\"\n" {
+		t.Errorf("the defaults beside an operator's options ran %q and left %q, want no program and the file as it was", ran, b.read(b.paths.Options))
+	}
+}
+
+// FIPS mode that an earlier release put in force is stated in the options
+// file before the web server is replaced, also while the web server cannot
+// be changed: the update run's build starts in the mode that is stated there.
+func TestFIPSModeOfAnEarlierReleaseIsStated(t *testing.T) {
+	t.Parallel()
+	b, web := required(t)
+	earlier := strings.TrimSuffix(b.read(b.paths.Options), "caddy_fips=on\n")
+	b.write(b.paths.Options, earlier)
+	b.older(filepath.Join(b.paths.Web, configFile))
+	b.info = "go\tgo1.27.4\nbuild\tGOFIPS140=v1.26.0\n"
+	b.write(b.paths.Caddy, "a program whose module is not named exactly\n")
+	b.run(noon.Add(time.Minute))
+	if status := b.desk.Status(); b.mode != "on" || b.read(b.paths.Options) != earlier+"caddy_fips=on\n" ||
+		!strings.Contains(status.Problem, "FIPS mode is unavailable: FIPS module v1.26.0 is not validated.") || status.Web.Active.FIPS != web.FIPS {
+		t.Errorf("the run left %+v, the web server in FIPS mode %q and the options %q; want the mode stated and in force, and the problem named", status, b.mode, b.read(b.paths.Options))
 	}
 }
 
@@ -501,9 +991,7 @@ func TestRemovedRequestRestoresDefaultsThatWereRefused(t *testing.T) {
 	if status := b.desk.Status(); b.config() == defaults.Caddyfile() || !strings.Contains(status.Problem, "no browser confirmed it") {
 		t.Fatalf("defaults that no browser confirmed: %+v, want the earlier choices in force", status)
 	}
-	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
-	request := b.read(path)
-	if err := os.Remove(path); err != nil {
+	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 		t.Fatal(err)
 	}
 	// A web server that does not start with them is not restarted every
@@ -511,15 +999,11 @@ func TestRemovedRequestRestoresDefaultsThatWereRefused(t *testing.T) {
 	b.down = true
 	b.run(noon.Add(6 * time.Minute))
 	b.down = false
-	if ran, status := b.run(noon.Add(7*time.Minute)), b.desk.Status(); ran != "" || !strings.Contains(status.Problem, "the web server did not respond") {
+	if ran, status := b.run(noon.Add(59*time.Minute)), b.desk.Status(); ran != "" || !strings.Contains(status.Problem, "the web server did not respond") {
 		t.Errorf("the run after defaults that the web server did not start with ran %q with the status %+v, want no program and that problem", ran, status)
 	}
-	b.write(path, request)
-	b.run(noon.Add(8 * time.Minute))
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	b.run(noon.Add(9 * time.Minute))
+	// Nobody can ask for another attempt, so there is one at every hour.
+	b.run(noon.Add(time.Hour))
 	if status := b.desk.Status(); b.config() != defaults.Caddyfile() || status.Web.Pending != nil || status.Problem != "" {
 		t.Errorf("after the request file was removed: %+v; want the defaults in force, nothing waiting and no problem", status)
 	}
@@ -535,7 +1019,8 @@ func TestServedPolicyIsProvenAgain(t *testing.T) {
 		t.Fatalf("the first run proved %d times, want once, with the result in the status", len(b.proved))
 	}
 	b.run(noon.Add(time.Minute))
-	b.write(b.paths.Process, "42\n")
+	b.write(b.paths.Process, "51\n")
+	b.process("52", "51", b.paths.Caddy)
 	b.run(noon.Add(2 * time.Minute))
 	b.run(noon.Add(3 * time.Minute))
 	if len(b.proved) != 2 {
@@ -593,6 +1078,53 @@ func TestUpgradeTakesTheRequestAsTheChoicesInForce(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.paths.Web, journalDir)); err == nil {
 		t.Error("a journal is left after a change that needed no confirmation")
+	}
+}
+
+// Where the new text of the choices in force cannot be served at first, the
+// problem that the pages show goes with the attempt that works.
+func TestUpgradeForgetsAFirstAttemptThatFailed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	web := system.Defaults().Web
+	web.TLS12 = true
+	b.save(web)
+	b.run(noon)
+	b.older(filepath.Join(b.paths.Web, configFile))
+	b.down = true
+	if b.run(noon.Add(time.Minute)); b.desk.Status().Problem == "" {
+		t.Error("the first attempt, without an answer, reported no problem")
+	}
+	b.down = false
+	b.run(noon.Add(2 * time.Minute))
+	if problem := b.desk.Status().Problem; b.config() != web.Caddyfile() || problem != "" {
+		t.Errorf("the second attempt left the choices in this release's text: %t, with the problem %q; want them, and no problem", b.config() == web.Caddyfile(), problem)
+	}
+}
+
+// A web server that failed here can work with other settings or another
+// certificate, so the update run's record of those that did is deleted with
+// the change that is put in force, and only then. What an operator holds back
+// stays.
+func TestChangeForgetsWebServersThatFailed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	record := filepath.Join(b.paths.Answers, "failed.caddy")
+	const held = "v2.13.0\nv2.11.9 go1.27.5_4e5f6a7b\n"
+	b.write(record, "v2.12.0 go1.27.5_0a1b2c3d No answer.\n"+held)
+	web := system.Defaults().Web
+	web.TLS12 = true
+	b.save(web)
+	b.down = true
+	b.run(noon)
+	if !strings.Contains(b.read(record), "v2.12.0") {
+		t.Error("a change that was undone deleted the record")
+	}
+	b.down = false
+	b.save(web)
+	b.run(noon.Add(time.Minute))
+	if left := b.read(record); left != held || b.desk.Status().Problem != "" {
+		t.Errorf("a change in force left the record %q, want what an operator holds back, %q", left, held)
 	}
 }
 
@@ -739,6 +1271,25 @@ func TestUpgradeKeepsNoUnconfirmedChange(t *testing.T) {
 	ran := b.run(noon.Add(2 * time.Minute))
 	if status := b.desk.Status(); ran != "" || status.Web.Pending == nil || !strings.HasPrefix(status.Problem, "Failed to apply the certificate") {
 		t.Errorf("the first run after the upgrade ran %q with %+v; want no program, the change still waiting and the certificate's problem", ran, status)
+	}
+}
+
+// The problem of a certificate stays when an upgrade brings the choices in
+// force up to date: the certificate is still not in force.
+func TestUpgradeKeepsTheProblemOfACertificate(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	web := system.Defaults().Web
+	web.TLS12 = true
+	b.save(web)
+	b.run(noon)
+	b.write(filepath.Join(b.paths.Data, system.Folder, system.Offered), "no certificate\n")
+	b.announce()
+	b.run(noon.Add(time.Minute))
+	b.older(filepath.Join(b.paths.Web, configFile))
+	b.run(noon.Add(2 * time.Minute))
+	if problem := b.desk.Status().Problem; b.config() != web.Caddyfile() || !strings.HasPrefix(problem, "Failed to apply the certificate") {
+		t.Errorf("the first run after the upgrade left the choices in this release's text: %t, with the problem %q; want them, and the certificate's problem", b.config() == web.Caddyfile(), problem)
 	}
 }
 

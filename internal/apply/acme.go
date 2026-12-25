@@ -617,7 +617,7 @@ func (st *state) install(ctx context.Context, p Paths, tools toolset, home *os.R
 	bundle, problem := issued(certificate, key, a, c, now)
 	// A run stopped before it saved its state leaves one already in force.
 	if problem == "" && !bundle.Leaf.Equal(first(chainOf(p))) {
-		problem = st.apply(ctx, p, tools, st.inForce(), bundle, true, request.Serial, now)
+		problem = st.apply(ctx, p, tools, st.inForce(p), bundle, true, request.Serial, now)
 	}
 	if problem != "" {
 		k.Refused, k.Uninstalled = now, problem

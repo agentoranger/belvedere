@@ -2,6 +2,7 @@ package apply
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +78,24 @@ func discard(p Paths) error {
 	dir := filepath.Join(p.Web, journalDir)
 	_ = os.Remove(filepath.Join(dir, journalFile))
 	return os.RemoveAll(dir)
+}
+
+// forgetFailures deletes what the update run recorded of builds of the web
+// server that failed here: they may work with what is in force now. A line
+// without a cause is from an operator, who holds that build back.
+func forgetFailures(p Paths) {
+	record := filepath.Join(p.Answers, failedFile)
+	text, err := os.ReadFile(record)
+	if err != nil {
+		return
+	}
+	held := ""
+	for line := range strings.Lines(string(text)) {
+		if len(strings.Fields(line)) < 3 {
+			held += line
+		}
+	}
+	_ = keep(record, []byte(held), 0o644)
 }
 
 func readJournal(p Paths) *journal {
@@ -151,40 +171,103 @@ func (j *journal) holds(path string) bool {
 	return false
 }
 
-// restore puts the file back as it was before the change, from its copy.
-func (k kept) restore(from string) error {
+// restore puts the file back as it was before the change, with its content
+// from the copy.
+func (k kept) restore(copied []byte) error {
 	if !k.Was {
 		if err := os.Remove(k.Path); !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	body, err := os.ReadFile(from)
-	if err != nil {
-		return err
-	}
-	return put(k.Path, body, k.Mode, k.Group)
+	return put(k.Path, copied, k.Mode, k.Group)
 }
 
-// inForce returns the choices in force.
-func (st *state) inForce() system.Web {
+// inForce returns the choices in force, in the FIPS mode that the web server
+// starts in: the one that the options file of its service states. Root can
+// state it there too, and that ends the mode where nothing else can.
+func (st *state) inForce(p Paths) system.Web {
+	choices := system.Defaults().Web
 	if st.Active != nil {
-		return *st.Active
+		choices = *st.Active
 	}
-	return system.Defaults().Web
+	switch fipsOption(p) {
+	case "":
+		return choices
+	case "off":
+		choices.FIPS = ""
+		return choices
+	}
+	return choices.RequireFIPS()
+}
+
+// requiresFIPS reports whether the choices kept last require FIPS mode. The
+// options file states the mode and the state holds the choices: either is
+// enough, so that losing one does not end the mode. Only `caddy_fips=off` in
+// that file does.
+func (st *state) requiresFIPS(p Paths) bool {
+	if j := readJournal(p); j != nil {
+		return j.Active != nil && j.Active.FIPS == system.FIPSRequired
+	}
+	return st.inForce(p).FIPS == system.FIPSRequired
+}
+
+// repair makes whole again what the web server starts from: the generated
+// configuration, the options file that names it, and in that the FIPS mode if
+// it is required. It comes before any change, because undoing one restores
+// the files as they were found. The web server may have started without what
+// was lost, so it is restarted, and the proof finds out what it then serves.
+// The file with the name for the health check needs no restart.
+//
+// A state older than release 0.24 does not name the choices in force. They
+// are the request's if those were answered without a problem.
+func (st *state) repair(ctx context.Context, p Paths, tools toolset, request system.Request, unread bool) {
+	config := filepath.Join(p.Web, configFile)
+	_, lost := os.Stat(config)
+	have, _ := os.ReadFile(p.Options)
+	if st.Active == nil && lost == nil && !unread && st.Problem == "" && st.Serial == request.Serial {
+		st.Active = &request.Web
+	}
+	choices, named, written := st.inForce(p), strings.Contains(string(have), config), false
+	if st.Active != nil {
+		_ = keep(filepath.Join(p.Web, hostFile), []byte(checkedHost(choices)+"\n"), 0o644)
+	}
+	if lost != nil && (named || st.Active != nil) {
+		if put(config, []byte(choices.Caddyfile()), 0o644, "") != nil {
+			return
+		}
+		written = true
+	}
+	if st.Active != nil && (!named || fipsOption(p) == "" && choices.FIPS == system.FIPSRequired) {
+		written = put(p.Options, []byte(options(p, choices)), 0o644, "") == nil || written
+	}
+	if written {
+		_, _ = tools.Run(ctx, "rc-service", "caddy", "restart")
+	}
 }
 
 // undo restores the journal's files and restarts the web server with them,
 // and returns how that went, worded to follow a sentence on the page. The
-// journal is removed last, so a run that is stopped halfway, or that could
-// not write a file, leaves it for the next run to restore from. The web
-// server is not restarted with files of both.
+// journal is removed last, once the saved state names the choices restored:
+// a run that is stopped halfway, or that could not write a file, leaves it
+// for the next run to restore from. The web server is not restarted with
+// files of both. A copy that cannot be read leaves all as they are, and the
+// configuration goes last: the options file names it until it is restored.
 func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) string {
-	dir := filepath.Join(p.Web, journalDir)
+	var failed error
+	copies := make([][]byte, len(j.Files))
 	for i, file := range j.Files {
-		if err := file.restore(filepath.Join(dir, strconv.Itoa(i))); err != nil {
-			return " The previous settings are not restored yet: " + reason(err) + " This is tried again every minute."
+		if file.Was && failed == nil {
+			copies[i], failed = os.ReadFile(filepath.Join(p.Web, journalDir, strconv.Itoa(i)))
 		}
+	}
+	for i, file := range slices.Backward(j.Files) {
+		if failed == nil {
+			failed = file.restore(copies[i])
+		}
+	}
+	if failed != nil {
+		return " The previous settings are not restored yet: " + reason(failed) + " This is tried again every minute."
 	}
 	st.Active, st.Pending, st.Checked = j.Active, nil, ""
 	// The restart gets its own timeout, because the failure may have been
@@ -193,9 +276,11 @@ func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) s
 	defer cancel()
 	_, err := tools.Run(again, "rc-service", "caddy", "restart")
 	if err == nil {
-		err = tools.Healthy(again, expected(st.inForce(), system.Effective{}, nil).Host)
+		err = tools.Healthy(again, checkedHost(st.inForce(p)))
 	}
-	_ = discard(p)
+	if st.remember(p) == nil {
+		_ = discard(p)
+	}
 	if err != nil {
 		return " The previous settings were restored, but the web server still did not start. Check it from the container's console."
 	}
@@ -204,7 +289,8 @@ func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) s
 
 // settle finishes a change that a run before this one left: one that waits
 // for its confirmation is kept once the browser confirmed it, and undone
-// once its deadline has passed; one that was interrupted is undone.
+// once its deadline has passed; one that was interrupted is undone. The state
+// that an undo saves already says that the change is not tried again.
 func (st *state) settle(ctx context.Context, p Paths, tools toolset, request system.Request, now time.Time) {
 	st.Pending = nil
 	j := readJournal(p)
@@ -214,11 +300,13 @@ func (st *state) settle(ctx context.Context, p Paths, tools toolset, request sys
 		_ = discard(p)
 	case !j.Deadline.IsZero() && now.Before(j.Deadline):
 		st.Pending = &system.Pending{Serial: j.Serial, Deadline: j.Deadline}
-	case j.Deadline.IsZero():
-		st.Problem, st.Tried = "Failed to apply the change: it was interrupted."+st.undo(ctx, p, tools, j), j.Tried
 	default:
 		st.Problem, st.Tried = "Failed to keep the change: no browser confirmed it within "+
-			strconv.Itoa(int(system.ConfirmWithin/time.Minute))+" minutes."+st.undo(ctx, p, tools, j), j.Tried
+			strconv.Itoa(int(system.ConfirmWithin/time.Minute))+" minutes.", j.Tried
+		if j.Deadline.IsZero() {
+			st.Problem = "Failed to apply the change: it was interrupted."
+		}
+		st.Problem += st.undo(ctx, p, tools, j)
 	}
 }
 
@@ -232,15 +320,19 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	wanted := choices.Caddyfile()
 	live, _ := os.ReadFile(config)
 	have, _ := os.ReadFile(p.Options)
-	if string(live) == wanted && string(have) == options(p) && bundle == nil && choices.FIPS == st.inForce().FIPS {
+	// FIPS mode that root stated in the options file is a change until the web
+	// server is restarted with it.
+	same := st.Active == nil || choices.FIPS == st.Active.FIPS
+	if string(live) == wanted && string(have) == options(p, choices) && bundle == nil && same {
 		// A run that was stopped after it kept a change did not save that
-		// these are the choices in force.
+		// these are the choices in force, or what it saved was lost.
 		st.Active = &choices
 		return ""
 	}
 	// An installation on the defaults already runs this text, shipped with
 	// its release: no restart.
-	if live == nil && bundle == nil && wanted == system.Defaults().Web.Caddyfile() {
+	shipped := st.Active == nil && live == nil && !strings.Contains(string(have), config) && cmp.Or(fipsOption(p), "off") == "off"
+	if shipped && bundle == nil && wanted == system.Defaults().Web.Caddyfile() && choices.FIPS == "" {
 		return ""
 	}
 
@@ -271,13 +363,14 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	// A change that may shut out the browser that asked for it is kept only
 	// once that browser confirms it. So is every change made while an
 	// earlier one waits, unless no browser asked for it.
-	confirm := !unattended && (waiting || st.narrows(next, installed, chain))
+	confirm := !unattended && (waiting || st.narrows(p, next, installed, chain))
 	e := st.expecting(p, choices, next, chain)
 	problem, down := place(ctx, p, tools, choices, bundle, e.Host)
 	if problem == "" && down == nil {
-		v := st.prove(ctx, tools, e, now)
+		v := prove(ctx, p, tools, e, now)
 		problem = "Failed to apply the change: the web server did not serve what was expected. " + v.Problem
 		if v.Problem == "" {
+			forgetFailures(p)
 			if !confirm {
 				_ = discard(p)
 				st.Active, st.Verified, st.Checked, st.Pending = &choices, &v, mark(p), nil
@@ -321,7 +414,7 @@ func (st *state) stage(ctx context.Context, p Paths, tools toolset, choices syst
 	if err != nil {
 		return "Failed to write the files of the web server: " + reason(err)
 	}
-	if out, err := tools.Run(ctx, "su", "-s", "/bin/sh", "caddy", "-c", "caddy validate --config "+config+" --adapter caddyfile"); err != nil {
+	if out, err := validate(ctx, p, tools, config, choices); err != nil {
 		return "Failed to apply the change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out)
 	}
 	return ""
@@ -331,7 +424,7 @@ func (st *state) stage(ctx context.Context, p Paths, tools toolset, choices syst
 // returns a problem for a file it could not write, and the cause as down if
 // the web server did not start or answer with them.
 func place(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle, host string) (problem string, down error) {
-	err := errors.Join(put(filepath.Join(p.Web, configFile), []byte(choices.Caddyfile()), 0o644, ""), put(p.Options, []byte(options(p)), 0o644, ""))
+	err := errors.Join(put(filepath.Join(p.Web, configFile), []byte(choices.Caddyfile()), 0o644, ""), put(p.Options, []byte(options(p, choices)), 0o644, ""))
 	if bundle != nil && err == nil {
 		var certificate, key []byte
 		if certificate, key, err = bundle.PEM(); err == nil {
@@ -340,11 +433,7 @@ func place(ctx context.Context, p Paths, tools toolset, choices system.Web, bund
 	}
 	// The host name for the health check, used here and by the update run,
 	// which reads it from the file.
-	named := ""
-	if host != "localhost" {
-		named = host
-	}
-	if err = errors.Join(err, put(filepath.Join(p.Web, hostFile), []byte(named+"\n"), 0o644, "")); err != nil {
+	if err = errors.Join(err, put(filepath.Join(p.Web, hostFile), []byte(host+"\n"), 0o644, "")); err != nil {
 		return "Failed to write the files of the web server: " + reason(err), nil
 	}
 	if _, err := tools.Run(ctx, "rc-service", "caddy", "restart"); err != nil {
@@ -357,8 +446,14 @@ func place(ctx context.Context, p Paths, tools toolset, choices system.Web, bund
 // web server before it: the policy refuses a handshake it accepted, or the
 // certificate is self-signed or from another authority, which a browser may
 // not trust.
-func (st *state) narrows(next system.Effective, installed, chain []*x509.Certificate) bool {
-	was, err := st.inForce().Resolve(st.Capabilities, first(installed))
+func (st *state) narrows(p Paths, next system.Effective, installed, chain []*x509.Certificate) bool {
+	// Choices that were kept are put back without a browser, whatever FIPS
+	// mode the options file states since.
+	kept := st.inForce(p)
+	if st.Active != nil {
+		kept = *st.Active
+	}
+	was, err := kept.Resolve(st.Capabilities, first(installed))
 	if err != nil || was.Narrows(next) {
 		return true
 	}
@@ -381,7 +476,7 @@ func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Tim
 	if st.Verified != nil && st.Verified.Problem == "" && stamp == st.Checked && now.Sub(st.Verified.At) < time.Hour && !now.Before(st.Verified.At) {
 		return
 	}
-	choices := st.inForce()
+	choices := st.inForce(p)
 	chain := chainOf(p)
 	next, err := choices.Resolve(st.Capabilities, first(chain))
 	v := system.Verification{At: now}
@@ -393,35 +488,100 @@ func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Tim
 		// is given the time a restart takes before what it serves is judged.
 		v.Problem = "The health check through the web server failed: " + reason(err)
 	} else {
-		v = st.prove(ctx, tools, e, now)
+		v = prove(ctx, p, tools, e, now)
 	}
 	st.Verified, st.Checked = &v, stamp
 }
 
-// prove connects to the web server and checks what it serves. In FIPS mode
-// it also offers a TLS 1.3 handshake with ChaCha20-Poly1305 alone, which Go
-// refuses only while its cryptographic module runs in its approved mode: the
-// one check that the mode is in force, not only configured.
-func (st *state) prove(ctx context.Context, tools toolset, e expect, now time.Time) system.Verification {
+// prove checks that the installed program is the one that serves, connects to
+// it and checks what it serves, in FIPS mode also that its cryptographic
+// module runs in approved mode.
+func prove(ctx context.Context, p Paths, tools toolset, e expect, now time.Time) system.Verification {
+	if problem := misplaced(p); problem != "" {
+		return system.Verification{At: now.Round(0), Problem: problem}
+	}
 	v := tools.Verify(ctx, e)
 	v.At = now.Round(0)
 	if v.Problem == "" && e.Effective.FIPS {
-		v.Checks++
-		if _, err := tools.Run(ctx, "openssl", "s_client", "-connect", e.Address, "-servername", e.Host,
-			"-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-brief"); err == nil {
-			v.Problem = "A TLS 1.3 client that offers only ChaCha20-Poly1305 connected, so the cryptographic module is not in its approved mode."
-		}
+		v.Checks += 2
+		v.Problem = unapproved(ctx, tools, e)
 	}
 	return v
+}
+
+// misplaced returns why the web server's process does not run the installed
+// program, or "". A service that refused to restart leaves the earlier program
+// running, which passes every other check. The web server is the process that
+// its service's supervisor started: any user can run a program by its name.
+func misplaced(p Paths) string {
+	installed, err := os.Stat(p.Caddy)
+	if err != nil {
+		return "The web server's program is missing."
+	}
+	supervisor, _ := os.ReadFile(p.Process)
+	lines, _ := filepath.Glob(filepath.Join(p.Processes, "[0-9]*", "status"))
+	for _, path := range lines {
+		status, _ := os.ReadFile(path)
+		if !strings.Contains(string(status), "\nPPid:\t"+strings.TrimSpace(string(supervisor))+"\n") {
+			continue
+		}
+		// The link leads to the program's file, also once it was replaced or
+		// deleted. Without one, the process ended meanwhile.
+		program, err := os.Stat(filepath.Join(filepath.Dir(path), "exe"))
+		if err != nil {
+			continue
+		}
+		if !os.SameFile(installed, program) {
+			return "The web server's process runs another program than the installed one."
+		}
+		return ""
+	}
+	return "The web server's supervisor has no process."
+}
+
+// unapproved returns why the web server's cryptographic module is not known to
+// run in its approved mode, or "". Go refuses a TLS 1.3 handshake with
+// ChaCha20-Poly1305 alone only in that mode, so the refusal proves that it is
+// in force, not only configured. The same client first connects with AES-GCM:
+// a client that cannot connect at all, or one that fails for another reason
+// than the server's alert handshake_failure (40), proves nothing.
+func unapproved(ctx context.Context, tools toolset, e expect) string {
+	var groups []string
+	for _, group := range e.Effective.Groups {
+		groups = append(groups, system.GroupName(group))
+	}
+	offer := func(suite string) (string, error) {
+		limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return tools.Run(limited, "openssl", "s_client", "-connect", e.Address, "-servername", e.Host,
+			"-tls1_3", "-groups", strings.Join(groups, ":"), "-ciphersuites", suite, "-brief")
+	}
+	if out, err := offer("TLS_AES_128_GCM_SHA256"); err != nil {
+		return "Approved mode was not verified: a TLS 1.3 client that offers AES-GCM failed to connect: " + cmp.Or(lastLine(out), err.Error())
+	}
+	out, err := offer("TLS_CHACHA20_POLY1305_SHA256")
+	switch {
+	case err == nil:
+		return "A TLS 1.3 client that offers only ChaCha20-Poly1305 connected, so the cryptographic module is not in its approved mode."
+	case !strings.Contains(out, "alert number 40"):
+		return "Approved mode was not verified: a TLS 1.3 client that offers only ChaCha20-Poly1305 failed without the web server's refusal: " + cmp.Or(lastLine(out), err.Error())
+	}
+	return ""
+}
+
+// checkedHost returns the host name under which the web server is asked for
+// the health check: it answers localhost unless it is restricted.
+func checkedHost(choices system.Web) string {
+	if choices.Restrict {
+		return choices.Names[0]
+	}
+	return "localhost"
 }
 
 // expected is what the web server must show for choices whose policy is
 // next, serving chain.
 func expected(choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
-	e := expect{Host: "localhost", Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3, HTTPOff: choices.HTTP == system.HTTPOff}
-	if choices.Restrict {
-		e.Host = choices.Names[0]
-	}
+	e := expect{Host: checkedHost(choices), Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3, HTTPOff: choices.HTTP == system.HTTPOff}
 	if len(chain) > 0 {
 		e.Leaf = chain[0].Raw
 		for _, cert := range chain[1:] {
@@ -467,10 +627,10 @@ func first(chain []*x509.Certificate) *x509.Certificate {
 }
 
 // mark sums up what the verification depends on: the configuration, the
-// certificate, the program and the process that runs it.
+// options, the certificate, the program and the process that runs it.
 func mark(p Paths) string {
 	var stamp strings.Builder
-	for _, path := range []string{filepath.Join(p.Web, configFile), p.Certificate, p.Caddy, p.Process} {
+	for _, path := range []string{filepath.Join(p.Web, configFile), p.Options, p.Certificate, p.Caddy, p.Process} {
 		stamp.WriteString(stampOf(path) + ";")
 	}
 	return stamp.String()

@@ -35,12 +35,13 @@ type box struct {
 	// every name asked.
 	asked string
 	hosts []string
-	// version is Caddy's answer for its version, and mute makes it fail.
-	// restless replaces the program after every answer, as a package upgrade
-	// does, so every run asks again. queries counts the times it was asked.
-	version        string
-	mute, restless bool
-	queries        int
+	// version is Caddy's answer for its version, and mute makes it fail, or
+	// halfway only the answer for its build. restless replaces the program
+	// after every answer, as a package upgrade does, so every run asks again.
+	// queries counts the times it was asked.
+	version                 string
+	mute, halfway, restless bool
+	queries                 int
 	// wrong is what the verification finds wrong, and proved lists what
 	// each verification expected.
 	wrong  string
@@ -53,6 +54,9 @@ type box struct {
 	weak   bool
 	// rooted makes a change of owner fail, as for a run cut off before it.
 	rooted bool
+	// serves is the configuration that the web server started with, and mode
+	// its FIPS mode. Both are empty while it could not start.
+	serves, mode string
 }
 
 func newBox(t *testing.T) *box {
@@ -65,10 +69,13 @@ func newBox(t *testing.T) *box {
 		Certificate: filepath.Join(folder, "etc", "tls", "cert.pem"),
 		Key:         filepath.Join(folder, "etc", "tls", "key.pem"),
 		Options:     filepath.Join(folder, "etc", "conf.d", "caddy"),
-		Caddy:       filepath.Join(folder, "sbin", "caddy"),
+		Caddy:       filepath.Join(folder, "local", "caddy"),
+		Stock:       filepath.Join(folder, "sbin", "caddy"),
+		Shipped:     filepath.Join(folder, "etc", "caddy", "Caddyfile"),
 		Lock:        filepath.Join(folder, "lock"),
 		Watch:       filepath.Join(folder, "watch"),
 		Process:     filepath.Join(folder, "caddy.pid"),
+		Processes:   filepath.Join(folder, "proc"),
 		Update:      "visitor-update",
 		Log:         logfile.Log(filepath.Join(folder, "log", "visitor", "visitor.log")),
 		Runs:        logfile.Log(filepath.Join(folder, "log", "visitor-update.log")),
@@ -91,31 +98,68 @@ func newBox(t *testing.T) *box {
 	b.write(b.paths.Certificate, "the first certificate\n")
 	b.write(b.paths.Key, "the first key\n")
 	b.write(b.paths.Caddy, "the web server\n")
+	b.write(b.paths.Process, "41\n")
+	b.process("42", "41", b.paths.Caddy)
 	return b
+}
+
+// process adds a process that another one started and that runs a program.
+func (b *box) process(id, parent, program string) {
+	b.t.Helper()
+	b.write(filepath.Join(b.paths.Processes, id, "status"), "Name:\tcaddy\nPid:\t"+id+"\nPPid:\t"+parent+"\nTracerPid:\t0\n")
+	exe := filepath.Join(b.paths.Processes, id, "exe")
+	_ = os.Remove(exe)
+	if err := os.Symlink(program, exe); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// start starts the web server as its service does: with what the options
+// file names, or the release's configuration without the mode. One that is
+// missing is refused, and the web server goes on as before.
+func (b *box) start() error {
+	options, mode, config := b.read(b.paths.Options), "off", "the release's"
+	if strings.Contains(options, "\ncaddy_fips=on\n") {
+		mode = "on"
+	}
+	if strings.Contains(options, "\ncaddy_opts=\"--config "+filepath.Join(b.paths.Web, configFile)+" ") {
+		config = b.config()
+	}
+	if config == "" {
+		return errors.New("exit status 1")
+	}
+	b.serves, b.mode = config, mode
+	return nil
 }
 
 func (b *box) tools() toolset {
 	return toolset{
 		Run: func(_ context.Context, name string, args ...string) (string, error) {
-			// The web server's program is recorded by its name, whatever
-			// folder the test has it in.
-			if name == b.paths.Caddy {
-				name = "caddy"
+			if name == b.paths.Caddy || name == b.paths.Stock {
+				b.t.Errorf("root itself ran the web server's program with %q", args)
 			}
-			b.ran = append(b.ran, strings.Join(append([]string{name}, args...), " "))
+			// The web server's program is recorded by its name, whatever
+			// folder the test has it in, and a question to it without the
+			// user it runs as.
+			line := strings.NewReplacer(b.paths.Caddy, "caddy", b.paths.Stock, "caddy").Replace(strings.Join(append([]string{name}, args...), " "))
+			question := strings.TrimPrefix(line, "su -s /bin/sh caddy -c ")
+			if inventoried(question) {
+				line = question
+			}
+			b.ran = append(b.ran, line)
 			switch {
-			case name == "caddy":
-				if args[0] == "version" {
+			case line == "caddy version" || line == "caddy build-info":
+				if line == "caddy version" {
 					b.queries++
 				}
 				if b.restless {
 					// A file of another size is another program.
 					_ = os.WriteFile(b.paths.Caddy, []byte(strings.Repeat("x", 100+b.queries)), 0o644)
 				}
-				if b.mute {
+				if b.mute || b.halfway && line == "caddy build-info" {
 					return "", errors.New("exit status 1")
 				}
-				if args[0] == "build-info" {
+				if line == "caddy build-info" {
 					return b.info, nil
 				}
 				return b.version, nil
@@ -126,8 +170,8 @@ func (b *box) tools() toolset {
 						return "Error: Wrong curve name or curve not supported", errors.New("exit status 1")
 					}
 				}
-			case name == "openssl" && !b.weak:
-				return "handshake failure", errors.New("exit status 1")
+			case name == "openssl" && !b.weak && slices.Contains(args, "TLS_CHACHA20_POLY1305_SHA256"):
+				return "80AB:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:SSL alert number 40\n", errors.New("exit status 1")
 			case name == "su" && b.refuse:
 				return "2026/12/10 info\nError: adapting config: unrecognized directive\n", errors.New("exit status 1")
 			case name == "chown" && b.rooted:
@@ -138,6 +182,8 @@ func (b *box) tools() toolset {
 				return legoHelp(args[1:]), nil
 			case name == b.paths.Lego:
 				return "lego version v5.5.2 linux/amd64\n", nil
+			case line == "rc-service caddy restart":
+				return "", b.start()
 			}
 			return "", nil
 		},
@@ -252,7 +298,7 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := b.run(noon.Add(time.Minute))
-	if !strings.HasPrefix(ran, "su -s /bin/sh caddy -c caddy validate --config ") || !strings.HasSuffix(ran, "\nrc-service caddy restart") || b.asked != "localhost" {
+	if !strings.HasPrefix(ran, "su -s /bin/sh caddy -c GODEBUG=fips140=off caddy validate --config ") || !strings.HasSuffix(ran, "\nrc-service caddy restart") || b.asked != "localhost" {
 		t.Errorf("applying saved web settings ran %q and checked the health of host %q; want caddy validate first, rc-service caddy restart last, and host localhost", ran, b.asked)
 	}
 	clean, _ := web.Clean()
@@ -296,8 +342,8 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 		t.Errorf("a failed health check: ran %q and checked the health of %q; want two restarts, the earlier Caddyfile restored, "+
 			"and the health of visitor.example.com checked, then of localhost after the restore", ran, b.hosts)
 	}
-	if status := b.desk.Status(); !strings.Contains(status.Problem, "The previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
-		t.Errorf("status after a failed health check: %+v, want a problem that contains \"The previous settings were restored\" and a host file without a name", status)
+	if status := b.desk.Status(); !strings.Contains(status.Problem, "The previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "localhost\n" {
+		t.Errorf("status after a failed health check: %+v, want a problem that contains \"The previous settings were restored\" and localhost in the host file", status)
 	}
 
 	// It works: the host file gives the update run the health check's host
@@ -316,8 +362,8 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.run(noon.Add(7 * time.Minute))
-	if b.config() != system.Defaults().Web.Caddyfile() || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
-		t.Error("after the request file was deleted, the Caddyfile is not the default one or the host file still has a name")
+	if b.config() != system.Defaults().Web.Caddyfile() || b.read(filepath.Join(b.paths.Web, hostFile)) != "localhost\n" {
+		t.Error("after the request file was deleted, the Caddyfile is not the default one or the host file still names another host than localhost")
 	}
 }
 
@@ -1178,7 +1224,9 @@ func TestCaddyVersionIsAskedOnlyOfProgramNotAskedBefore(t *testing.T) {
 	b.write(b.paths.Caddy, "a web server that does not start\n")
 	check("a run with a replaced program that does not answer", 1, "")
 	check("the next run, with the same program still not answering", 1, "")
-	b.mute = false
+	b.mute, b.halfway = false, true
+	check("the run in which that program answers, but not for its build", 1, "")
+	b.halfway = false
 	check("the run in which that program answers", 1, "v2.12.0")
 	check("the run after that", 0, "v2.12.0")
 
@@ -1191,7 +1239,9 @@ func TestCaddyVersionIsAskedOnlyOfProgramNotAskedBefore(t *testing.T) {
 	check("the run after the program was installed again", 1, "v2.12.0")
 }
 
-func TestRunDoesNothingWhileUpdateRunHoldsLock(t *testing.T) {
+// What waits for an update run is done when that run ends, not in the next
+// minute: until then the pages describe the web server it replaced.
+func TestWatchWaitsForUpdateRunThatHoldsLock(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	web := system.Defaults().Web
@@ -1206,12 +1256,31 @@ func TestRunDoesNothingWhileUpdateRunHoldsLock(t *testing.T) {
 	if err := lockFile(held); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(noon); ran != "" || b.config() != "" {
-		t.Errorf("a run while the lock is held ran %q; want no program and no Caddyfile", ran)
+	if err := run(t.Context(), b.paths, b.tools(), noon); !errors.Is(err, errHeld) || b.ran != nil || b.config() != "" {
+		t.Errorf("a run while the lock is held ran %q and returned the error %v; want no program, no Caddyfile and %v", b.ran, err, errHeld)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- watch(ctx, b.paths, b.tools(), time.Minute, 5*time.Millisecond, time.Minute)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if status := b.desk.Status(); !status.At.IsZero() {
+		t.Errorf("Watch wrote the status %+v while the lock is held, want none", status)
 	}
 	held.Close()
-	if ran := b.run(noon.Add(time.Minute)); !strings.Contains(ran, "restart") {
-		t.Errorf("the run after the lock was released ran %q, want a restart of Caddy", ran)
+	for deadline := time.Now().Add(10 * time.Second); b.desk.Status().At.IsZero(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("waited 10 seconds for the status after the lock was released")
+		}
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Errorf("Watch beside an update run returned the error %v, want none", err)
+	}
+	if ran := strings.Join(b.ran, "\n"); strings.Count(ran, "restart") != 1 {
+		t.Errorf("Watch after the lock was released ran %q, want one restart of Caddy", ran)
 	}
 }
 
@@ -1397,7 +1466,6 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 			"state=" + p.Answers + "\n",
 			"[ -f " + p.Repository + " ]",
 			"[ -f " + filepath.Join(p.Web, hostFile) + " ]",
-			"[ \"$caddy_exe\" != " + p.Caddy + " ]",
 			"echo '*\t*\t*\t*\t*\t/usr/local/bin/visitor system'\n",
 			"exec >>" + string(p.Runs) + " 2>&1\n",
 		},
@@ -1427,7 +1495,7 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 
 // inventoried reports a program that only the inventory runs.
 func inventoried(line string) bool {
-	return line == "caddy version" || line == "caddy build-info" || strings.Contains(line, probeFile)
+	return line == "caddy version" || line == "caddy build-info" || strings.Contains(line, probeFile) && strings.Contains(line, "caddy validate")
 }
 
 // shown leaves out of a list of programs what the inventory runs besides

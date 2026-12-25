@@ -20,7 +20,7 @@ import (
 // validated is a web server built with a validated module, and stock the
 // one Alpine ships, which accepts only one of the three hybrids.
 var (
-	validated = Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Module: "v1.26.0",
+	validated = Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Module: "v1.26.0-cd900eea",
 		Groups: Values(Groups), Suites: Values(Suites)}
 	stock = Capabilities{Caddy: "v2.11.9", Go: "go1.27.4",
 		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"}, Suites: Values(Suites)}
@@ -141,35 +141,25 @@ func TestResolveRefusesWhatTheWebServerCannotDo(t *testing.T) {
 	}
 }
 
-// FIPS mode needs a module that NIST validated, built by a Go release that
-// carries the validated build of it.
+// FIPS mode needs a module that NIST validated, by its whole version: a
+// version without its suffix or with another, and the names that Go gives to
+// whatever module it has, can stand for one that is not validated.
 func TestFIPSReadyNeedsAValidatedModuleBuild(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		goVersion, module, want, certificate string
-	}{
-		{"go1.27.5", "v1.26.0", "", "5581"},
-		{"go1.28.1", "v1.26.0", "", "5581"},
-		{"go1.26.12", "v1.26.0-b2c1e3f", "", "5581"},
-		{"go1.27.4", "v1.26.0", "go1.27.4 predates validated v1.26.0.", ""},
-		{"go1.24.8", "v1.0.0", "", "5247"},
-		{"go1.25.1", "v1.0.0", "go1.25.1 predates validated v1.0.0.", ""},
-		// The first release of a line has no third number. A line newer than
-		// every line listed has the validated build from its first release,
-		// and an older one never got it.
-		{"go1.26", "v1.0.0", "", "5247"},
-		{"go1.29.0", "v1.26.0", "", "5581"},
-		{"go1.25.9", "v1.26.0", "go1.25.9 predates validated v1.26.0.", ""},
-		// Only a Go 1 release with its line is compared.
-		{"go1", "v1.26.0", "go1 predates validated v1.26.0.", ""},
-		{"go2.27.5", "v1.26.0", "go2.27.5 predates validated v1.26.0.", ""},
-		{"go1.27.4", "", "has no validated FIPS module.", ""},
-		{"go1.27.4", "v1.27.0", "FIPS module v1.27.0 is not validated.", ""},
-	} {
-		caps := Capabilities{Caddy: "v2.11.9", Go: c.goVersion, Module: c.module, Groups: []string{"secp256r1"}}
-		if got := caps.FIPSReady(); (c.want == "") != (got == "") || !strings.Contains(got, c.want) || caps.Certificate() != c.certificate {
-			t.Errorf("%s with module %q: %q, certificate %q; want %q and certificate %q", c.goVersion, c.module, got, caps.Certificate(), c.want, c.certificate)
+	for module, certificate := range map[string]string{"v1.26.0-cd900eea": "5581", "v1.0.0-c2097c7c": "5247"} {
+		caps := Capabilities{Module: module, Groups: []string{"secp256r1"}}
+		if caps.FIPSReady() != "" || caps.Certificate() != certificate {
+			t.Errorf("the module %s: %q, certificate %q; want it ready with certificate %s", module, caps.FIPSReady(), caps.Certificate(), certificate)
 		}
+	}
+	for _, module := range []string{"v1.26.0", "v1.0.0", "v1.26.0-b2c1e3f4", "v1.26.0-cd900eea-dirty", "v1.26.0-CD900EEA", "v1.0.1", "v1.27.0-cd900eea", "latest", "inprocess", "certified", "on"} {
+		caps := Capabilities{Module: module, Groups: []string{"secp256r1"}}
+		if want := "FIPS module " + module + " is not validated."; caps.FIPSReady() != want || caps.Certificate() != "" {
+			t.Errorf("the module %s: %q, certificate %q; want %q and no certificate", module, caps.FIPSReady(), caps.Certificate(), want)
+		}
+	}
+	if got := (Capabilities{Groups: []string{"secp256r1"}}).FIPSReady(); got != "Caddy has no validated FIPS module." {
+		t.Errorf("a build without a module: %q, want that it has none", got)
 	}
 	if got := (Capabilities{}).FIPSReady(); !strings.Contains(got, "not known yet") {
 		t.Errorf("unknown capabilities: %q, want that they were not read yet", got)
