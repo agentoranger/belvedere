@@ -223,8 +223,8 @@ func play(scene, kiosk string, args []string) {
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page does not show the QR code and the key for setting up a second factor:\n%s", p.body)
 		admin.until(time.Minute, "no default_password alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })
 	case "updates-off":
-		// The run's repository gets new commits during this kiosk's scenes,
-		// which do not test updates.
+		// No scheduled run may begin during this kiosk's scenes: its story
+		// starts the update runs that it needs.
 		admin.signIn()
 		p := admin.get("/admin/updates")
 		want(strings.Contains(p.body, `name="automatic" checked`), "the Updates page of a new installation does not show automatic updates turned on:\n%s", p.body)
@@ -233,6 +233,10 @@ func play(scene, kiosk string, args []string) {
 		say("automatic updates are turned off on this kiosk")
 	case "web":
 		webServer(admin, kiosk)
+	case "fips":
+		// fips KIOSK required|held|off: turns FIPS 140-3 mode on or off on the
+		// Web Server page, or finds that it held.
+		fips(admin, kiosk, argument)
 	case "lapsed":
 		lapsed(admin, kiosk)
 	case "acme":
@@ -852,16 +856,18 @@ func webServer(admin *browser, kiosk string) {
 	want(agreed.Version == tls.VersionTLS13 && agreed.CurveID == tls.X25519MLKEM768,
 		"handshake with a new installation: TLS version %x, key exchange group %v, want TLS 1.3 (304) with X25519MLKEM768", agreed.Version, agreed.CurveID)
 	want(answers(kiosk, kiosk), "a new installation does not respond to a request that uses its address as the host name")
+	want(!overHTTP3(kiosk, chaCha20), "a new installation responds over HTTP/3, want it off by default")
 	p := admin.get("/admin/web")
 	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "<dt>Current</dt><dd><code>"+kioskHost+"</code></dd>"),
 		"the Web server page does not show the defaults (TLS 1.3 selected, the kiosk's host name as the current name):\n%s", p.body)
 
-	// The stock package has no validated cryptographic module, and its Caddy
-	// does not know the P-256 and P-384 hybrids: the page offers neither, and
-	// a form that asks for them anyway is refused before anything is saved.
-	want(strings.Contains(p.body, `name="fips" value="required" disabled`) && strings.Contains(p.body, "Unavailable: Caddy has no validated FIPS module."),
-		"the Web server page does not show FIPS mode unavailable, with the reason, on the stock Caddy package:\n%s", p.body)
-	want(strings.Contains(p.body, `value="secp256r1mlkem768" disabled`), "the Web server page offers the P-256 hybrid, which the stock Caddy does not accept:\n%s", p.body)
+	// The web server built here has a validated cryptographic module, so FIPS
+	// mode is offered, but not with a group that it does not allow. As long as
+	// Caddy does not know the P-256 and P-384 hybrids, the page does not offer
+	// them, and a form that asks for one is refused before anything is saved.
+	want(strings.Contains(p.body, `name="fips" value="required">`) && strings.Contains(p.body, "(CMVP #"),
+		"the Web server page does not offer FIPS mode, or does not name the certificate of Caddy's cryptographic module:\n%s", p.body)
+	unknown := strings.Contains(p.body, `value="secp256r1mlkem768" disabled`)
 	forged := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "compress": {"zstd"}}
 	refused := func(what, field, value, text string) {
 		form := url.Values{}
@@ -869,8 +875,10 @@ func webServer(admin *browser, kiosk string) {
 		form.Set(field, value)
 		admin.post("/admin/web", form).shows(what, http.StatusBadRequest, text)
 	}
-	refused("saving FIPS mode on a Caddy without a validated module", "fips", "required", "FIPS mode is unavailable")
-	refused("saving the P-256 hybrid group", "group", "secp256r1mlkem768", "does not support the key exchange group")
+	refused("saving FIPS mode with X25519", "fips", "required", "FIPS mode does not allow the key exchange group X25519")
+	if unknown {
+		refused("saving the P-256 hybrid group", "group", "secp256r1mlkem768", "does not support the key exchange group")
+	}
 	refused("saving post-quantum key exchange off with a hybrid group", "pqc", "off", "Clear the hybrid group")
 
 	// The page rejects a name list that would lock out the current browser.
@@ -894,6 +902,7 @@ func webServer(admin *browser, kiosk string) {
 	want(answers(kiosk, kioskHost), "the kiosk no longer responds to a request for its host name after the host names were restricted")
 	want(!answers(kiosk, kiosk), "the kiosk still responds to a request that uses its address as the host name, although the host names are restricted")
 	want(strings.Contains(altSvc(kiosk), "h3="), "the kiosk does not advertise HTTP/3 after it was turned on: Alt-Svc %q", altSvc(kiosk))
+	want(overHTTP3(kiosk, chaCha20), "the kiosk does not respond over HTTP/3 after it was turned on")
 	if conn, err := net.DialTimeout("tcp", net.JoinHostPort(kiosk, "80"), 5*time.Second); err == nil {
 		conn.Close()
 		fail("port 80 accepts connections after the listener on port 80 was turned off")
@@ -929,21 +938,75 @@ func webServer(admin *browser, kiosk string) {
 	want(served().Equal(long), "the web server does not serve the certificate from the uploaded PEM file")
 	say("the web server serves a certificate uploaded as a password-protected PFX file, and then one uploaded as PEM with bag attributes")
 
-	// Require post-quantum, which nobody confirms. It is in force at once:
-	// a classical client is refused and a hybrid one served. The scene
-	// "lapsed" finds the settings before it restored.
-	form = url.Values{"tls": {"1.3"}, "pqc": {"require"}, "group": {"x25519mlkem768"}, "compress": {"zstd", "gzip"},
+	// Require post-quantum and FIPS mode, which nobody confirms. Both are in
+	// force at once: a classical client is refused and a hybrid one served.
+	// The scene "lapsed" finds the settings before it restored.
+	form = url.Values{"tls": {"1.3"}, "pqc": {"require"}, "group": {"x25519mlkem768"}, "compress": {"zstd", "gzip"}, "fips": {"required"},
 		"names": {kioskHost}, "restrict": {"on"}, "http3": {"on"}, "http": {"off"}, "header_timeout": {"10"}}
-	admin.post("/admin/web", form).shows("saving Require post-quantum", http.StatusOK, "select Confirm on this page")
+	admin.post("/admin/web", form).shows("saving Require post-quantum in FIPS mode", http.StatusOK, "select Confirm on this page")
 	admin.applied("/admin/web")
-	want(strings.Contains(admin.get("/admin/web").body, `action="/admin/web/confirm"`), "the Web server page does not ask to confirm Require post-quantum")
+	want(strings.Contains(admin.get("/admin/web").body, `action="/admin/web/confirm"`), "the Web server page does not ask to confirm Require post-quantum in FIPS mode")
 	_, err = handshake(kiosk, kioskHost, 0, tls.X25519, tls.CurveP256)
 	want(err != nil, "a classical client completed a handshake under Require post-quantum")
 	agreed, err = handshake(kiosk, kioskHost, 0)
 	want(err == nil && agreed.CurveID == tls.X25519MLKEM768, "a hybrid client under Require post-quantum: error %v, group %v, want X25519MLKEM768", err, agreed.CurveID)
 	_, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
 	want(err != nil, "a TLS 1.2 handshake succeeded under Require post-quantum")
-	say("Require post-quantum is in force unconfirmed: a classical client and TLS 1.2 are refused, a hybrid client is served")
+	taken, said := offer(kiosk, chaCha20)
+	want(!taken && strings.Contains(said, "alert number 40"), "a client with only ChaCha20-Poly1305 under Require post-quantum in FIPS mode: served %t:\n%s", taken, said)
+	say("Require post-quantum and FIPS mode are in force unconfirmed: a classical client, TLS 1.2 and ChaCha20-Poly1305 are refused, a hybrid client is served")
+}
+
+// Two cipher suites of TLS 1.3: one that FIPS mode does not allow, and one
+// that it does.
+const (
+	chaCha20 = "TLS_CHACHA20_POLY1305_SHA256"
+	aes256   = "TLS_AES_256_GCM_SHA384"
+)
+
+// fips turns FIPS 140-3 mode on or off on the Web Server page of a kiosk with
+// the default settings, or finds that it held. Two clients that the mode does
+// not allow, with nothing but X25519 or ChaCha20-Poly1305, are served without
+// the mode and refused with it, in both cases beside one that it allows.
+// TLS 1.2 and HTTP/3 are on with the mode, and HTTP/3 serves and refuses the
+// same clients.
+func fips(admin *browser, kiosk, mode string) {
+	admin.signIn()
+	enforced := func(on bool) {
+		_, err := handshake(kiosk, kioskHost, 0, tls.X25519)
+		want((err != nil) == on && (!on || strings.Contains(err.Error(), "handshake failure")), "a client with only X25519, FIPS mode %t: %v", on, err)
+		served, said := offer(kiosk, chaCha20)
+		want(served != on && (!on || strings.Contains(said, "alert number 40")), "a client with only ChaCha20-Poly1305, FIPS mode %t: served %t:\n%s", on, served, said)
+		served, said = offer(kiosk, aes256)
+		want(served, "a client with only AES-256-GCM, FIPS mode %t, is refused:\n%s", on, said)
+		want(!on || overHTTP3(kiosk, aes256), "a client of HTTP/3 with only AES-256-GCM is refused in FIPS mode")
+		want(!on || !overHTTP3(kiosk, chaCha20), "a client of HTTP/3 with only ChaCha20-Poly1305 is served in FIPS mode")
+		_, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
+		want((err == nil) == on, "a client of TLS 1.2, FIPS mode %t: %v", on, err)
+		p := admin.get("/admin/web")
+		want(strings.Contains(p.body, "<dt>Approved mode</dt><dd>Verified</dd>") == on, "the Web Server page does not show whether FIPS mode, %t, is in force:\n%s", on, p.body)
+	}
+	form := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "secp256r1", "secp384r1"}, "compress": {"zstd", "gzip"}}
+	switch mode {
+	case "required":
+		enforced(false)
+		form.Set("tls", "1.2")
+		form["suite"] = []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"}
+		form.Set("http3", "on")
+		form.Set("fips", "required")
+		admin.post("/admin/web", form).shows("requiring FIPS mode", http.StatusOK, "select Confirm on this page")
+		admin.applied("/admin/web")
+		admin.confirm()
+	case "off":
+		enforced(true)
+		// TLS 1.2 ends with the mode, which may shut a browser out.
+		form.Add("group", "x25519")
+		admin.post("/admin/web", form).shows("turning FIPS mode off", http.StatusOK, "select Confirm on this page")
+		admin.applied("/admin/web")
+		admin.confirm()
+	}
+	enforced(mode != "off")
+	say("FIPS mode, %s: clients with only X25519 or ChaCha20-Poly1305 are refused exactly while it is in force", mode)
 }
 
 // lapsed finds that the root job restored the settings before an
@@ -964,9 +1027,11 @@ func lapsed(admin *browser, kiosk string) {
 	want(err == nil && agreed.CurveID == tls.X25519, "a classical client after the unconfirmed change was undone: error %v, group %v, want X25519", err, agreed.CurveID)
 	agreed, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
 	want(err == nil && agreed.Version == tls.VersionTLS12, "TLS 1.2 after the unconfirmed change was undone: error %v, version %x", err, agreed.Version)
+	served, said := offer(kiosk, chaCha20)
+	want(served, "a client with only ChaCha20-Poly1305 is refused after unconfirmed FIPS mode was undone:\n%s", said)
 	p := admin.get("/admin/web")
 	want(!strings.Contains(p.body, `action="/admin/web/confirm"`), "the Web server page still asks to confirm a change that was undone")
-	say("the root job restored the confirmed settings after nobody confirmed Require post-quantum, and the page says so")
+	say("the root job restored the confirmed settings after nobody confirmed Require post-quantum and FIPS mode, and the page says so")
 }
 
 // updates runs an update check and then a manual update to the named release
@@ -999,7 +1064,7 @@ func updates(admin *browser, version string) {
 	h := admin.until(10*time.Minute, "a version of release "+version, func(h health) bool { return strings.HasPrefix(h.Version, version+"-") })
 	// The run writes its notes after the new release responds.
 	appears(2*time.Minute, "the Updates page did not show within 2 minutes that the new version is running", func() bool {
-		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, " is running.</li>")
+		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, "<li>"+version+" is running.</li>")
 	})
 	// The console shows only one run: the output of the earlier update
 	// check is gone.

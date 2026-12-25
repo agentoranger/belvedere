@@ -1,24 +1,23 @@
 #!/bin/sh
 # Tests the whole deployment in fresh Alpine containers, then destroys
-# them. Takes about seven minutes.
+# them. Takes about ten minutes.
 #
 #   scripts/lab/e2e [--keep]
 #
 # The builder simulates everything around a kiosk (e2e-builder.sh), a second
 # container receives the backups, and every kiosk is provisioned from an
-# empty template by the operator's script. Two kiosks start on the previous
+# empty template by the operator's script. Three kiosks start on the previous
 # release (the newest tag the tree descends from), whose own update run
 # then installs the working tree, as on every installed kiosk.
 #
-# Six stories run in parallel, each on its own kiosk: updates, rebuilds of
-# one release, a day of work, the web server's pages, restore from a backup,
-# and a kiosk from a clone alone. They mostly wait for builds or the next
-# full minute. A story waits for another only for what it produces, or so
-# that no more than four kiosks build at once. Each story's output goes to
-# .lab/e2e; that of a story that failed is printed. A run that passed leaves
-# its records (lab_passed): the stories' output, the measurements, the
-# release it updated from, and the list of what one kiosk ran, which
-# scripts/lab/advisories reads.
+# Seven stories run in parallel, each on its own kiosk: updates, rebuilds of
+# one release, the web server's builds, a day of work, the web server's
+# pages, restore from a backup, and a kiosk from a clone alone. They mostly
+# wait for builds or the next full minute. A story waits for another only for
+# what it produces. Each story's output goes to .lab/e2e; that of a story
+# that failed is printed. A run that passed leaves its records (lab_passed):
+# the stories' output, the measurements, the release it updated from, and the
+# list of what one kiosk ran, which scripts/lab/advisories reads.
 #
 # --keep keeps the remaining containers for inspection; `reap` removes them
 # a day later.
@@ -36,9 +35,15 @@ case $keep in
 esac
 smb_password='lab-Share-9 pass'
 releases=/usr/local/lib/visitor
+servers=/usr/local/lib/caddy
+modules=/var/lib/visitor-build/modules
 update=/etc/periodic/daily/visitor-update
+# Print the process of the service and of the web server. The root job runs
+# both programs too, for a moment, so neither is found by its name alone.
+find_service='pgrep -x -f /usr/local/bin/visitor'
+find_caddy="pgrep -f '^/[a-z/]*/caddy run '"
 run=$LAB_STATE/e2e
-stories='target updates rebuilds day web restore bare'
+stories='target updates rebuilds caddy day web restore bare'
 builder=
 still=
 passed=
@@ -209,10 +214,10 @@ measured() {
 
 # kiosk_up CERTIFICATE [REPOSITORY]: waits for the story's container and
 # gives it what an operator would: the deploy and seed folders with the named
-# certificate, and the address of another repository than the one that the
-# updates story changes; or nothing for `none`. It also adds what only the
-# lab needs: trust in the lab's CA (Entra ID's comes from a public one) and
-# the stand-ins' names.
+# certificate, and the address of another repository than the one with a
+# deploy key; or nothing for `none`. It also adds what only the lab needs:
+# trust in the lab's CA (Entra ID's comes from a public one) and the
+# stand-ins' names.
 kiosk_up() {
   read -r kiosk_id task <"$run/$story.container"
   lab_made "$kiosk_id" "$task"
@@ -247,7 +252,7 @@ root_answers() {
 # and release files by content, owner and mode, and the two processes. The
 # update run's status and output and the root job's result change anyway.
 state() {
-  in_kiosk 'sh -s' <<'EOF'
+  in_kiosk "sh -s; $find_service; $find_caddy" <<'EOF'
 find /etc /usr/local /var/lib/visitor-update \( -type f -o -type l \) \
   ! -path '/var/lib/visitor-update/repo.git/*' ! -name status ! -name log ! -name system.json | sort | while read -r file; do
   if [ -L "$file" ]; then
@@ -256,11 +261,25 @@ find /etc /usr/local /var/lib/visitor-update \( -type f -o -type l \) \
     echo "$file $(stat -c '%a %U:%G' "$file") $(sha256sum <"$file")"
   fi
 done
-# Match the service by its full command line: root's per-minute job runs the
-# same program, and is running for most of each minute.
-pgrep -x -f /usr/local/bin/visitor
-pidof caddy
 EOF
+}
+
+# serves VERSION: whether the web server that runs is the one that the
+# command `caddy` names, a build made here of that version of Caddy.
+serves() {
+  in_kiosk "[ \"\$(readlink /proc/\$($find_caddy)/exe)\" = \"\$(readlink -f \"\$(command -v caddy)\")\" ] &&
+    case \$(readlink $servers/current) in $1-go*) caddy version | grep -q '^$1 ' ;; *) exit 1 ;; esac"
+}
+
+# program: the digest of the program that the web server runs.
+program() {
+  in_kiosk "sha256sum </proc/\$($find_caddy)/exe"
+}
+
+# programs: the two builds in use and the two processes, which a run that
+# finds nothing newer leaves alone.
+programs() {
+  in_kiosk "readlink $releases/current; readlink $servers/current; $find_service; $find_caddy"
 }
 
 # looked_at: checks from inside what no page shows: listening ports, file
@@ -271,18 +290,43 @@ looked_at() {
   # Port 22 is the lab template's SSH; the UDP ports removed above are its
   # DHCP clients.
   [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || fail "the container listens on unexpected ports: $listening"
-  # Every line this prints is a problem.
+  # Every line this prints is a problem. $1 is the service's process, $2 the
+  # web server's.
   wrong=$(
-    in_kiosk 'sh -s' <<'EOF'
+    in_kiosk "sh -s \$($find_service) \$($find_caddy)" <<'EOF'
 find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' \
   ! -path /var/log/visitor ! -path '/var/log/visitor/*' | sed 's/^/the service user owns a file outside its data directory: /'
 # The service reads its log as a member of the group and can change nothing there.
 stat -c '%U:%G %a %n' /var/log/visitor /var/log/visitor/* |
   grep -v -e '^root:visitor 2750 /var/log/visitor$' -e '^root:visitor 640 /var/log/visitor/visitor\.log[^/]*$' |
   sed 's/^/the service log has another owner or mode than root writes and the service reads: /'
-# The build user keeps only the modules it downloaded for the next run.
-find / -xdev -user visitor-build ! -path /var/lib/visitor-build ! -path /var/lib/visitor-build/mod \
-  ! -path '/var/lib/visitor-build/mod/*' | sed 's/^/the build user left a file behind: /'
+# The build user keeps the modules of the builds that are here, and beside
+# them only what a fetch that failed had got.
+find / -xdev -user visitor-build ! -path /var/lib/visitor-build ! -path /var/lib/visitor-build/modules \
+  ! -path '/var/lib/visitor-build/modules/*' | sed 's/^/the build user left a file behind: /'
+for build in /var/lib/visitor-build/modules/*/*; do
+  [ -d "/usr/local/lib/${build#/var/lib/visitor-build/modules/}" ] ||
+    { [ "${build##*/}" = fetched ] && grep -qx update_failed /var/lib/visitor-update/status; } ||
+    echo "the modules of a build that is gone were kept: $build"
+done
+# Without network a program is built again from its archives alone. In their
+# names Go writes a capital letter as ! and the small one.
+for program in visitor caddy; do
+  build=$(readlink "/usr/local/lib/$program/current")
+  kept=/var/lib/visitor-build/modules/$program/$build
+  (cd "$kept" && sha256sum -c digests >/dev/null 2>&1) || echo "the modules of the build in use are missing or damaged: $program"
+  awk '$3 ~ /^h1:/ {
+    path = $1 "/@v/" $2 ".zip"
+    name = ""
+    for (i = 1; i <= length(path); i++) {
+      letter = substr(path, i, 1)
+      name = name (letter ~ /[A-Z]/ ? "!" tolower(letter) : letter)
+    }
+    print name
+  }' "/usr/local/lib/$program/$build/inputs" | while read -r archive; do
+    [ -s "$kept/$archive" ] || echo "a module of the build in use was not kept: $program, $archive"
+  done
+done
 find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
 find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
 # The ACME client's user exists only on a kiosk that uses it.
@@ -298,9 +342,11 @@ for user in visitor visitor-build caddy $(getent passwd visitor-acme | cut -d: -
   *) echo "the user $user has a password" ;;
   esac
 done
-grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || echo 'the service runs without no_new_privs'
-[ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as the user visitor'
-[ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as the user caddy'
+grep -q 'NoNewPrivs:.1' "/proc/$1/status" || echo 'the service runs without no_new_privs'
+[ "$(stat -c %U "/proc/$1")" = visitor ] || echo 'the service does not run as the user visitor'
+[ "$(stat -c %U "/proc/$2")" = caddy ] || echo 'Caddy does not run as the user caddy'
+grep -q '^CapEff:.0000000000000400$' "/proc/$2/status" || echo 'Caddy has another capability than to bind the ports 80 and 443'
+grep -qx 'oom_kill 0' /sys/fs/cgroup/memory.events || echo 'the kernel ended a process for lack of memory'
 [ "$(stat -c '%U %a' /var/lib/visitor-update/repo.git)" = 'root 700' ] || echo 'the copy of the repository is not owned by root with mode 700'
 # Whoever can open the lock can hold it, and stop every update run and the root job.
 [ "$(stat -c '%U %a' /run/visitor-update.lock)" = 'root 600' ] || echo 'the update lock is not owned by root with mode 600'
@@ -382,7 +428,7 @@ updated_kiosk() {
   # update run must close it (looked_at).
   step 'the previous release updates the kiosk to the working tree'
   in_kiosk "echo '$1' >/etc/visitor/repository && chmod 0644 /etc/visitor/repository"
-  [ -z "${2:-}" ] || in_kiosk "echo http://$builder:8080/$2,http://$builder:8080/proxy >/etc/visitor/goproxy"
+  [ -z "${2:-}" ] || offered "$2"
   in_kiosk "$update --now" || fail "the previous release's update run did not install the working tree"
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || fail 'the previous release, v0.0.1, was not kept beside the working tree'
   in_kiosk 'su -s /bin/sh visitor -c "cat /var/log/visitor/visitor.log-????????"' | grep -q '"msg":' ||
@@ -395,20 +441,23 @@ updated_kiosk() {
   play health v0.1.0 none
 }
 
+# offered PROXY: has the kiosk ask this one of the lab's module proxies
+# before the one that every kiosk asks.
+offered() {
+  in_kiosk "echo http://$builder:8080/$1,http://$builder:8080/proxy,https://proxy.golang.org >/etc/visitor/goproxy"
+}
+
 # The updates: the previous release updated to the working tree, a broken
 # release rolled back after a kill and tried again with its own modules, and
-# its fix. This story changes the repository that it and the day story's
-# kiosk follow. Its proxy has a newer release of a module from the start, so
-# that each release has newer modules than its own.
+# its fix. The repository that this kiosk follows gets these releases, and no
+# other kiosk's gets any. Its proxy has a newer release of a module from the
+# start, so that each release has newer modules than its own.
 story_updates() {
-  updated_kiosk "git@$builder:/srv/e2e/visitor.git" good
-  aged_logs 800 700
+  updated_kiosk "http://$builder:8080/changing.git" good
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
     fail 'the update script is not among the daily cron jobs'
   in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || fail "root's crontab does not start the root job"
 
-  # The day story's kiosk must be built before the broken release exists.
-  after day provisioned
   step 'a release that cannot start is rolled back after a kill, and a tag that is not on main is ignored'
   in_builder broken v0.2.0
   # A stale lock file, as a fetch cut short by a power cut leaves; the run
@@ -422,7 +471,11 @@ story_updates() {
   kiosk_until 900 "readlink $releases/current | grep -q '^v0\.2\.0' ||
     ! kill -0 \"\$(cat /root/update.pid)\" 2>/dev/null" ||
     fail 'the update run did not switch v0.2.0 in within 15 minutes'
-  in_kiosk "sleep 10 && kill -9 \"\$(cat /root/update.pid)\"" ||
+  # The part of the service runs in a shell of its own. The minute of the
+  # root job from before the switch ends with it: that program still starts,
+  # and would finish the run at once.
+  in_kiosk "sleep 10 && kill -0 \"\$(cat /root/update.pid)\" &&
+    { pkill -9 -x -f '/usr/local/bin/visitor system watch' || true; } && pkill -9 -f 'visitor-updat[e] --now'" ||
     fail 'the update run ended before it had checked v0.2.0 for ten seconds'
   if in_kiosk "$update"; then
     fail 'the daily start after the killed run reports success for a release that cannot start'
@@ -434,7 +487,7 @@ story_updates() {
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
   # The killed run had built it with the newest modules, which the file
   # that names the release to verify says: the failure is theirs so far.
-  in_kiosk 'grep -q "^v0\.2\.0 go[^ ]* modules$" /var/lib/visitor-update/failed' ||
+  in_kiosk 'grep -q "^v0\.2\.0 go[^ ]* modules It failed its health check\.$" /var/lib/visitor-update/failed' ||
     fail 'v0.2.0 with the newer module is not recorded as a build that failed'
   in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && fail 'the failed release v0.2.0 or the release v0.3.0, which is not on main, is installed'
 
@@ -442,20 +495,23 @@ story_updates() {
   if in_kiosk "$update --now"; then
     fail 'the update run reports success for a release that cannot start with its own modules either'
   fi
-  in_kiosk 'grep -q "^v0\.2\.0 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
-    fail 'the update run does not say that it skipped the newer modules that had failed'
+  in_kiosk 'grep -q "^v0\.2\.0 (.*) failed before: skipped\. It failed its health check\.$" /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that it skipped the newer modules that had failed, or why'
   in_kiosk 'grep -qx "Rolled back to v0\.1\.0\." /var/lib/visitor-update/status' ||
     fail 'the update run did not roll back to v0.1.0 a second time'
-  in_kiosk 'grep -q "^v0\.2\.0 go[^ ]*$" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
+  in_kiosk 'grep -q "^v0\.2\.0 go[^ ]* It failed its health check\.$" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
 
   step 'the next update run skips the failed release, and the alert stays raised'
+  # The previous release's script did not note what it had built v0.1.0 from,
+  # so the first run that stays with that release builds it once more.
+  in_kiosk "$update --now" || fail 'the update run that builds the running release again failed'
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
   # The first of the two builds is the killed run's, appended to the log by
   # the daily start.
   [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 2 ] ||
     fail 'v0.2.0 was built a third time, or the output of the killed run that built it is not in the log'
-  in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
-    fail 'the update log does not say that v0.2.0 was skipped'
+  in_kiosk 'grep -qx "v0\.2\.0 failed previously and is skipped\. It failed its health check\." /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that v0.2.0 was skipped, or why'
   # A check logs what that run logged, line for line, except the upgrade
   # step's name and the last line (the run failed over the skipped release).
   said() {
@@ -476,18 +532,108 @@ story_updates() {
   # page's request would wait for the next.
   kiosk_until 70 "pgrep -x -f '/usr/local/bin/visitor system watch' >/dev/null" ||
     fail 'the root job did not start within 70 seconds of the rollback'
+  server=$(programs | sed -n '2p;4p')
   play update v0.2.1
   # The outcome is written just after the page shows the new release, so
   # this also waits for the run to end (it removes old releases until then).
   kiosk_until 20 '! grep -qx update_failed /var/lib/visitor-update/status' ||
     fail 'the status file still contains the alert update_failed 20 seconds after the fixed release was installed'
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || fail 'the previous release, v0.1.0, was not kept'
+  [ "$(programs | sed -n '2p;4p')" = "$server" ] || fail 'the update to v0.2.1 built or restarted the web server'
 
   step 'inspect the kiosk from inside after its updates and rollbacks'
-  in_kiosk 'grep -q "\"log_days\": 730" /var/lib/visitor-update/system.json' ||
-    fail 'the logs of a kiosk that the previous release set up are not kept for two years'
-  kept_logs 700 || fail 'the root job did not delete the logs from before the last two years, and those alone'
   looked_at
+}
+
+# The web server: the previous release's kiosk builds its own, which then
+# runs in FIPS mode, through one that does not start, a release of Caddy
+# alone and a restart. At the end the kiosk goes back to the previous release.
+# It alone is offered a made-up release of Caddy.
+story_caddy() {
+  updated_kiosk "$still" server
+
+  # Alpine's program is replaced as by an upgrade in an earlier run that then
+  # failed: this run must restart Caddy.
+  step 'the next update run builds the web server, and FIPS mode is turned on with the same program'
+  caddy=$(lab_ssh "$builder" 'cat /srv/e2e/state/caddy')
+  in_kiosk 'cp -p /usr/sbin/caddy /usr/sbin/caddy.new && mv /usr/sbin/caddy.new /usr/sbin/caddy'
+  in_kiosk "$update --now" || fail 'the first update run of the working tree failed'
+  in_kiosk 'grep -qx "Web server upgraded and restarted\." /var/lib/visitor-update/status' ||
+    fail 'the update run did not restart Caddy, whose program an earlier upgrade had replaced'
+  serves "$caddy" || fail "the web server is not a build of Caddy $caddy, which the module proxy lists as the newest"
+  # The root job waited for the update run to end.
+  kiosk_until 20 "grep -q '\"module\": \"v' /var/lib/visitor-update/system.json" ||
+    fail 'the root job has not read what the new web server can do 20 seconds after the update run'
+  was="$(program) $(in_kiosk "$find_caddy")"
+  play fips required
+  now="$(program) $(in_kiosk "$find_caddy")"
+  [ "${now% *}" = "${was% *}" ] || fail 'the web server runs another program in FIPS mode'
+  [ "${now##* }" != "${was##* }" ] || fail 'the web server was not restarted for FIPS mode'
+
+  # As a run leaves it that was cut short right after the switch. The program
+  # answers everything, and only does not serve.
+  step 'a web server that does not start, left by a run that was cut short, is rolled back with FIPS mode in force'
+  before=$(programs | sed -n '1,3p')
+  in_kiosk "cd $servers && was=\$(readlink current) && new=v2.0.0-\${was#*-} && cp -a \$was \$new &&
+    printf '#!/bin/sh\n[ \"\$1\" != run ] || exit 3\nexec %s \"\$@\"\n' $servers/\$was/caddy >\$new/caddy &&
+    echo \"\$new \$was\" >/var/lib/visitor-update/pending.caddy && ln -sfn \$new current &&
+    { rc-service --quiet caddy restart || true; }" || fail 'a web server that does not start could not be put in place'
+  kiosk_until 180 'grep -q "^Rolled back to Caddy v2\." /var/lib/visitor-update/status' ||
+    fail 'the root job did not have the web server rolled back within three minutes'
+  in_kiosk 'cd /var/lib/visitor-update && grep -qx update_failed status && test -s failed.caddy && test ! -e pending.caddy' ||
+    fail 'the rollback of the web server is not recorded or raises no alert'
+  [ "$(programs | sed -n '1,3p')" = "$before" ] || fail 'the rollback left another build in use, or the service was restarted'
+  play fips held
+
+  step 'a release of Caddy is built and started alone, and the next run changes nothing'
+  service=$(programs | sed -n '1p;3p')
+  # Go's checksum database does not know a release that nobody published: the
+  # running build's go.sum vouches for it.
+  lab_ssh "$builder" 'cat /srv/e2e/state/caddy.sum' | in_kiosk "cat >>$servers/current/go.sum"
+  caddy=$(in_builder newer caddy)
+  before=$(programs)
+  in_kiosk "$update --check" || fail "the update check that finds Caddy $caddy failed"
+  in_kiosk "grep -q ' Update available: Caddy $caddy\.\$' /var/lib/visitor-update/log" || fail "the update check does not name Caddy $caddy"
+  [ "$(programs)" = "$before" ] || fail 'the update check built or restarted a program'
+  in_kiosk "$update --scheduled 0" || fail "the update run that installs Caddy $caddy failed"
+  serves "$caddy" || fail "the web server is not a build of Caddy $caddy after its release"
+  [ "$(programs | sed -n '1p;3p')" = "$service" ] || fail 'the update run that installs a release of Caddy built or restarted the service'
+  in_kiosk 'apk info --quiet --installed caddy' && fail "Alpine's package of Caddy is still installed beside two builds of the kiosk's own"
+  play fips held
+  before=$(programs)
+  in_kiosk "$update --scheduled 0" || fail 'an update run with nothing to install failed after the release of Caddy'
+  [ "$(programs)" = "$before" ] || fail 'an update run with nothing to install built or restarted a program'
+
+  step 'the server restarts, FIPS mode is still in force, and it is turned off'
+  # The restart begins a new count (looked_at).
+  in_kiosk 'grep -qx "oom_kill 0" /sys/fs/cgroup/memory.events' || fail 'the kernel ended a process for lack of memory'
+  in_kiosk 'touch /run/before && reboot' || true
+  waited=0
+  until lab_ssh "$kiosk" 'test ! -e /run/before' 2>/dev/null; do
+    [ "$waited" -lt 60 ] || fail 'the kiosk did not restart within a minute'
+    waited=$((waited + 1))
+    sleep 1
+  done
+  play health v0.1.0 none
+  play fips held
+  # The root job, which applies the change, starts with a full minute.
+  kiosk_until 70 "pgrep -x -f '/usr/local/bin/visitor system watch' >/dev/null" ||
+    fail 'the root job did not start within 70 seconds of the restart'
+  play fips off
+
+  step 'inspect the kiosk from inside after its web server was replaced'
+  looked_at
+
+  step "the kiosk goes back to the previous release by the operator's guide, and that release updates it again"
+  guide "### Go back to Alpine's web server"
+  in_kiosk 'sh -s' <"$commands" || fail "the guide's commands for Alpine's web server failed"
+  guide 'To roll back to the previous release by hand:'
+  sed "s#<the older folder>#$(in_kiosk "ls $releases" | grep '^v0\.0\.1')#" "$commands" | in_kiosk 'sh -s' ||
+    fail "the guide's commands for a rollback failed"
+  kiosk_until 30 "curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz | grep -q '\"version\":\"v0\.0\.1-'" ||
+    fail 'the kiosk does not report the previous release after the rollback'
+  in_kiosk "$update --now" || fail "the previous release's update run failed after the rollback"
+  play health v0.1.0 none
 }
 
 # aged_logs DAYS...: adds a file to both logs as a rotation that many days
@@ -509,53 +655,64 @@ kept_logs() {
       \"/var/log/visitor/visitor.log-\$put /var/log/visitor-update.log-\$put\" ]"
 }
 
+# modules_of FOLDER: the lines about modules in the `inputs` of the build in
+# use in that folder, which name all that a build of it takes besides the
+# release itself and how Go compiles it.
+modules_of() {
+  in_kiosk "awk '\$3 ~ /^h1:/' $1/current/inputs"
+}
+
 # The rebuilds of one release: with a module's newer release; for another Go
-# version, with newer modules that stop the service and then with its own;
-# with newest modules that do not compile or cannot be had; and for an older
-# processor. This kiosk alone is offered the made-up releases of a module as
-# the story adds them (e2e-builder.sh), and its repository has no release
+# version, with newer modules that stop the service and then with those it
+# has; with its own; and with newest modules that do not compile or cannot be
+# had. The web server is built again for the newer release of a module that
+# it alone has. This kiosk alone is offered the made-up releases of a module
+# as the story adds them (e2e-builder.sh), and its repository has no release
 # after the working tree.
 story_rebuilds() {
   updated_kiosk "$still"
 
   # This kiosk alone asks the proxy whose releases the story adds.
   step "a module's newer release is built into the running release"
-  in_kiosk "echo http://$builder:8080/newer,http://$builder:8080/proxy >/etc/visitor/goproxy"
+  offered newer
   newer=$(in_builder newer good)
-  # Stands for a module version that no build takes any more.
-  in_kiosk 'install -d -o visitor-build -g visitor-build /var/lib/visitor-build/mod /var/lib/visitor-build/mod/stale'
+  # Stands for the modules of a build that is gone.
+  in_kiosk "install -d -o visitor-build -g visitor-build $modules $modules/visitor $modules/visitor/stale"
   in_kiosk "$update --now" || fail 'the update run that takes a newer module failed'
   in_kiosk "go version -m $releases/current/visitor" | grep -q "rsc\.io/qr[[:space:]]*${newer}[[:space:]]" ||
     fail "the running release is not built from rsc.io/qr $newer, the newest that the module proxy lists"
-  # The folder's name ends with what names every module version: a digest
-  # of the go.mod kept in it.
-  case $(in_kiosk "readlink $releases/current") in
-  v0.1.0-*_"$(in_kiosk "sha256sum <$releases/current/go.mod | cut -c1-8")") ;;
-  *) fail "the release folder's name does not end with the digest of its go.mod" ;;
+  # The folder's name ends with the digest of all that decides the build.
+  name=$(in_kiosk "readlink $releases/current")
+  case $name in
+  v0.1.0-*_"$(in_kiosk "sha256sum <$releases/current/inputs | cut -c1-8")") ;;
+  *) fail "the release folder's name does not end with the digest of its file inputs" ;;
   esac
-  # The module folder holds what this build took, for the daily start, and
-  # nothing older.
-  in_kiosk "test -d /var/lib/visitor-build/mod/rsc.io/qr@$newer" ||
+  # What the daily start would build it from again.
+  in_kiosk "test -f $modules/visitor/$name/rsc.io/qr/@v/$newer.zip" ||
     fail "the module folder does not hold rsc.io/qr $newer, which the running release was built from"
-  in_kiosk 'test ! -e /var/lib/visitor-build/mod/stale' ||
-    fail 'the update run kept what was in the module folder before the build that it installed'
+  in_kiosk "test ! -e $modules/visitor/stale" || fail 'the update run kept the modules of a build that is gone'
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' ||
     fail 'the release before the running one, v0.0.1, was removed when the running release was built again'
   play health v0.1.0 none
 
-  step 'a different Go version rebuilds the running release: newer modules that stop the service, then its own'
+  step 'a different Go version rebuilds the running release: newer modules that stop the service, then those it has'
   in_builder newer unhealthy >/dev/null
-  # Pretend another Go version built the running release.
-  in_kiosk "cd $releases && now=\$(readlink current) && old=\${now%-go*}-go1.0.0 &&
-    mv \"\$now\" \"\$old\" && ln -sfn \"\$old\" current.new && mv -Tf current.new current"
+  # Go's checksum database does not know a release that nobody published: the
+  # go.sum of the running build vouches for it.
+  server_newer=$(in_builder newer server)
+  lab_ssh "$builder" 'cat /srv/e2e/state/server.sum' | in_kiosk "cat >>$servers/current/go.sum"
+  # Pretend that another Go version built the running release, whose name
+  # then ends with another digest, and so does that of its modules.
+  was=${name%_*}_00000000
+  in_kiosk "cd $releases && sed -i '1s/^go-[^ ]*/go-1.0.0-r0/' $name/inputs && mv $name $was && ln -sfn $was current &&
+    mv $modules/visitor/$name $modules/visitor/$was" || fail 'the running release could not be made one of another Go version'
+  # Emptied, as a power cut can leave a file: only if the run notices is the
+  # module fetched again.
+  in_kiosk ": >$modules/visitor/$was/rsc.io/qr/@v/$newer.zip"
   in_kiosk "$update --now" || fail 'the update run that rebuilds the running release failed'
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
-  name=$(in_kiosk "readlink $releases/current")
-  case $name in
-  v0.1.0-*-go1.0.0) fail 'the running release was not rebuilt' ;;
-  v0.1.0-*-go*) ;;
-  *) fail 'after the rebuild, the running release is not v0.1.0' ;;
-  esac
+  # From the modules it had, the same build as before.
+  [ "$(in_kiosk "readlink $releases/current")" = "$name" ] || fail 'the running release was not built again with the modules it had'
   # The binary records its x86-64 level, which the folder's name holds.
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
   case $name in
@@ -566,37 +723,41 @@ story_rebuilds() {
   in_kiosk 'grep -qx "v0\.1\.0 with newer modules failed its health check\." /var/lib/visitor-update/status' ||
     fail 'the update run did not start v0.1.0 with the newest modules first'
   # The word after the build says that the newer modules failed, not the
-  # release, whose own modules the same run goes on to.
-  in_kiosk 'grep -q "^v0\.1\.0 go[^ ]* modules$" /var/lib/visitor-update/failed' ||
+  # release.
+  in_kiosk 'grep -q "^v0\.1\.0 go[^ ]* modules It failed its health check\.$" /var/lib/visitor-update/failed' ||
     fail 'v0.1.0 with the newer module is not recorded as a build that failed'
-  # The lab's releases all have the working tree's go.mod.
-  case $name in
-  *_"$(sha256sum <"$LAB_ROOT/go.mod" | cut -c1-8)") ;;
-  *) fail 'the rebuilt release was not built with its own modules, those in its go.mod' ;;
-  esac
-  in_kiosk "ls $releases" | grep -q '^v0\.0\.1' ||
-    fail 'the release before the running one, v0.0.1, was removed when the running release was built again'
+  in_kiosk "go version -m $servers/current/caddy" | grep -q "github\.com/caddyserver/zerossl[[:space:]]*${server_newer}[[:space:]]" ||
+    fail "the web server is not built again from github.com/caddyserver/zerossl $server_newer, the newest that the module proxy lists"
 
-  step 'the newer modules that failed are not tried again, and ones that do not compile are not marked'
-  builds=$(in_kiosk 'grep -c "Built v0\.1\.0" /var/log/visitor-update.log')
-  in_kiosk "$update --now" || fail 'the update run after the rebuild failed'
-  in_kiosk 'grep -q "^v0\.1\.0 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
-    fail 'the next update run does not say that it skipped the build that failed'
+  # As the first build of an installation is that fails its health check:
+  # there is none before it to go back to. The line is one of the previous
+  # release's, without the cause.
+  step 'a running build that is recorded as failed gives way to one with the modules of the release itself'
+  in_kiosk "echo v0.1.0 ${name##*-} modules >>/var/lib/visitor-update/failed"
+  in_kiosk "$update --now" || fail 'the update run that replaces a build recorded as failed failed'
+  in_kiosk 'grep -q "^v0\.1\.0 (.*) failed before: skipped\. It failed its health check\.$" /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that it skipped the newest modules, which had failed, or why'
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
     fail 'the alert update_failed is not raised while the newest modules are not the ones running'
-  [ "$(in_kiosk 'grep -c "Built v0\.1\.0" /var/log/visitor-update.log')" = "$builds" ] ||
-    fail 'v0.1.0 was built again with the module that had failed'
+  # The lab's releases all have the working tree's go.mod.
+  [ "$(in_kiosk "sha256sum <$releases/current/go.mod" | cut -c1-64)" = "$(sha256sum <"$LAB_ROOT/go.mod" | cut -c1-64)" ] ||
+    fail 'the rebuilt release was not built with its own modules, those in its go.mod'
+  name=$(in_kiosk "readlink $releases/current")
+
+  step 'newer modules that do not compile are not tried again'
   in_builder newer broken >/dev/null
-  recorded=$(in_kiosk 'cat /var/lib/visitor-update/failed')
   if in_kiosk "$update --now"; then
     fail 'the update run reports success for newest modules that do not compile'
   fi
   in_kiosk 'grep -qx "v0\.1\.0 does not build with the newest modules\." /var/lib/visitor-update/status' ||
     fail 'the update run does not say that v0.1.0 does not build with the newest modules'
-  # A build that stops may have lacked memory or disk, so nothing marks
-  # it.
-  [ "$(in_kiosk 'cat /var/lib/visitor-update/failed')" = "$recorded" ] ||
-    fail 'a build that did not compile is recorded as failed'
+  # The compiler named a line of the source, so the same modules never
+  # compile.
+  in_kiosk 'grep -q "^v0\.1\.0 go[^ ]* source It does not compile\.$" /var/lib/visitor-update/failed' ||
+    fail 'a build that did not compile is not recorded'
+  in_kiosk "$update --now" || fail 'the update run after a build that did not compile failed'
+  in_kiosk 'grep -q "^v0\.1\.0 (.*) failed before: skipped\. It does not compile\.$" /var/lib/visitor-update/status' ||
+    fail 'the next update run does not say that it skipped the build that did not compile, or why'
   [ "$(in_kiosk "readlink $releases/current")" = "$name" ] || fail 'a build that did not compile changed the running release'
 
   step 'newest modules that nothing vouches for, or that no proxy gives, leave the running release'
@@ -607,9 +768,16 @@ story_rebuilds() {
     fail 'the update run took a module that Go'"'"'s checksum database does not know'
   in_kiosk 'grep -q "verifying module" /var/lib/visitor-update/log' ||
     fail 'the run does not show that the checksum database refused the module'
-  # A proxy that does not answer, at an address with a made-up password.
+  in_kiosk "test -d $modules/visitor/fetched" || fail 'the update run did not keep what arrived before the fetch failed'
+  # A proxy that does not answer, at an address with a made-up password. No
+  # release of Caddy can be chosen then, which stops the part of the web
+  # server, and not that of the service.
   in_kiosk 'echo http://reader:Quillfeather@127.0.0.1:9 >/etc/visitor/goproxy'
-  in_kiosk "$update --now" || fail 'the update run whose module proxy does not answer failed'
+  if in_kiosk "$update --now"; then
+    fail 'the update run whose module proxy does not answer reports success'
+  fi
+  in_kiosk 'grep -qx "Failed step: Fetching the releases of Caddy\." /var/lib/visitor-update/status' ||
+    fail 'the update run does not name the step of the web server that failed'
   in_kiosk 'grep -qx "The newest modules could not be fetched\." /var/lib/visitor-update/status' ||
     fail 'the update run does not say that the newest modules could not be fetched'
   in_kiosk 'grep -q "127\.0\.0\.1:9" /var/lib/visitor-update/log' ||
@@ -621,77 +789,24 @@ story_rebuilds() {
     fail 'the output of the run contains the user name of the module proxy address'
   [ "$(in_kiosk "readlink $releases/current")" = "$was" ] || fail 'a run that could not fetch the newest modules changed the running release'
   play health v0.1.0 update_failed
-
-  step 'the daily start builds the running release again for an older processor, with its modules and no proxy'
-  # The kiosk is shown a processor one level below the one its release was
-  # built for, as after a move to an older host: one flag of that level is
-  # missing. The module proxy still does not answer.
-  case $built_for in
-  v4) lacking=avx512f ;;
-  v3) lacking=avx2 ;;
-  v2) lacking=sse4_2 ;;
-  *) fail "the lab host's processor is at the lowest level ($built_for), so the kiosk cannot be shown an older one" ;;
-  esac
-  lower=v$((${built_for#v} - 1))
-  was=$(in_kiosk "readlink $releases/current")
-  in_kiosk "sed -e 's/ $lacking / /' -e 's/ $lacking\$//' /proc/cpuinfo >/run/cpuinfo && mount --bind /run/cpuinfo /proc/cpuinfo" ||
-    fail 'the kiosk cannot be shown an older processor'
-  in_kiosk "$update" || fail 'the daily start that builds the running release again for an older processor failed'
-  in_kiosk 'umount /proc/cpuinfo && rm /run/cpuinfo'
-  name=$(in_kiosk "readlink $releases/current")
-  # The same tag, commit, Go version and modules; only the level differs.
-  [ "$name" = "$(printf '%s\n' "$was" | sed "s/+${built_for}_/+${lower}_/")" ] ||
-    fail "the daily start's build, $name, is not $was built again for $lower"
-  [ "$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")" = "$lower" ] ||
-    fail "the binary of the daily start's build is not built for $lower"
-  in_kiosk 'grep -q "Fetching the newest modules\|Upgrading system packages" /var/lib/visitor-update/log' &&
-    fail 'the daily start searched for newer modules or upgraded packages'
-  in_kiosk "test -d $releases/$was" || fail 'the daily start removed the release that ran before its build'
-  # It searched for no newer modules, so it cannot end the alert of the run
-  # that could not fetch them.
-  play health v0.1.0 update_failed
+  # The daily start looks for nothing newer, so it cannot end this alert. A
+  # file that names no build makes it due.
+  in_kiosk ": >/var/lib/visitor-update/pending && $update" || fail 'the daily start with nothing to verify failed'
+  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
+    fail 'the daily start ended the alert of a run that could not fetch the newest modules'
 
   step 'inspect the kiosk from inside after rollbacks, updates and rebuilds'
   looked_at
-
-  # What this kiosk runs, for the run's records: the release, the packages
-  # and Caddy's own modules. A site has the packages of its own last update
-  # run, so the list describes this kiosk on this day and no other.
-  step 'what the kiosk runs: a list, and its build made again in the builder'
-  in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
-    readlink $releases/current; sha256sum $releases/current/visitor /usr/sbin/caddy; go version
-    go version -m $releases/current/visitor; caddy version; caddy build-info; apk list --installed 2>/dev/null | sort" >"$run/kiosk.txt" ||
-    fail 'the kiosk does not list what it runs'
-  # A release's binary follows from its tag, the Go version, the processor
-  # level and the module versions alone, so the builder makes the file the
-  # kiosk made. The folder's name holds the first three, as
-  # TAG-COMMIT-GO[+LEVEL]_MODULES, and the folder the go.mod and go.sum
-  # that name the fourth.
-  name=$(in_kiosk "readlink $releases/current")
-  built_with=${name##*-}
-  built_with=${built_with%%_*}
-  level=
-  case $built_with in
-  *+*) level=${built_with#*+} ;;
-  esac
-  built_from=${name%-*}
-  in_kiosk "tar -cf - -C $releases/current go.mod go.sum" |
-    lab_ssh "$builder" 'rm -rf /srv/e2e/kiosk && mkdir /srv/e2e/kiosk && tar -xf - -C /srv/e2e/kiosk'
-  rebuilt=$(in_builder rebuilt "${built_from%-*}" "${built_from##*-}" "${built_with%+*}" ${level:+"$level"}) ||
-    fail "the builder cannot build $name"
-  [ "$rebuilt" = "$(sed -n "s|^\([0-9a-f]\{64\}\)  $releases/current/visitor\$|\1|p" "$run/kiosk.txt")" ] ||
-    fail "the kiosk's build $name is not the file the builder makes from the same tag and modules (SHA-256 $rebuilt)"
-  say "the builder made the kiosk's file from the same tag and modules: $name, SHA-256 $rebuilt"
 }
 
 # A day of work, on a kiosk that stays on the release it was built from.
 story_day() {
   step 'provision the kiosk for a day of work'
+  # The repository with a deploy key, as of a private one.
   kiosk_up long
   provision
-  mark provisioned
-  # The updates story changes the repository, so automatic updates go off.
-  # This is also the first sign-in (the updates story tests its refusals).
+  # So that no run begins during a scene. This is also the first sign-in (the
+  # updates story tests its refusals).
   play updates-off
   after target ended
   target=$(cat "$run/target.address")
@@ -875,8 +990,22 @@ story_web() {
   in_kiosk 'test -s /etc/shadow' || fail '/etc/shadow is empty or gone: a symbolic link in the data directory reached a file outside it'
   play health v0.1.0 none
 
-  step 'the root job undoes the change that nobody confirmed'
+  # The run needs the lock with which the root job undoes the change, and
+  # must leave it to that job until then.
+  step 'the root job undoes the change that nobody confirmed, for which an update run waits'
+  in_kiosk "$update --now </dev/null >/dev/null 2>&1 & echo \$! >/root/update.pid"
+  in_kiosk 'test -e /etc/visitor/web/journal' || fail 'the change was undone before the update run started, which then had nothing to wait for'
   play lapsed
+  # shellcheck disable=SC2016
+  kiosk_until 300 '! kill -0 "$(cat /root/update.pid)" 2>/dev/null' ||
+    fail 'the update run that waited for the change did not end within five minutes of its undoing'
+  in_kiosk 'tail -n 1 /var/lib/visitor-update/log | grep -q " Update completed$"' || fail 'the update run that waited for the change failed'
+  began_at=$(in_kiosk "sed -n '1s/^\([0-9-]* [0-9:]*\) .*/\1/p' /var/lib/visitor-update/log")
+  undone_at=$(in_kiosk "date -d \"@\$(stat -c %Y /etc/visitor/web/state.json)\" '+%Y-%m-%d %H:%M:%S'")
+  case $(printf '%s\n' "$undone_at" "$began_at" | sort | head -n 1) in
+  "$undone_at") ;;
+  *) fail "the update run began at $began_at, before the root job had undone the change at $undone_at" ;;
+  esac
 
   # Removing the request restores the default web server settings, which
   # answer under every name.
@@ -937,27 +1066,78 @@ story_web() {
   looked_at
 }
 
-# The rebuild: a new kiosk, with the record of the day story's.
+# guide HEADING: writes the commands under that heading of the operator's
+# guide to the file $commands: its text is under test.
+guide() {
+  commands=$run/$story.commands
+  {
+    echo 'set -eu'
+    awk -v heading="$1" '$0 == heading { found = 1; next }
+      found && /^```sh/ { inside = 1; next }
+      inside && /^```/ { exit }
+      inside' "$LAB_ROOT/deploy/README.md"
+  } >"$commands"
+  [ "$(wc -l <"$commands")" -gt 1 ] || fail "the operator's guide has no commands under the heading $1"
+}
+
+# The rebuild: a new kiosk, with the record of the day story's. While that
+# story makes one, this kiosk moves to an older processor, on which it stays
+# until the last update check.
 story_restore() {
-  # So that no more than four kiosks build at once.
-  after bare provisioned
-  step 'a new kiosk is restored from the snapshot at the backup target'
-  # The guide's suggested size, which must be able to build a release.
+  step 'provision a kiosk whose certificate expires soon'
   kiosk_up short "$still"
   provision
-  small_seconds=$(in_kiosk "sed -n 's/.*Built v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
-  measure small_seconds "$small_seconds"
-  # Its certificate expires in ten days, within the last fifth of its
-  # lifetime, which the root job flags.
+  # In ten days, within the last fifth of its lifetime, which the root job
+  # flags.
   play health v0.1.0 certificate_expiring,default_password
+
+  step 'the daily start builds both programs again for an older processor, with their modules and no proxy'
+  # The kiosk is shown a processor one level below the one its programs were
+  # built for, as after a move to an older host: one flag of that level is
+  # missing, and neither program starts any more. No module proxy answers.
+  in_kiosk 'mv /etc/visitor/goproxy /root/goproxy && echo http://127.0.0.1:9 >/etc/visitor/goproxy'
+  built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
+  case $built_for in
+  v4) lacking=avx512f ;;
+  v3) lacking=avx2 ;;
+  v2) lacking=sse4_2 ;;
+  *) fail "the lab host's processor is at the lowest level ($built_for), so the kiosk cannot be shown an older one" ;;
+  esac
+  lower=v$((${built_for#v} - 1))
+  was="$(modules_of $releases) $(modules_of $servers)"
+  before=$(programs)
+  in_kiosk "sed -e 's/ $lacking / /' -e 's/ $lacking\$//' /proc/cpuinfo >/run/cpuinfo && mount --bind /run/cpuinfo /proc/cpuinfo" ||
+    fail 'the kiosk cannot be shown an older processor'
+  in_kiosk "for program in $releases/current/visitor $servers/current/caddy; do
+      printf '#!/bin/sh\nkill -ILL \$\$\n' >\$program.new && chmod 0755 \$program.new && mv \$program.new \$program || exit 1
+    done
+    kill \$($find_service) \$($find_caddy)" || fail 'the programs of the kiosk could not be replaced by ones that do not start'
+  in_kiosk "$update" || fail 'the daily start that builds both programs again for an older processor failed'
+  # The same version, commit, Go version and modules; only the level, and
+  # with it the digest, differs.
+  [ "$(programs | sed -n '1,2s/_.*//p')" = "$(printf '%s\n' "$before" | sed -n "1,2s/+${built_for}_.*/+$lower/p")" ] ||
+    fail "the builds of the daily start are not those before it, built again for $lower: $(programs | paste -sd' ' -)"
+  [ "$(modules_of $releases) $(modules_of $servers)" = "$was" ] || fail 'the builds of the daily start have other modules than those before it'
+  for program in $releases/current/visitor $servers/current/caddy; do
+    [ "$(in_kiosk "go version -m $program | sed -n 's/.*GOAMD64=//p'")" = "$lower" ] || fail "$program is not built for $lower"
+  done
+  in_kiosk 'grep -q "Fetching the newest modules\|Upgrading system packages" /var/lib/visitor-update/log' &&
+    fail 'the daily start searched for newer modules or upgraded packages'
+  in_kiosk "test -d $releases/$(printf '%s\n' "$before" | sed -n 1p) && test -d $servers/$(printf '%s\n' "$before" | sed -n 2p)" ||
+    fail 'the daily start removed a build that ran before its own'
+  in_kiosk 'mv /root/goproxy /etc/visitor/goproxy'
+
+  step 'the kiosk is restored from the snapshot at the backup target'
   after day saved
   play restore /srv/e2e/state/restore.db
   in_kiosk 'test -f /var/lib/visitor/before-restore.db' || fail 'the safety copy before-restore.db does not exist'
   in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || fail "the service log does not contain 'the database was replaced'"
 
   step 'a second provisioning changes nothing'
-  # The root job's first result writes files this comparison covers.
-  root_answers || fail 'the root job wrote no result on the restored kiosk in 90 seconds'
+  # The root job writes a file that this comparison covers once it has looked
+  # at the web server of the daily start.
+  kiosk_until 90 "grep -qF \"\$(readlink $servers/current)\" /var/lib/visitor-update/system.json" ||
+    fail 'the root job did not report the web server of the daily start in 90 seconds'
   before=$(state)
   again=$(provision)
   after=$(state)
@@ -976,69 +1156,84 @@ story_restore() {
   step 'a provisioning completes the restart an earlier one stopped before'
   # The mark a run leaves when it stops between a changed certificate and
   # Caddy's restart, here without the change, which needs a new pair.
-  was=$(in_kiosk 'pidof caddy')
+  was=$(in_kiosk "$find_caddy")
   in_kiosk ': >/run/visitor-provision-caddy'
   provision >/dev/null || fail 'the provisioning after one that stopped before its restarts failed'
   in_kiosk 'test ! -e /run/visitor-provision-caddy' || fail 'the provisioning left the mark of the restart it owed'
-  [ "$(in_kiosk 'pidof caddy')" != "$was" ] || fail 'the provisioning after one that stopped before restarting Caddy did not restart it'
+  [ "$(in_kiosk "$find_caddy")" != "$was" ] || fail 'the provisioning after one that stopped before restarting Caddy did not restart it'
 
   step 'a reset to a new installation'
   play reset
   in_kiosk 'test -f /var/lib/visitor/before-reset.db' || fail 'the safety copy before-reset.db does not exist'
 
-  # The commands are read from deploy/README.md: its text is under test.
   step "the reset is undone by hand, with the commands of the operator's guide"
-  procedure=$(awk '/^### Put a database file in place by hand/ { found = 1 }
-    found && /^```sh/ { inside = 1; next }
-    inside && /^```/ { exit }
-    inside' "$LAB_ROOT/deploy/README.md")
-  case $procedure in
-  *'<the snapshot or the safety copy>'*) ;;
-  *) fail "the operator's guide has no commands for putting a database file in place by hand" ;;
-  esac
-  printf 'set -eu\n%s\n' "$procedure" | sed 's#<the snapshot or the safety copy>#/var/lib/visitor/before-reset.db#' |
-    in_kiosk 'sh -s' || fail "the commands of the operator's guide failed"
+  guide '### Put a database file in place by hand'
+  sed 's#<the snapshot or the safety copy>#/var/lib/visitor/before-reset.db#' "$commands" | in_kiosk 'sh -s' ||
+    fail "the commands of the operator's guide failed"
   in_kiosk 'test -f /root/replaced/visitor.db' || fail 'the procedure did not move the replaced database aside'
   play replaced
   in_kiosk 'rm -r /root/replaced'
+
+  step 'back on the newer processor, an update check offers both programs built again for it'
+  in_kiosk 'umount /proc/cpuinfo && rm /run/cpuinfo'
+  in_kiosk "$update --check" || fail 'the update check on the newer processor failed'
+  in_kiosk "grep -q ' Rebuild available: Caddy ' /var/lib/visitor-update/log &&
+    grep -q ' Rebuild available: v0\.1\.0 with go[^ ]*+${built_for}_' /var/lib/visitor-update/log" ||
+    fail "the update check does not offer both programs built again for $built_for"
+
+  step 'inspect the kiosk from inside after its restore and its rebuild without network'
+  looked_at
+}
+
+# most COLUMN: the highest of the bare kiosk's samples.
+most() {
+  in_kiosk "awk '\$$1 > most { most = \$$1 } END { print most }' /root/samples"
 }
 
 # The main page's instructions on a bare container: a clone of a public
-# repository and the one script.
+# repository and the one script. This kiosk alone takes its modules from the
+# real proxy, so it has what a kiosk that is set up on this day has. If Caddy
+# does not compile with the newest of them all, the update run first finds
+# out which it does compile with, which takes minutes.
 story_bare() {
-  # So that no more than four kiosks build at once.
-  after day provisioned
   step 'a kiosk from a clone of the repository alone: no deploy key, no certificate, no hostname, no settings'
   kiosk_up none
+  # The memory that programs hold, without the files that the kernel keeps in
+  # it while there is room, and the disk space in use, in megabytes.
+  in_kiosk 'cat >/root/sample && (setsid sh /root/sample >/root/samples 2>/dev/null </dev/null &)' <<'EOF'
+while sleep 1; do
+  echo "$(awk '$1 == "anon" { print int($2 / 1048576) }' /sys/fs/cgroup/memory.stat) $(df -Pm / | awk 'NR == 2 { print $3 }')"
+done
+EOF
+  started=$(date +%s)
   in_kiosk "apk update --quiet && apk add --quiet git && git clone --quiet $still /root/belvedere &&
     sh /root/belvedere/deploy/provision/provision.sh"
-  mark provisioned
-  build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
-  build_seconds=$(in_kiosk "sed -n 's/.*Built v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
-  measure build_peak "$build_peak"
-  measure build_seconds "$build_seconds"
+  measure provision_seconds "$(($(date +%s) - started))"
+  in_kiosk 'pkill -f /root/sampl[e]'
+  measure provision_memory "$(most 1)"
+  measure provision_disk "$(most 2)"
+  measure build_seconds "$(in_kiosk "sed -n 's/.*Built v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")"
+  measure caddy_seconds "$(in_kiosk "sed -n 's/.*Built Caddy v[0-9.]* in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")"
   [ "$(in_kiosk 'cat /etc/visitor/repository')" = "$still" ] ||
     fail 'the bare kiosk is not configured to update from the repository it was cloned from'
   in_kiosk 'test ! -e /etc/visitor/deploy_key' || fail 'the bare kiosk has a deploy key, and none was provided'
+  # From here on nothing newer appears: the lists are those of the run's start.
+  in_kiosk "echo http://$builder:8080/proxy,https://proxy.golang.org >/etc/visitor/goproxy"
   # Damage the copy as a cut-short run could; the run must remake it and
-  # find nothing newer. Caddy's program is replaced as by an upgrade in an
-  # earlier run that then failed: this run must restart Caddy.
+  # find nothing newer. Alpine's package of Caddy, which stays until the
+  # kiosk has two builds of its own, is installed again, as an upgrade does:
+  # it must take nothing over, now or at the next start.
   in_kiosk 'rm /var/lib/visitor-update/repo.git/HEAD'
-  was=$(in_kiosk 'pidof caddy')
-  in_kiosk 'cp -p /usr/sbin/caddy /usr/sbin/caddy.new && mv /usr/sbin/caddy.new /usr/sbin/caddy'
+  in_kiosk 'apk fix --quiet --reinstall caddy caddy-openrc' || fail "Alpine's packages of Caddy cannot be installed again beside the kiosk's own build"
+  before=$(programs)
   in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
     fail "the bare kiosk's update run failed with a damaged copy of the repository, or its status is not 'No newer release'"
   in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || fail 'the update run did not make the damaged copy of the repository again'
-  [ "$(in_kiosk 'pidof caddy')" != "$was" ] ||
-    fail 'the update run did not restart Caddy, whose program an earlier upgrade had replaced'
-  # Root's per-minute job may be restarting Caddy at this moment, when
-  # pidof names no process or two, so the check is given ten seconds.
-  # shellcheck disable=SC2016
-  in_kiosk 'for _ in 1 2 3 4 5 6 7 8 9 10; do
-      p=$(pidof caddy) && [ "$(readlink "/proc/$p/exe")" = /usr/sbin/caddy ] && exit 0; sleep 1
-    done; exit 1' || fail 'Caddy does not run the program on disk after the update run'
-  in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
+  [ "$(programs)" = "$before" ] || fail 'an update run with nothing to install built or restarted a program'
+  in_kiosk 'rc-service --quiet caddy restart'
+  kiosk_until 20 "curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz | grep -q '\"alerts\":\[\"default_password\"\]'" ||
     fail "the bare kiosk's health check does not report exactly the alert default_password"
+  serves 'v2[0-9.]*' || fail "after an upgrade of Alpine's package the web server is not the kiosk's own build"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'action="/admin/login"' ||
     fail 'the bare kiosk does not serve the sign-in page at its IP address'
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
@@ -1093,6 +1288,28 @@ EOT
     fail 'a file that the update run writes contains the password of the repository address'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.1\.0-' ||
     fail 'the bare kiosk does not serve v0.1.0 after update runs that the fetch stopped'
+
+  # What this kiosk runs, for the run's records: both programs with their
+  # modules, and the packages. A site has those of its own last update run, so
+  # the list describes this kiosk on this day and no other.
+  step 'what the kiosk runs: a list, and its two programs made again in the builder'
+  in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
+    readlink $releases/current; sha256sum $releases/current/visitor /usr/local/bin/caddy; go version
+    go version -m $releases/current/visitor; caddy version; caddy build-info; apk list --installed 2>/dev/null | sort" >"$run/kiosk.txt" ||
+    fail 'the kiosk does not list what it runs'
+  # A program follows from what its build's file `inputs` names, and from
+  # nothing else of the kiosk, so the builder makes the same file.
+  for program in $releases/current/visitor $servers/current/caddy; do
+    in_kiosk "cd ${program%/*} && tar -cf - inputs go.mod go.sum \$(ls main.go 2>/dev/null)" |
+      lab_ssh "$builder" 'rm -rf /srv/e2e/kiosk && mkdir /srv/e2e/kiosk && tar -xf - -C /srv/e2e/kiosk'
+    made=$(in_builder rebuilt "${program##*/}" v0.1.0) || fail "the builder cannot build the kiosk's ${program##*/}"
+    [ "$made" = "$(in_kiosk "sha256sum <$program | cut -c1-64")" ] ||
+      fail "the kiosk's ${program##*/} is not the file that the builder makes from the same inputs (SHA-256 $made)"
+    say "the builder made the kiosk's file from the same inputs: ${program##*/}, SHA-256 $made"
+  done
+
+  step 'inspect the kiosk from inside'
+  looked_at
 }
 
 # unfetched ADDRESS TEXT: an update run that follows ADDRESS stops at the
@@ -1127,22 +1344,21 @@ mkdir -p "$run"
 step 'send the working tree to the builder'
 builder=$(lab_builder)
 template=$(lab_template alpine "$builder")
-# The repository as it is before the updates story changes the other, over
-# HTTP.
-still=http://$builder:8080/still.git
+# The repository that gets no release during the run, as a public one.
+still=http://$builder:8080/visitor.git
 
 # Created in parallel (lab_make) while the builder is prepared. The kiosks
-# have the guide's size, but for the two that build one release after
-# another, with twice its cores and memory, and the bare one, with twice the
-# memory, to measure a build's need.
-step 'request seven containers: the backup target and six kiosks'
+# have the guide's size, but for the three that build one after another, with
+# twice its cores and memory.
+step 'request eight containers: the backup target and seven kiosks'
 make target target 512 2 1
 make kiosk updates 2048 4 4
 make kiosk rebuilds 2048 4 4
+make kiosk caddy 2048 4 4
 make kiosk day 1024 4 2
 make kiosk web 1024 4 2
 make kiosk restore 1024 4 2
-make kiosk bare 2048 4 2
+make kiosk bare 1024 4 2
 
 step 'prepare the builder: it simulates GitHub, the PKI, Entra ID and the users'
 # The previous release's tree, beside the working tree that is in /src.
@@ -1188,8 +1404,8 @@ if [ -n "$failed" ]; then
 fi
 
 step 'measurements'
-say "first build: $(measured build_seconds) seconds, container memory peak $(($(measured build_peak) / 1048576)) MB of 2048"
-say "second build, in a 1024 MB container: $(measured small_seconds) seconds"
+say "new installation, with 1024 MB of memory, a disk of 4 GB and two cores: $(measured provision_seconds) seconds, of which the build of the service $(measured build_seconds) and that of the web server $(measured caddy_seconds)"
+say "  its programs held $(measured provision_memory) MB of memory at most, and its files $(measured provision_disk) MB of the disk"
 say "service: $(measured service_rss) kB resident memory at rest, $(measured cold_start) ms from a cold start to the first healthy response; binary: $(measured binary_size) bytes, built for $(measured built_for)"
 say "container: $(measured disk_used) of disk used"
 
@@ -1198,7 +1414,7 @@ cp "$run"/*.log "$run/kiosk.txt" "$run/records/"
 printf '%s\n' "$previous" >"$run/records/previous.txt"
 # For scripts/lab/advisories, until the next run.
 cp "$run/kiosk.txt" "$LAB_STATE/kiosk.txt"
-for name in build_seconds build_peak small_seconds service_rss cold_start binary_size built_for disk_used; do
+for name in provision_seconds provision_memory provision_disk build_seconds caddy_seconds service_rss cold_start binary_size built_for disk_used; do
   echo "$name $(measured "$name")"
 done >"$run/records/measured.txt"
 passed=1

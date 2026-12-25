@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -463,6 +464,24 @@ func handshake(kiosk, name string, max uint16, groups ...tls.CurveID) (tls.Conne
 	}
 	defer conn.Close()
 	return conn.ConnectionState(), nil
+}
+
+// offer connects to the kiosk with TLS 1.3 and one cipher suite, which Go's
+// client cannot be told, and returns whether that worked and what OpenSSL
+// said.
+func offer(kiosk, suite string) (bool, string) {
+	said, err := exec.Command("openssl", "s_client", "-connect", net.JoinHostPort(kiosk, "443"), "-servername", kioskHost,
+		"-CAfile", filepath.Join(lab, "pki", "ca.pem"), "-verify_return_error", "-tls1_3", "-ciphersuites", suite, "-brief").CombinedOutput()
+	return err == nil, string(said)
+}
+
+// overHTTP3 reports whether the kiosk responds over HTTP/3, for which Go's
+// library has no client, to one that has only this cipher suite.
+func overHTTP3(kiosk, suite string) bool {
+	said, _ := exec.Command("curl", "--http3-only", "--silent", "--max-time", "5", "--cacert", filepath.Join(lab, "pki", "ca.pem"),
+		"--resolve", kioskHost+":443:"+kiosk, "--tls13-ciphers", suite, "--output", "/dev/null",
+		"--write-out", "%{http_version} %{http_code}", "https://"+kioskHost+"/healthz").Output()
+	return string(said) == "3 200"
 }
 
 // answers reports whether the kiosk responds to a request for the given

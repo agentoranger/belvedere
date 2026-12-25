@@ -24,7 +24,7 @@ import (
 // the dumb HTTP protocol needs, and all the module proxy protocol is.
 func repository() {
 	mux := http.NewServeMux()
-	for _, folder := range []string{"still.git", "proxy", "newer", "good"} {
+	for _, folder := range []string{"visitor.git", "changing.git", "proxy", "newer", "good", "server"} {
 		mux.Handle("/"+folder+"/", http.StripPrefix("/"+folder+"/", http.FileServer(http.Dir(filepath.Join(lab, folder)))))
 	}
 	server := &http.Server{Addr: ":" + repositoryPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
