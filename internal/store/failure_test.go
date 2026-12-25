@@ -177,6 +177,36 @@ func TestExpireExpectedFailsWhenTheCountCannotBeRead(t *testing.T) {
 	}
 }
 
+// Read as "nothing is due", a failed read would keep details beyond their
+// retention period, and no log line or alert would say so.
+func TestPurgeFailsWhenTheOldestCheckInCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	f.checkIn(t, 1, "First Guest", t0.Add(-3*day))
+	f.checkIn(t, 2, "Second Guest", t0.Add(-day))
+	// The first run after a start reads every detail, a later one starts from
+	// the time the last one found.
+	for _, run := range []struct {
+		query  string
+		before time.Time
+		left   int
+	}{
+		{oldestKept, t0.Add(-2 * day), 1},
+		{oldestFrom, t0, 0},
+	} {
+		faults.Fail(run.query, 0, errBroken)
+		if purged, err := f.Purge(ctx, run.before, t0); !errors.Is(err, errBroken) || purged != 0 {
+			t.Errorf("Purge while %q fails: purged %d, error %v, want 0 and the error of the failed read", run.query, purged, err)
+		}
+		if purged, err := f.Purge(ctx, run.before, t0); err != nil || purged != 1 || len(kept(t, f.Store)) != run.left {
+			t.Errorf("the next run once the database works: purged %d, error %v, %d visits with details; want 1, no error and %d", purged, err, len(kept(t, f.Store)), run.left)
+		}
+	}
+}
+
 // A sign-in's rows are one transaction: a row without its identity would be
 // a person the next sign-in cannot find.
 func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
