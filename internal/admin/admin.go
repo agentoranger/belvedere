@@ -342,6 +342,8 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/database", needs: admin, run: h.saveDatabase},
 		{pattern: "POST /admin/database/run", needs: admin, run: h.maintainDatabase},
 		{pattern: "POST /admin/database/restart", needs: admin, run: h.restartService},
+		{pattern: "GET /admin/log", needs: admin, run: h.logPage},
+		{pattern: "GET /admin/log/download", needs: admin, run: h.downloadLog},
 	}
 }
 

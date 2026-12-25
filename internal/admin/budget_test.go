@@ -78,6 +78,19 @@ func TestHandlerTimeBudget(t *testing.T) {
 	administrator := f.signIn()
 	measure("GET /admin/", page(administrator, "/admin/"))
 	measure("GET /admin/visits", page(administrator, "/admin/visits"))
+	// Two weeks of a busy site's log. The page reads the newest file whole.
+	for day := range 14 {
+		at, name := f.now.AddDate(0, 0, -day), ""
+		if day > 0 {
+			name = at.Format("20060102")
+		}
+		lines := make([]string, 5000)
+		for i := range lines {
+			lines[i] = logLine(at.Add(time.Duration(i-len(lines))*time.Second), "INFO", "request", `,"request":"ABCDEFGHIJKL","route":"GET /admin/{$}","status":200,"duration":2742531,"admin":"admin","user":1`)
+		}
+		f.wrote(name, lines...)
+	}
+	measure("GET /admin/log", page(administrator, "/admin/log"))
 
 	// A Host of two empty sites beside another's 5,000 visits: a list read
 	// from every site's visits would never fill and read them all.

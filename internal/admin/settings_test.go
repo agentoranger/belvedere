@@ -4,12 +4,15 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
+	"github.com/agentoranger/belvedere/internal/system"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -124,6 +127,70 @@ func TestSites(t *testing.T) {
 	code, body = post("/admin/sites", url.Values{"code": {"STL"}, "name": {"St. Louis"}, "zone": {"America/Chicago"}})
 	if _, ok := f.settings.Get().Site("STL"); code != http.StatusNotFound || !strings.Contains(body, `role="alert">Failed to save site STL: it was not found.`) || ok {
 		t.Errorf("saving the row of a removed site: status %d, the site exists again = %v, body %s; want 404, \"Failed to save site STL: it was not found.\" and no site STL", code, ok, body)
+	}
+}
+
+// The period of the logs is a request to the root job, made only when it
+// changes and never without the field, which the form has once the root job
+// has reported the period in force.
+func TestLogRetentionPeriodIsRequestedOfTheRootJob(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	get := func(path string) string {
+		return f.request("GET", path, session, nil).Body.String()
+	}
+	if page := get("/admin/settings"); strings.Contains(page, `name="log_days"`) || !strings.Contains(page, "The current period is reported within one minute.") {
+		t.Error("before the root job's first report, the Settings page has the field of the logs' period or lacks the note in its place")
+	}
+	if page := get("/admin/log"); strings.Contains(page, "Lines are kept for") {
+		t.Error("before the root job's first report, the Service Log page names a period")
+	}
+	if w := f.request("POST", "/admin/settings", session, url.Values{"organization": {"Example Aerospace"}}); w.Code != http.StatusOK || f.system.Request().Serial != 0 {
+		t.Errorf("saving a form without the field: status %d, request %+v; want 200 and no request", w.Code, f.system.Request())
+	}
+
+	f.rootStatus(system.Status{LogDays: 1095})
+	if page := get("/admin/settings"); !strings.Contains(page, `name="log_days" value="1095"`) || strings.Contains(page, "The current period is reported") {
+		t.Error("the Settings page does not show the reported period of 1095 days in its field")
+	}
+	if page := get("/admin/log"); !strings.Contains(page, `Lines are kept for 1,095 days, as configured on the <a href="/admin/settings">Settings</a> page.`) {
+		t.Error("the Service Log page does not name the reported period of 1,095 days")
+	}
+	save := func(organization, days string) (int, string) {
+		t.Helper()
+		w := f.request("POST", "/admin/settings", session, url.Values{"organization": {organization}, "log_days": {days}})
+		return w.Code, w.Body.String()
+	}
+	if code, _ := save("Example Works", "1095"); code != http.StatusOK || f.system.Request().Serial != 0 || f.settings.Get().Organization != "Example Works" {
+		t.Errorf("saving the form with the period unchanged: status %d, request %+v; want 200, the name stored and no request", code, f.system.Request())
+	}
+	for _, days := range []string{"", "0", "29", "3651", "a year"} {
+		if code, page := save("Mallory and Co", days); code != http.StatusBadRequest || !strings.Contains(page, "Log retention period must be a whole number of days from 30 to 3,650.") ||
+			!strings.Contains(page, `name="log_days" value="`+days+`"`) || f.system.Request().Serial != 0 || f.settings.Get().Organization != "Example Works" {
+			t.Errorf("saving a period of %q: status %d, request %+v, organization %q; want 400, the problem, the form as submitted and nothing stored", days, code, f.system.Request(), f.settings.Get().Organization)
+		}
+	}
+	if code, _ := save(strings.Repeat("n", 61), "90"); code != http.StatusBadRequest || f.system.Request().Serial != 0 {
+		t.Errorf("a valid period with a name that is too long: status %d, request %+v; want 400 and no request", code, f.system.Request())
+	}
+	// The period was reported after the reader opened a form without its field.
+	if w := f.request("POST", "/admin/settings", session, url.Values{"retention": {"a year"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `name="log_days" value="1095"`) {
+		t.Errorf("a rejected form without the field: status %d, want 400 and the reported period in the field: %s", w.Code, w.Body)
+	}
+	if code, page := save("Example Works", " 30 "); code != http.StatusOK || !strings.Contains(page, `name="log_days" value="30"`) || f.system.Request().LogDays != 30 || !strings.Contains(f.logs.String(), `"log_days":30,"changed":"settings"`) {
+		t.Errorf("saving a period of 30 days: status %d, request %+v; want 200, the period requested, shown and logged: %s", code, f.system.Request(), f.logs)
+	}
+	if page := get("/admin/log"); !strings.Contains(page, "Lines are kept for 30 days,") {
+		t.Error("the Service Log page does not name the requested period of 30 days")
+	}
+
+	// While the request cannot be stored, nothing of the form is.
+	if err := os.WriteFile(filepath.Join(f.dir, system.Folder, system.RequestFile), []byte(`{"version":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, page := save("Mallory and Co", "90"); code != http.StatusBadRequest || !strings.Contains(page, "These settings were saved by a newer release of Belvedere") || f.settings.Get().Organization != "Example Works" {
+		t.Errorf("a period over a request of a newer release: status %d, organization %q; want 400, the reason and nothing stored", code, f.settings.Get().Organization)
 	}
 }
 

@@ -53,6 +53,7 @@ var pages = []page{
 	{name: "certificate", title: "TLS Certificate", path: "/admin/certificate", icon: "lock", group: "System"},
 	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System"},
 	{name: "database", title: "Database", path: "/admin/database", icon: "storage", group: "System"},
+	{name: "log", title: "Service Log", path: "/admin/log", icon: "history", group: "System"},
 	{name: "account", title: "Account"},
 	{name: "login", title: "Staff Sign-in"},
 	{name: "message"},
@@ -82,6 +83,7 @@ func (webPage) template() string           { return "web" }
 func (certificatePage) template() string   { return "certificate" }
 func (updatesPage) template() string       { return "updates" }
 func (databasePage) template() string      { return "database" }
+func (logPage) template() string           { return "log" }
 func (accountPage) template() string       { return "account" }
 func (loginPage) template() string         { return "login" }
 func (message) template() string           { return "message" }

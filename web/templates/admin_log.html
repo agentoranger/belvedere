@@ -1,0 +1,46 @@
+{{define "content"}}
+<p class="lead">Review sign-ins, staff actions, kiosk requests, and errors. The log contains no guest names, and its lines cannot be edited.</p>
+
+<section class="card">
+<form method="get" action="/admin/log" class="filters">
+  <label>Start date <input type="date" name="from" value="{{.Search.From}}"></label>
+  <label>End date <input type="date" name="to" value="{{.Search.To}}"></label>
+  <label>Level
+    <select name="level">
+      {{range .Levels}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>
+      {{end}}
+    </select>
+  </label>
+  <label class="grow">Message or detail <input type="search" name="q" value="{{.Search.Query}}" maxlength="100" placeholder="status=500" autocomplete="off" spellcheck="false"></label>
+  <button class="primary">{{icon "search"}}<span>Search</span></button>
+</form>
+{{with .Kept}}<p class="note">Lines are kept for {{.}}, as configured on the <a href="/admin/settings">Settings</a> page.</p>{{end}}
+</section>
+
+{{with .Unread}}<p class="problem">Failed to read a file of the log: {{.}}. Older lines are not displayed.</p>{{end}}
+{{if .Rows}}
+<section class="card">
+{{if .More}}<p class="note">Showing the 500 most recent matching lines. The download includes all of them.</p>{{end}}
+<p class="actions"><a class="button" href="{{.Export}}">{{icon "download"}}<span>Download log</span></a></p>
+<div class="scroll">
+<table>
+  <thead>
+    <tr><th>Time</th><th>Level</th><th>Message</th><th>Details</th></tr>
+  </thead>
+  <tbody>
+    {{range .Rows}}
+    <tr>
+      <td>{{.When}}</td>
+      <td{{with .Class}} class="{{.}}"{{end}}>{{.Level}}</td>
+      <td class="words">{{.Message}}</td>
+      <td class="words">{{with .Details}}<small class="facts">{{range .}}<span>{{.}}</span>{{end}}</small>{{end}}</td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+</section>
+{{else if and .Export (not .Unread)}}
+<section class="card"><p class="note">No matching lines.</p></section>
+{{end}}
+{{end}}

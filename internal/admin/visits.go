@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// shown is the most visits the search page lists; the export has no limit.
+// shown is the most visits, or lines of the log, that a search page lists;
+// a download has no limit.
 const shown = 500
 
 // search is the search form as submitted, which the page shows again and
@@ -50,23 +52,32 @@ func (h *Handler) filter(r *http.Request, user store.User, now *settings.Current
 		}
 		f.Site, zone = site.Code, site.Zone
 	}
+	var err error
+	f.From, f.To, err = period(s.From, s.To, zone)
+	return s, f, err
+}
+
+// period converts the dates of a search, both included, on a zone's calendar
+// into the times from which and before which it applies. An empty date is no
+// limit, which is the zero time.
+func period(first, last string, zone *time.Location) (from, to time.Time, err error) {
 	// Noon names the day wherever its first hour does not exist.
 	const noon = time.DateOnly + " 15"
-	if s.From != "" {
-		from, err := time.ParseInLocation(noon, s.From+" 12", zone)
+	if first != "" {
+		day, err := time.ParseInLocation(noon, first+" 12", zone)
 		if err != nil {
-			return s, f, errors.New("the start date is invalid")
+			return from, to, errors.New("the start date is invalid")
 		}
-		f.From = Site{Zone: zone}.Midnight(from)
+		from = Site{Zone: zone}.Midnight(day)
 	}
-	if s.To != "" {
-		to, err := time.ParseInLocation(noon, s.To+" 12", zone)
+	if last != "" {
+		day, err := time.ParseInLocation(noon, last+" 12", zone)
 		if err != nil {
-			return s, f, errors.New("the end date is invalid")
+			return from, to, errors.New("the end date is invalid")
 		}
-		f.To = Site{Zone: zone}.Midnight(to.AddDate(0, 0, 1))
+		to = Site{Zone: zone}.Midnight(day.AddDate(0, 0, 1))
 	}
-	return s, f, nil
+	return from, to, nil
 }
 
 type visitRow struct {
@@ -298,24 +309,28 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	// connection accepted in full; neither proves the client received them.
 	web.Note(r.Context(), slog.Int("exported", file.rows))
 
-	var name strings.Builder
-	name.WriteString("visits")
-	for _, part := range []string{s.Site, s.From, s.To} {
-		if part != "" {
-			name.WriteString("-" + part)
-		}
-	}
-	attach(w, "text/csv; charset=utf-8", name.String()+".csv")
+	attach(w, "text/csv; charset=utf-8", fileName("visits", s.Site, s.From, s.To)+".csv")
 	w.Header().Set("Content-Length", strconv.Itoa(file.size))
 	written, err := file.send(r.Context(), w)
 	web.Note(r.Context(), slog.Int("written", written))
 	if err != nil {
-		reason := "the connection failed"
-		if r.Context().Err() != nil {
-			reason = "the request was canceled"
-		}
-		web.Note(r.Context(), slog.String("stopped", reason))
+		stopped(r)
 	}
+}
+
+// fileName names a download after its search: the parts that are set, joined
+// with hyphens.
+func fileName(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), "-")
+}
+
+// stopped logs why a download did not reach its end.
+func stopped(r *http.Request) {
+	reason := "the connection failed"
+	if r.Context().Err() != nil {
+		reason = "the request was canceled"
+	}
+	web.Note(r.Context(), slog.String("stopped", reason))
 }
 
 var exportHeader = []string{"visit id", "site", "checked in", "name", "company", "email", "host", "purpose",
@@ -374,7 +389,7 @@ func stamp(t time.Time, zone *time.Location) string {
 	return t.In(zone).Format(time.RFC3339)
 }
 
-// sheetBlock is the size of a sheet's block and of each write of one.
+// sheetBlock is the size of a sheet's block and of each write of a download.
 const sheetBlock = 64 << 10
 
 // sheet holds an export in blocks, so that it grows without copying what it

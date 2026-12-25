@@ -78,6 +78,9 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 	}{
 		{"POST", "/admin/auditing", http.StatusOK},
 		{"POST", "/admin/auditing/list", http.StatusBadRequest},
+		{"POST", "/admin/auditing/test", http.StatusBadRequest},
+		{"GET", "/admin/log", http.StatusOK},
+		{"GET", "/admin/log/download", http.StatusOK},
 		{"POST", "/admin/backup/run", http.StatusOK},
 		{"GET", "/admin/backup/download", http.StatusOK},
 		// Uploads without a file: the deadlines must be set before reading.

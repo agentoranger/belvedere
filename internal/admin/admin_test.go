@@ -725,6 +725,8 @@ var adminRoutes = []struct {
 	{"POST", "/admin/database", "/admin/database", admin},
 	{"POST", "/admin/database/run", "/admin/database/run", admin},
 	{"POST", "/admin/database/restart", "/admin/database/restart", admin},
+	{"GET", "/admin/log", "/admin/log", admin},
+	{"GET", "/admin/log/download", "/admin/log/download", admin},
 }
 
 // routeForm returns a form that would change something on every route that

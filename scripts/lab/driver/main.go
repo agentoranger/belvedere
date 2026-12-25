@@ -454,7 +454,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	want(p.StatusCode == http.StatusNotFound, "GET of the visit's page by a Host who is not assigned to its site: status %d, want 404", p.StatusCode)
 	p = host.get("/admin/export.csv?site=LAB")
 	want(p.StatusCode == http.StatusBadRequest && !strings.Contains(p.body, guest), "CSV export of the site LAB by a Host who is not assigned to it: status %d, want 400 without the guest's name", p.StatusCode)
-	for _, path := range []string{"/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup", "/admin/users", "/admin/sources"} {
+	for _, path := range []string{"/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup", "/admin/users", "/admin/sources", "/admin/log"} {
 		p = host.get(path)
 		want(p.StatusCode == http.StatusForbidden, "a Host received status %d from the Administrator page %s, want 403", p.StatusCode, path)
 	}

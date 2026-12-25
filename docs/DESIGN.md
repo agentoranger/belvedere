@@ -258,6 +258,7 @@ The Dashboard, Account, Visits and Expected pages are for Staff; every other pag
 | TLS Certificate | The active certificate beside how it is renewed (Let's Encrypt or by hand) and any pending CSR; then one way at a time to replace it: Let's Encrypt, import as PEM, DER or PKCS #12, a private key and CSR generated here, or self-signed |
 | Updates | The running release, the last update run and its output, the schedule, Update now, Check for updates |
 | Database | Properties, tuning, maintenance (check, checkpoint, optimize, compact), restart |
+| Service Log | The service's log, newest first, by date, level and text: the last two weeks until other dates are chosen. A download of every matching line |
 
 ### Configuration
 
@@ -329,6 +330,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code usable once |
 | A kiosk's label | 1 to 50 characters |
 | Visits | 500 rows on the page; the export has no limit |
+| Service log | 500 lines on the page, with at most 300 characters of a message or a field; the download has no limit |
 | Users | 100 rows on the page; a search finds the others |
 | Dashboard | 50 rows per kind; the remainder is shown as a count |
 | Names a tablet suggests | 1,000 per site. A group in either directory with more members is not read, and neither are a site's two groups if together they have more; `directory_failed` reports this |
@@ -449,7 +451,7 @@ Sessions and the log:
 - A page's own refresh request (marked by the browser in `Sec-Fetch-Dest`, which no script can set) is served but is not session activity, so an open page signs out after 30 minutes idle.
 - A session holds the user, the source and, for a directory's person, the role this sign-in gave. Every request rereads the user's sites and disabled flag, and a local account's role. A directory session ends when the user no longer has an account in that directory (as when the SIDs separate the accounts).
 - Every staff action and every sign-in, refused ones included, is logged with the user's identity in the request log, which records the route pattern, never the URL. A refused sign-in names an existing account; a name that matches no account is not logged. A rejected form is logged with its reason; a notice quoting a mail server or Microsoft is shown, not logged.
-- A download (the export or a snapshot) that the browser marks cross-site (`Sec-Fetch-Site`) is refused with 403.
+- A download (the export, the service log or a snapshot) that the browser marks cross-site (`Sec-Fetch-Site`) is refused with 403.
 - A name from a sign-in source is validated as typed text, within the maximum name length, before use.
 - The sign-in settings are files in `auth/` in the data directory ("Host and process"). Settings not intact at startup stop nothing: both directories are off, local accounts sign in, and the Authentication page says why until it is saved.
 - A snapshot carries the users' password hashes and second-factor keys wherever it goes.
@@ -712,6 +714,7 @@ How to meet them (**must**):
 - HTML is served `no-store`.
 - Caddy handles compression and HTTP/2; the Go service does neither. HTTP/3 is off by default: Chrome does not use it with a certificate from a private root, and enabling it would open UDP 443 for no benefit.
 - The check enforces the handler time, the time of the store's own methods (`TestStoreTimeBudget`) and the binary size as absolute budgets, with no stored baselines.
+- A search of the service log is outside the handler time, whether by text, by level or by date: it reads every line of the dates chosen, about a thousand in a millisecond. So is the Auditing page while lines wait for the collector, which it counts.
 - The check holds the query plan of every hot path (`TestHotPathPlans`): a plan that scans a table it should search, or sorts what an index already orders, fails it. The plans are the same on a fresh database and on one the Optimize task has analyzed.
 
 How they are measured (not part of the check: the builder is shared, and the numbers need a person to read them):
@@ -728,7 +731,7 @@ One repository holds the service, the frontend (`web/`), the migrations (`migrat
 Code standards (**must**):
 
 - Packages are small, each with one clear job.
-- Errors are wrapped with context and handled once. No panics outside `main`. No global mutable state.
+- Errors are wrapped with context and handled once. No panics outside `main`, except to cut off a download that fails midway. No global mutable state.
 - Every exported identifier has a doc comment. Comments explain why, not what.
 - Handlers depend on small interfaces, so tests run against a real in-memory or temp-file SQLite database, not mocks.
 - Shell scripts are POSIX `sh`, pass `shellcheck`, and start with `set -eu`.
