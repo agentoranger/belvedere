@@ -761,21 +761,24 @@ The harness uses API access to a lab Proxmox host to create, test and destroy co
 | `scripts/lab/check` | The whole quality gate (`scripts/check.sh`), in the Debian builder with the Go release that `go.mod` names. About a minute |
 | `scripts/lab/mutate` | Plants faults one at a time and lists those no test notices; with `-since COMMIT`, only in the lines changed since that commit. Not part of the check |
 | `scripts/lab/bench` | Compares the benchmarks of the store, or of another package (`-pkg`), with HEAD (or `-base REV`), as "Performance requirements" describes. Keeps no baseline. Not part of the check |
-| `scripts/lab/e2e` | The end-to-end run, in fresh Alpine containers. About 11 minutes |
+| `scripts/lab/e2e` | The end-to-end run, in fresh Alpine containers. About 7 minutes |
+| `scripts/lab/advisories` | Scans the whole stack for published advisories, as "Releasing" describes. About half a minute |
 | `scripts/lab/show` | Keeps one kiosk running the working tree's build, updated by its own update run, and prints its address; `--new` replaces it |
 | `scripts/lab/reap` | Destroys harness containers older than 24 hours, or all of them with `--all` |
 
-The end-to-end run provisions each kiosk from an empty template with the script an operator runs. The builder stands in for GitHub, Go's module proxy, a certificate authority, Entra ID and its tenant, Active Directory over LDAPS and a mail server over STARTTLS; a second container provides an SSH account and an SMB share that requires encryption. `scripts/lab/driver` acts as a staff browser and a lobby tablet, and judges an action by its status and by which slot holds the notice. Four scenarios run in parallel, each on its own kiosk. Together they show:
+The end-to-end run provisions each kiosk from an empty template with the script an operator runs. The builder stands in for GitHub, Go's module proxy, a certificate authority, Entra ID and its tenant, Active Directory over LDAPS and a mail server over STARTTLS; a second container provides an SSH account and an SMB share that requires encryption. `scripts/lab/driver` acts as a staff browser and a lobby tablet, and judges an action by its status and by which slot holds the notice. Six scenarios run in parallel, each on its own kiosk: updates, rebuilds, a day of work, the web server's pages, a restore, and a kiosk from a clone alone. Together they show:
 
-1. **Updates:** an upgrade from the previous release by its own update run; a module's newer release built into the running release; a broken tag rolled back after a kill, tried again with its own modules and then skipped, with the alert raised; a tag not on `main` ignored; a fixed tag deployed and the alert cleared; a rebuild on a change of Go version, rolled back with newer modules that stop the service and done with the release's own, the failed ones not tried again; newest modules that do not compile, a module that Go's checksum database does not know, and a proxy that does not answer, each leaving the running release; the daily start building the running release again for an older processor, with the modules it has and no proxy; and the builder making the kiosk's binary again from the same tag and module versions.
-2. **A visit and the transport:** a check-in and a check-out over HTTPS with the chain verified; TLS 1.3 only, the HTTP redirect, no forged client address accepted, no secret or log readable by the service's user, nothing listening except Caddy.
-3. **Staff:** the first account's forced password change; Microsoft 365 with a certificate the kiosk generated; both directories, one account per person; a Host refused another site.
-4. **Notifications:** by SMTP, through Microsoft 365 and in Teams, to each kind of recipient, the alerts address included.
-5. **Log forwarding:** over TLS to a collector with a private authority's certificate.
-6. **The visitor log:** an item within a minute of a check-in, updated after the check-out.
-7. **Backup and rebuild:** a snapshot over SSH and SMB, a new kiosk restored from it, and the chain verified against the head recorded on the first.
-8. **Idempotence and the budgets:** a second provisioning run changes nothing; a reset; idle memory and cold start within their budgets.
-9. **Setup as the README describes:** from a clone alone, with no key, certificate or settings, and with the modules that the real proxy gives.
+1. **Updates:** an upgrade from the previous release by its own update run; a broken tag, built with a module's newer release, rolled back after a kill, tried again with its own modules and then skipped, with the alert raised; a tag not on `main` ignored; a fixed tag deployed from the Updates page and the alert cleared.
+2. **Rebuilds of the running release:** with a module's newer release; on a change of Go version, rolled back with newer modules that stop the service and done with the release's own, the failed ones not tried again; newest modules that do not compile, a module that Go's checksum database does not know, and a proxy that does not answer, each leaving the running release; the daily start building the running release again for an older processor, with the modules it has and no proxy; and the builder making the kiosk's binary again from the same tag and module versions.
+3. **A visit and the transport:** a check-in and a check-out over HTTPS with the chain verified; TLS 1.3 only, the HTTP redirect, no forged client address accepted, no secret or log readable by the service's user, nothing listening except Caddy.
+4. **Staff:** the first account's forced password change; Microsoft 365 with a certificate the kiosk generated; both directories, one account per person; a Host refused another site.
+5. **Notifications:** by SMTP, through Microsoft 365 and in Teams, to each kind of recipient, the alerts address included.
+6. **Log forwarding:** over TLS to a collector with a private authority's certificate.
+7. **The visitor log:** an item within a minute of a check-in, updated after the check-out.
+8. **The web server:** settings and certificates from the staff pages applied by root's job; a change that nobody confirms undone; invalid files that a compromised service could offer refused; a certificate ordered from an ACME authority by DNS-01, and a test order by HTTP-01.
+9. **Backup and rebuild:** a snapshot over SSH and SMB, a new kiosk restored from it, and the chain verified against the head recorded on the first.
+10. **Idempotence and the budgets:** a second provisioning run changes nothing; a reset; idle memory and cold start within their budgets.
+11. **Setup as the README describes:** from a clone alone, with no key, certificate or settings, and with the modules that the real proxy gives.
 
 Guardrails (**must**):
 

@@ -21,7 +21,7 @@ repository_for() {
   su "$2" -s /bin/sh -c "cd $1/work &&
     git init --quiet --bare --initial-branch=main $1/visitor.git &&
     git init --quiet --initial-branch=main &&
-    git config user.name lab && git config user.email lab@lab.test &&
+    git config user.name lab && git config user.email lab@lab.test && git config core.compression 1 &&
     git remote add origin $1/visitor.git"
   printf '%s %s\n' "$3" "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >"$1/seed/known_hosts"
   printf '%s@%s:%s/visitor.git\n' "$2" "$3" "$1" >"$1/seed/repository"
