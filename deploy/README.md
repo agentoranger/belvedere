@@ -150,7 +150,7 @@ At startup, the service restores the `admin` account to its initial state (enabl
 
 On the TLS Certificate page, under Replace Certificate, choose Import and select the files the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). The root job checks the certificate against its private key, its validity dates and its names, installs it, and restarts Caddy within seconds. If the certificate is rejected or Caddy does not accept it, nothing changes. The page can also generate the private key and the CSR, so that only the issued certificate needs to be imported.
 
-To renew by hand, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes less than a second. `certificate_expiring` clears within a minute.
+To renew by hand, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes up to three seconds, while open connections end. `certificate_expiring` clears within a minute.
 
 ## Certificates from Let's Encrypt
 

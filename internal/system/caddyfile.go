@@ -47,6 +47,9 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 	# The certificate is two files. Caddy asks no certificate authority for
 	# anything.
 	auto_https off
+	# A restart ends the connections still open after this time. Without a
+	# limit an idle HTTP/3 connection alone would hold it up for half a minute.
+	grace_period 3s
 	servers {
 		# A choice: HTTP/3 as well, which opens UDP port 443.
 		protocols h1 h2`)
