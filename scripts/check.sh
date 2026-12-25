@@ -15,9 +15,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# What a later reader needs to judge this run: the tools and the build.
-# scripts/lab/check keeps the folder with the run's receipt; without such a
-# caller it goes with the work folder.
+# What a later reader needs to judge this run: the tools, each package's
+# time, the measurements and the build. scripts/lab/check keeps the folder;
+# without such a caller it goes with the work folder.
 records=${RECORDS:-$work/records}
 mkdir -p "$records"
 started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -140,7 +140,9 @@ if ! CGO_ENABLED=1 go test -race -count=1 -shuffle=on -tags browser \
   cat "$work/tests"
   exit 1
 fi
-sed 's/\tcoverage: .*//' "$work/tests"
+sed 's/\tcoverage: .*//' "$work/tests" >"$records/tests.txt"
+awk '$1 == "ok" { n++; if ($3 + 0 > most) { most = $3 + 0; slowest = $2 } }
+  END { printf "%d packages passed, the slowest in %.1f s: %s\n", n, most, slowest }' "$records/tests.txt"
 
 # The floor, a little under the actual coverage, catches new code that
 # arrived without tests.
@@ -185,7 +187,8 @@ if unmeasured=$(printf '%s\n' "$measured" | grep -e '\[no tests to run\]' -e '\[
   printf '%s\nthe package above has no time budget test\n' "$unmeasured"
   exit 1
 fi
-printf '%s\n' "$measured" | grep percentile
+printf '%s\n' "$measured" | grep percentile >"$records/budgets.txt"
+echo "$(wc -l <"$records/budgets.txt") measurements are within their budgets"
 
 # The build of the update run, at Go's default processor level.
 step 'release build'
