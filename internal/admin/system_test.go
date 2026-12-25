@@ -434,7 +434,7 @@ func TestUpdatesPage(t *testing.T) {
 		"<dd>Dec 11, 2026, 2:00:00 AM</dd>", "<dt>Random delay</dt><dd>Up to 30 minutes</dd>", "<li>v1.2.3 is running.</li>", "Start time (America/New_York)",
 		`<p class="note">Ended Dec 10, 2026, 2:11:40 AM.</p>`, "<ul>\n<li>Built v1.2.3 in 35 seconds.</li>",
 		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a></li>`,
-		`<a href="https://github.com/example/visitor-kiosk/blob/main/SECURITY.md" rel="noreferrer">Known advisories on GitHub</a>`,
+		`<a href="https://github.com/example/visitor-kiosk/blob/main/SECURITY.md" rel="noreferrer">Security assessment on GitHub</a>`,
 		// The list of delays, with the saved one selected.
 		`<option value="0">None</option>`, `<option value="30" selected>Up to 30 minutes</option>`, `<option value="60">Up to 1 hour</option>`,
 	} {
