@@ -49,7 +49,10 @@ type record struct {
 	// Assessed is the day of the judgment.
 	Assessed string `json:"assessed,omitempty"`
 
-	// Why a component is not affected: OpenVEX's word, and a sentence.
+	// Why a component is not affected: OpenVEX's word, a sentence, and the
+	// detection level at which that was judged. The judgment holds for no
+	// closer one.
+	Detection     string `json:"detection,omitempty"`
 	Justification string `json:"justification,omitempty"`
 	Statement     string `json:"statement,omitempty"`
 
@@ -112,6 +115,9 @@ func (r record) check() error {
 	case notAffected:
 		if !justified || r.Statement == "" {
 			return errors.New("not_affected needs a justification of OpenVEX and a statement")
+		}
+		if !slices.Contains(levels[:], r.Detection) {
+			return errors.New("not_affected needs the detection level that was judged")
 		}
 	case fixed:
 		if r.Title == "" || r.Statement == "" {
@@ -203,13 +209,19 @@ func (v vulnerability) name() string { return cmp.Or(v.cve(), v.ID) }
 
 // assess joins the findings with the records.
 //
-// A finding without a record is under investigation, and so is one whose
-// record says that it was fixed. A record without a finding is published
-// only where that says something: its component could not be scanned, so the
-// record is the last that is known; it was fixed; or it affects a kiosk,
-// which stands until a person has seen why the scan no longer finds it.
-// left has the others, whose records can go, and those last ones.
-func assess(p parts, results []result, records []record, about map[string]detail, a assessment) (_ assessment, left []record) {
+// A finding without a record is under investigation. So is one whose record
+// says that it was fixed, or that it does not affect a kiosk while the scan
+// comes closer to the vulnerable code than when that was judged. A record
+// without a finding is published only where that says something: its
+// component could not be scanned, so the record is the last that is known;
+// it was fixed; or it affects a kiosk, which stands until a person has seen
+// why the scan no longer finds it.
+//
+// notes tells the maintainer which records to look at again, and why.
+func assess(p parts, results []result, records []record, about map[string]detail, a assessment) (_ assessment, notes []string) {
+	note := func(r record, format string, args ...any) {
+		notes = append(notes, fmt.Sprintf("%s in %s ", r.ID, r.Component)+fmt.Sprintf(format, args...))
+	}
 	a.Complete = true
 	incomplete := map[string]bool{}
 	for _, r := range results {
@@ -223,9 +235,14 @@ func assess(p parts, results []result, records []record, about map[string]detail
 	for _, f := range found {
 		v := vulnerability{record: record{ID: f.id, Component: f.part, Status: underStudy}, Detection: levels[f.level], Functions: f.functions, Dependencies: []dependency{}}
 		for _, r := range records {
-			if r.ID == f.id && r.Component == f.part && r.Status != fixed {
-				v.record = r
+			if r.ID != f.id || r.Component != f.part || r.Status == fixed {
+				continue
 			}
+			if r.Status == notAffected && f.level > slices.Index(levels[:], r.Detection) {
+				note(r, "was not affected as %q, and is now %q: assess it again", r.Detection, levels[f.level])
+				continue
+			}
+			v.record = r
 		}
 		for _, at := range f.places {
 			v.Dependencies = append(v.Dependencies, p.dependencies(f.part, at)...)
@@ -237,14 +254,13 @@ func assess(p parts, results []result, records []record, about map[string]detail
 			continue
 		}
 		v := vulnerability{record: r, Detection: notDetected, Dependencies: []dependency{}}
-		switch {
-		case incomplete[r.Component]:
+		if incomplete[r.Component] {
 			v.Detection = notScanned
-		case r.Status == affected:
-			left = append(left, r)
-		case r.Status != fixed:
-			left = append(left, r)
-			continue
+		} else if r.Status != fixed {
+			note(r, "is no longer found: remove its record, or record it as fixed")
+			if r.Status != affected {
+				continue
+			}
 		}
 		a.Vulnerabilities = append(a.Vulnerabilities, v)
 	}
@@ -253,6 +269,10 @@ func assess(p parts, results []result, records []record, about map[string]detail
 		d := about[v.ID]
 		v.URL, v.Aliases, v.Severity, v.Title = link(v.ID), d.aliases, d.severity, cmp.Or(v.Title, d.summary, v.ID)
 		v.Exposure = v.Severity.exposure()
+		// What the judgment was made from may have changed since its day.
+		if day, err := time.Parse(time.DateOnly, v.Assessed); err == nil && v.Status != fixed && d.modified.After(day.AddDate(0, 0, 1)) {
+			note(v.record, "was changed by its publisher on %s, after the assessment of %s: read it again", d.modified.Format(time.DateOnly), v.Assessed)
+		}
 	}
 	slices.SortFunc(a.Vulnerabilities, func(v, w vulnerability) int {
 		return cmp.Or(cmp.Compare(rank(v.Status), rank(w.Status)), cmp.Compare(w.Severity.Score, v.Severity.Score),
@@ -261,7 +281,7 @@ func assess(p parts, results []result, records []record, about map[string]detail
 	for _, name := range components {
 		a.Summary = append(a.Summary, count(name, !incomplete[name], a.Vulnerabilities))
 	}
-	return a, left
+	return a, notes
 }
 
 // rank returns a status's place in statuses.

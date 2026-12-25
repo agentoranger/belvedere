@@ -21,8 +21,8 @@
 //	notice.md, assessment.md         its two parts of a release page (page.go)
 //	SECURITY.md                      the repository's own, with it brought up to date
 //
-// It prints the scans and each advisory with the functions found, for
-// whoever assesses it, and which records no longer match a finding.
+// It prints the scans, each advisory that is not settled, with the functions
+// found for whoever assesses it, and which records to look at again.
 //
 // Of a scan without a whole result it says that the target was not scanned:
 // nothing is known then, which is not the same as nothing found. Advisories
@@ -103,6 +103,7 @@ type scan struct {
 	Platform         string     `json:"platform,omitempty"`
 	Inventory        int        `json:"inventory,omitempty"`
 	InventoryType    string     `json:"inventoryType,omitempty"`
+	InventoriedAt    *time.Time `json:"inventoriedAt,omitempty"`
 	Database         string     `json:"database,omitempty"`
 	DatabaseModified *time.Time `json:"databaseLastModified,omitempty"`
 	Advisories       int        `json:"advisories"`
@@ -173,19 +174,27 @@ func run(folder, version, tree string, at addresses, now time.Time, stdout io.Wr
 	}
 
 	parts := inventory(string(kiosk), string(build))
+	// Without its time nobody could tell which day's packages were scanned.
+	if parts.listed.IsZero() || parts.listed.After(scannedAt) {
+		return errors.New("kiosk.txt does not say when it was made, or was made after the scan")
+	}
 	results := []result{
 		scanned(folder, "source", "Application source", partService, nil),
 		scanned(folder, "binary", "Application binary", partService, nil),
 		scanned(folder, "caddy", "Caddy", partCaddy, parts.caddy),
 		lookup(parts, at.osv+"querybatch"),
 	}
-	for _, r := range results {
+	for i, r := range results {
+		if r.scan.Component != partService {
+			results[i].scan.InventoriedAt = &parts.listed
+		}
 		if r.err != nil {
 			fmt.Fprintf(stdout, "%s: NOT SCANNED: %v\n", r.scan.Target, r.err)
 			continue
 		}
 		fmt.Fprintf(stdout, "%s: %s\n", r.scan.Target, r.scan.said())
 	}
+	fmt.Fprintf(stdout, "Caddy and Alpine's packages are those of a kiosk on %s\n", dated(parts.listed, scannedAt))
 	asked := merged(results)
 	for _, r := range records {
 		asked = append(asked, advisory{id: r.ID})
@@ -194,21 +203,25 @@ func run(folder, version, tree string, at addresses, now time.Time, stdout io.Wr
 	for _, err := range trouble {
 		fmt.Fprintf(stdout, "severity unavailable: %v\n", err)
 	}
-	a, left := assess(parts, results, records, about, assessment{
+	a, notes := assess(parts, results, records, about, assessment{
 		Schema:        "https://raw.githubusercontent.com/agentoranger/belvedere/main/security/assessment.schema.json",
 		SchemaVersion: "1.0",
 		Product:       product{"Belvedere", version, "pkg:github/agentoranger/belvedere@" + url.PathEscape(version), repository},
 		ScannedAt:     scannedAt.UTC(), GeneratedAt: now.UTC().Truncate(time.Second),
 	})
 	for _, v := range a.Vulnerabilities {
+		if v.Status == notAffected {
+			continue
+		}
 		fmt.Fprintf(stdout, "  %-19s  %-18s  %s  %s: %s", v.Status, v.Detection, v.name(), v.Component, strings.ReplaceAll(v.on(), "<br>", ", "))
-		if len(v.Functions) > 0 {
+		if v.Status == underStudy && len(v.Functions) > 0 {
 			fmt.Fprintf(stdout, ": %s", strings.Join(v.Functions, ", "))
 		}
 		fmt.Fprintln(stdout)
 	}
-	for _, r := range left {
-		fmt.Fprintf(stdout, "%s in %s is no longer found: remove its record, or record it as fixed\n", r.ID, r.Component)
+	fmt.Fprintf(stdout, "  %d not affected, as assessed; %s has every advisory with its functions\n", len(a.with(notAffected)), fileName(version, "security"))
+	for _, note := range notes {
+		fmt.Fprintln(stdout, note)
 	}
 
 	whole, err := json.MarshalIndent(a, "", "  ")

@@ -33,6 +33,7 @@ type detail struct {
 	summary  string
 	aliases  []string
 	severity severity
+	modified time.Time
 }
 
 // severity is a published rating, never one of ours. A kiosk's own exposure
@@ -112,11 +113,13 @@ func details(at addresses, all []advisory) (about map[string]detail, trouble []e
 func look(at addresses, a advisory) (detail, error) {
 	d := detail{summary: a.summary, aliases: []string{}, severity: severity{Status: "unavailable"}}
 	var record struct {
-		Summary  string   `json:"summary"`
-		Aliases  []string `json:"aliases"`
-		Upstream []string `json:"upstream"`
+		Summary  string    `json:"summary"`
+		Aliases  []string  `json:"aliases"`
+		Upstream []string  `json:"upstream"`
+		Modified time.Time `json:"modified"`
 	}
 	err := get(at.osv+"vulns/"+url.PathEscape(a.id), &record)
+	d.modified = record.Modified
 	// Alpine's advisories carry the CVE in their own identifier.
 	names := slices.Concat(a.aliases, record.Aliases, record.Upstream, cveWithin.FindAllString(a.id, -1))
 	slices.Sort(names)

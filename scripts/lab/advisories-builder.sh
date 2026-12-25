@@ -6,8 +6,8 @@
 #
 #   advisories-builder.sh FOLDER VERSION
 #
-# FOLDER holds kiosk.txt, the list of what a kiosk of the last end-to-end
-# run has installed. The scans run side by side.
+# FOLDER holds kiosk.txt, the list of what a kiosk of an end-to-end run has
+# installed. The scans run side by side.
 set -eu
 folder=$1
 version=$2
@@ -23,13 +23,14 @@ scan() {
 }
 
 # The service is scanned as the kiosk's Go builds it, which is Alpine's
-# newest and can be behind the builder's. The build is scanned with its
-# symbol table: for a stripped binary the scanner reports every function
-# with a flaw in its modules as present.
+# newest and can be behind the builder's, and without the lab's own programs,
+# which no kiosk has. The build is scanned with its symbol table: for a
+# stripped binary the scanner reports every function with a flaw in its
+# modules as present.
 kiosk_go=$(sed -n 's/^go version \(go[0-9.]*\) .*/\1/p' "$listed")
 service() {
   export GOTOOLCHAIN="${kiosk_go:-local}"
-  scan source ./... &
+  scan source ./cmd/visitor &
   if CGO_ENABLED=0 go build -trimpath -mod=vendor -o "$folder/visitor" ./cmd/visitor; then
     scan binary -mode=binary "$folder/visitor"
     (cd "$folder" && go version -m visitor) >"$folder/build.txt"
@@ -41,7 +42,8 @@ service() {
 # Alpine's Caddy has no symbol table, so its functions cannot be read from
 # the file. It does list its modules, and Caddy is a program that only
 # imports them: the same program, made again from the same modules with the
-# same Go, is scanned from its source. vulnreport compares the modules.
+# same Go and the same build settings, is scanned from its source. vulnreport
+# compares the modules.
 caddy() {
   mkdir "$folder/caddy"
   cd "$folder/caddy"
@@ -61,8 +63,13 @@ import (
 
 func main() { caddycmd.Main() }
 GO
-  export GOFLAGS=-mod=mod GOTOOLCHAIN="${built_with:-local}" CGO_ENABLED=1
-  scan caddy .
+  setting() {
+    sed -n "s/^build	$1=//p" "$listed"
+  }
+  # A setting that is not listed leaves an empty value, Go's default.
+  CGO_ENABLED=$(setting CGO_ENABLED)
+  export CGO_ENABLED GOFLAGS=-mod=mod GOTOOLCHAIN="${built_with:-local}"
+  scan caddy -tags "$(setting -tags)" .
 }
 
 # valid SCHEMA KIND: checks a file against its published schema. The validator

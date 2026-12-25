@@ -67,8 +67,8 @@ const page = "# Security\n\nBefore.\n\n" + begin + "An earlier one.\n" + end + "
 const judged = `[
 {"id":"ALPINE-CVE-0000-0001","component":"Alpine Linux","status":"affected","assessed":"2027-01-10","title":"A title","impact":"Denial of service",
  "summary":"A summary.","description":"A description.","mitigation":"Restrict access.","remediation":"Pending package","resolution":"It is pending."},
-{"id":"GO-0000-0002","component":"Belvedere","status":"not_affected","assessed":"2027-01-10","justification":"vulnerable_code_not_in_execute_path","statement":"No files are read."},
-{"id":"GO-0000-0007","component":"Caddy","status":"not_affected","assessed":"2027-01-10","justification":"vulnerable_code_not_present","statement":"It is not used."},
+{"id":"GO-0000-0002","component":"Belvedere","status":"not_affected","assessed":"2027-01-10","detection":"Function present","justification":"vulnerable_code_not_in_execute_path","statement":"No files are read."},
+{"id":"GO-0000-0007","component":"Caddy","status":"not_affected","assessed":"2027-01-10","detection":"Module dependency","justification":"vulnerable_code_not_present","statement":"It is not used."},
 {"id":"GO-0000-0008","component":"Caddy","status":"fixed","assessed":"2027-01-10","title":"An old one","statement":"Corrected in 0.0.3."},
 {"id":"GO-0000-0009","component":"Caddy","status":"affected","assessed":"2027-01-10","title":"A lost one","impact":"Data loss",
  "summary":"A second summary.","description":"More.","mitigation":"Do nothing.","remediation":"Pending","resolution":"None yet."}
@@ -106,6 +106,7 @@ type scene struct {
 	page, judged string
 	answer       string
 	asked        []string
+	records      map[string]string // in place of those in records
 }
 
 func newScene(t *testing.T) *scene {
@@ -121,7 +122,10 @@ func newScene(t *testing.T) *scene {
 
 func (s *scene) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/querybatch" {
-		body, ok := records[r.URL.Path]
+		body, ok := s.records[r.URL.Path]
+		if !ok {
+			body, ok = records[r.URL.Path]
+		}
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 		} else if body == "" {
@@ -219,7 +223,8 @@ func TestReportHasEveryAdvisoryWithItsAssessment(t *testing.T) {
 	contains(t, "the output", out,
 		"Application source: govulncheck 1.11.0, Go 1.27.5, 3 modules: 2 advisories\n",
 		"under_investigation  Function reachable  CVE-0000-0001  Caddy: Go standard library 1.27.4: net/http.Get\n",
-		"not_affected         Function present    CVE-0000-0005  Belvedere: example.com/used 0.0.4: example.com/used/parse.*File.Read\n",
+		"\n  1 not affected, as assessed; belvedere-v1.2.3.security.json has every advisory with its functions\n",
+		"Caddy and Alpine's packages are those of a kiosk on January 12, 2027 (3 days before the scan)\n",
 		"severity unavailable: GO-0000-0002: 127.0.0.1", " answered 503",
 		"GO-0000-0007 in Caddy is no longer found: ", "GO-0000-0009 in Caddy is no longer found: ")
 	const want = `**8 advisories identified · 2 affected · 1 not affected · 4 under investigation · 1 fixed**
@@ -318,6 +323,8 @@ Assessments reflect the standard Belvedere deployment configuration as of the sc
 
 Scan date: January 15, 2027 (UTC)
 
+Package inventory: January 12, 2027 (3 days before the scan)
+
 </details>
 `
 	if got := s.left("assessment.md"); got != want {
@@ -350,6 +357,11 @@ func TestFilesAgreeWithTheReport(t *testing.T) {
 	s.read("openvex", &open)
 	if whole.Product.Version != "v1.2.3" || !whole.Complete || whole.ScannedAt.Format(time.RFC3339) != "2027-01-15T07:59:00Z" || whole.GeneratedAt.Format(time.RFC3339) != "2027-01-15T08:00:00Z" {
 		t.Errorf("the assessment is of %+v, scanned at %v, generated at %v", whole.Product, whole.ScannedAt, whole.GeneratedAt)
+	}
+	for _, scan := range whole.Coverage {
+		if at := scan.InventoriedAt; (at != nil) != (scan.Component != partService) || at != nil && at.Format(time.RFC3339) != "2027-01-12T10:00:00Z" {
+			t.Errorf("%s has an inventory of %v, want the time of the kiosk's list for what the kiosk installed", scan.Target, at)
+		}
 	}
 	if want := repository + "/releases/download/v1.2.3/belvedere-v1.2.3.openvex.json"; open.ID != want {
 		t.Errorf("the OpenVEX document is %s, want its own address %s", open.ID, want)
@@ -498,7 +510,7 @@ func TestLookupWithoutAWholeAnswerReadsNotScanned(t *testing.T) {
 		"too few results":                     {kiosk, `{"results":[` + some + `,{}]}`, "answered for 2 of 4 packages"},
 		"a package with more pages":           {kiosk, `{"results":[` + some + `,{},{"next_page_token":"more"},{}]}`, "cut its answer for openssl short"},
 		"no JSON":                             {kiosk, "<html>", "cannot be read"},
-		"a list without packages":             {"Alpine 3.25.1\n", "{}", "no Alpine release or no package"},
+		"a list without packages":             {"listed 2027-01-12T10:00:00Z\nAlpine 3.25.1\n", "{}", "no Alpine release or no package"},
 		"a list without a release":            {strings.Replace(kiosk, "Alpine 3", "Other 3", 1), "{}", "no Alpine release or no package"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -531,6 +543,8 @@ func TestUnusableRepositoryFails(t *testing.T) {
 		"affected and justified":     {page, `"title":"A title"`, `"title":"A title","justification":"vulnerable_code_not_present"`, "no justification"},
 		"no justification":           {page, `"justification":"vulnerable_code_not_present",`, "", "a justification of OpenVEX"},
 		"a justification of its own": {page, `"vulnerable_code_not_present"`, `"harmless"`, "a justification of OpenVEX"},
+		"no detection level":         {page, `"detection":"Module dependency",`, "", "the detection level"},
+		"a level nobody knows":       {page, `"Module dependency"`, `"Not detected"`, "the detection level"},
 		"no statement":               {page, "It is not used.", "", "a statement"},
 		"fixed, no statement":        {page, "Corrected in 0.0.3.", "", "a statement"},
 		"a table's bar":              {page, "It is not used.", "It is | not used.", "vertical bar"},
@@ -562,6 +576,64 @@ func TestFixedAdvisoryFoundAgainIsUnderInvestigation(t *testing.T) {
 		if v.ID == "GO-0000-0001" && v.Status != underStudy {
 			t.Errorf("GO-0000-0001 in %s is %s", v.Component, v.Status)
 		}
+	}
+}
+
+// A judgment holds for what it was made from: not once the scan comes closer
+// to the vulnerable code, and only to be read again once the advisory was
+// changed.
+func TestAssessmentIsNotCarriedToAnotherFinding(t *testing.T) {
+	t.Parallel()
+	const closer = `GO-0000-0002 in Belvedere was not affected as "Package imported", and is now "Function present": assess it again` + "\n"
+	const changed = "GO-0000-0002 in Belvedere was changed by its publisher on 2027-01-12, after the assessment of 2027-01-10: read it again\n"
+	for name, test := range map[string]struct {
+		detection, modified string
+		status, note        string
+	}{
+		"the same level":               {"Function present", "2027-01-10T23:00:00Z", notAffected, ""},
+		"a less close level":           {"Function reachable", "2027-01-10T23:00:00Z", notAffected, ""},
+		"a closer level":               {"Package imported", "2027-01-10T23:00:00Z", underStudy, closer},
+		"the advisory changed":         {"Function present", "2027-01-12T01:00:00Z", notAffected, changed},
+		"closer, and also changed":     {"Package imported", "2027-01-12T01:00:00Z", underStudy, closer},
+		"when it changed is not known": {"Function present", "", notAffected, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScene(t)
+			s.judged = strings.Replace(judged, "Function present", test.detection, 1)
+			s.records = map[string]string{"/vulns/GO-0000-0002": `{"modified":"` + test.modified + `"}`}
+			if test.modified == "" {
+				s.records["/vulns/GO-0000-0002"] = "{}"
+			}
+			out := s.run()
+			if strings.Contains(out, "GO-0000-0002 in Belvedere") != (test.note != "") || !strings.Contains(out, test.note) {
+				t.Errorf("want the note %q:\n%s", test.note, out)
+			}
+			var whole assessment
+			s.read("security", &whole)
+			for _, v := range whole.Vulnerabilities {
+				if v.ID == "GO-0000-0002" && (v.Status != test.status || (v.Statement == "") != (test.status == underStudy)) {
+					t.Errorf("it is published as %s with the statement %q, want %s", v.Status, v.Statement, test.status)
+				}
+			}
+		})
+	}
+}
+
+// Which day's packages were scanned must be known, and none from the future.
+func TestInventoryWithoutItsTimeIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, line := range map[string]string{
+		"no time": "", "no date": "listed yesterday\n", "after the scan": "listed 2027-01-15T07:59:01Z\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScene(t)
+			s.files["kiosk.txt"] = strings.Replace(kiosk, "listed 2027-01-12T10:00:00Z\n", line, 1)
+			if _, err := s.try(); err == nil || !strings.Contains(err.Error(), "does not say when it was made") {
+				t.Errorf("error %v, want the list refused", err)
+			}
+		})
 	}
 }
 

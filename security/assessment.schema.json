@@ -56,6 +56,7 @@
           "platform": { "type": "string" },
           "inventory": { "$ref": "#/$defs/count" },
           "inventoryType": { "enum": ["modules", "packages"] },
+          "inventoriedAt": { "description": "When the installed versions were listed on an installation. Absent for the application, which is built for the scan.", "type": "string", "format": "date-time" },
           "database": { "type": "string" },
           "databaseLastModified": { "description": "Absent for a database that was queried at the time of the scan.", "type": "string", "format": "date-time" },
           "advisories": { "$ref": "#/$defs/count" }

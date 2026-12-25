@@ -144,7 +144,15 @@ func (a assessment) coverage(b *strings.Builder) {
 		}
 		line(b, s.Target, s.scanner(), s.Platform, s.inventory(), fmt.Sprint(s.Advisories), s.age(a.ScannedAt))
 	}
-	fmt.Fprintf(b, "\nScan date: %s (UTC)\n\n</details>\n", a.ScannedAt.Format("January 2, 2006"))
+	fmt.Fprintf(b, "\nScan date: %s (UTC)\n", a.ScannedAt.Format("January 2, 2006"))
+	for _, s := range a.Coverage {
+		// Caddy and the packages are of one list.
+		if s.InventoriedAt != nil {
+			fmt.Fprintf(b, "\nPackage inventory: %s\n", dated(*s.InventoriedAt, a.ScannedAt))
+			break
+		}
+	}
+	b.WriteString("\n</details>\n")
 }
 
 // age is the date of a scan's database, and how old that was at the scan.
@@ -152,9 +160,14 @@ func (s scan) age(at time.Time) string {
 	if s.DatabaseModified == nil {
 		return "Queried at the time of the scan"
 	}
+	return dated(*s.DatabaseModified, at)
+}
+
+// dated is the date of something that a scan used, and how old it was.
+func dated(of, scanned time.Time) string {
 	const day = 24 * time.Hour
-	days := int(at.Truncate(day).Sub(s.DatabaseModified.UTC().Truncate(day)) / day)
-	return fmt.Sprintf("%s (%d days before the scan)", s.DatabaseModified.UTC().Format("January 2, 2006"), days)
+	days := int(scanned.UTC().Truncate(day).Sub(of.UTC().Truncate(day)) / day)
+	return fmt.Sprintf("%s (%d days before the scan)", of.UTC().Format("January 2, 2006"), days)
 }
 
 func head(b *strings.Builder, names ...string) {

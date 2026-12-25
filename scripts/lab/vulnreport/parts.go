@@ -18,6 +18,8 @@ type parts struct {
 	caddyVersion, caddyHash string
 	release                 string
 	packages                []alpinePackage
+	// listed is when the kiosk made its list.
+	listed time.Time
 }
 
 type alpinePackage struct{ name, version, arch, source string }
@@ -35,7 +37,9 @@ func inventory(kiosk, build string) parts {
 	var p parts
 	for line := range strings.Lines(kiosk) {
 		line = strings.TrimRight(line, "\r\n")
-		if m := releaseLine.FindStringSubmatch(line); m != nil {
+		if at, ok := strings.CutPrefix(line, "listed "); ok {
+			p.listed, _ = time.Parse(time.RFC3339, at)
+		} else if m := releaseLine.FindStringSubmatch(line); m != nil {
 			p.release = m[1]
 		} else if m := hashLine.FindStringSubmatch(line); m != nil {
 			p.caddyHash = m[1]
