@@ -4,7 +4,7 @@
 // alternately, several times each. It is not part of the check and never
 // stores a baseline: both sides are measured in the same session.
 //
-//	benchcmp [-threshold PERCENT] [-alpha P] [-min N] [-json] BASE CANDIDATE
+//	benchcmp BASE CANDIDATE
 //
 // BASE and CANDIDATE are `go test -bench` output with any number of runs. It
 // also reads the store's `bench-env {...}` lines (a run's environment) and
@@ -14,23 +14,21 @@
 // For each benchmark and metric it prints the samples per side, their
 // medians and median absolute deviations, the median's change, and the
 // p-value of a two-sided Mann-Whitney U test. A change is a regression or an
-// improvement only when it is significant (p below -alpha, or, for samples
+// improvement only when it is significant (p below alpha, or, for samples
 // too small to reach it, every sample of one side beyond every sample of the
-// other) AND larger than -threshold. Set the threshold above the machine's
-// noise: compare two runs of the same revision and take the largest change.
+// other) AND larger than the threshold.
 //
 // The exit status is 0 without a regression, 1 with one, and 2 when the
 // input cannot be used: a missing or empty file, a malformed line, a failed
 // run, or environments that differ in the operating system, architecture,
 // processor, GOMAXPROCS, Go version, SQLite version or fixture size. A
-// metric with fewer than -min samples on a side is insufficient evidence,
-// neither a regression nor an improvement.
+// metric with too few samples on a side is insufficient evidence, neither a
+// regression nor an improvement.
 package main
 
 import (
 	"bufio"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -52,25 +50,27 @@ const (
 	exitUnusable   = 2
 )
 
+const (
+	// The smallest change of a median, in percent, that counts: above the
+	// builder's noise, which is the largest change between two runs of the
+	// same revision.
+	threshold = 5
+	// The p-value under which a change is significant.
+	alpha = 0.05
+	// The fewest samples on each side for a verdict.
+	least = 3
+)
+
 // run is the command with its arguments and outputs, so that the tests can
 // call it.
 func run(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("benchcmp", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	threshold := flags.Float64("threshold", 5, "the smallest change of a median, in percent, that counts")
-	alpha := flags.Float64("alpha", 0.05, "the p-value under which a change is significant")
-	least := flags.Int("min", 3, "the fewest samples on each side for a verdict")
-	asJSON := flags.Bool("json", false, "print the comparison as JSON")
-	if err := flags.Parse(args); err != nil {
-		return exitUnusable
-	}
-	if flags.NArg() != 2 || *threshold < 0 || *alpha <= 0 || *alpha >= 1 || *least < 1 {
-		fmt.Fprintln(stderr, "usage: benchcmp [-threshold PERCENT] [-alpha P] [-min N] [-json] BASE CANDIDATE")
+	if len(args) != 2 {
+		fmt.Fprintln(stderr, "usage: benchcmp BASE CANDIDATE")
 		return exitUnusable
 	}
 	var sides [2]*runs
 	var problems []string
-	for i, name := range flags.Args() {
+	for i, name := range args {
 		file, err := os.Open(name)
 		if err != nil {
 			problems = append(problems, err.Error())
@@ -80,33 +80,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		file.Close()
 		problems = append(problems, sides[i].problems...)
 	}
-	result := report{Threshold: *threshold, Alpha: *alpha, Min: *least}
+	var comparisons []comparison
 	if sides[0] != nil && sides[1] != nil {
 		problems = append(problems, compatible(sides[0], sides[1])...)
-		result.Comparisons = compare(sides[0], sides[1], *threshold, *alpha, *least)
+		comparisons = compare(sides[0], sides[1])
 	}
-	result.Problems = problems
-	result.Exit = exitSame
-	for _, c := range result.Comparisons {
-		if c.Verdict == verdictRegression {
-			result.Regressions++
-			result.Exit = exitRegression
-		}
-	}
-	if len(problems) > 0 {
-		result.Exit = exitUnusable
-	}
-	if *asJSON {
-		text, err := json.MarshalIndent(result, "", "  ")
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return exitUnusable
-		}
-		fmt.Fprintf(stdout, "%s\n", text)
-	} else {
-		result.print(stdout)
-	}
-	return result.Exit
+	return report(stdout, problems, comparisons)
 }
 
 // runs is what one file holds.
@@ -330,18 +309,13 @@ const (
 
 // comparison is one metric of one benchmark on both sides.
 type comparison struct {
-	Bench      string  `json:"benchmark"`
-	Metric     string  `json:"metric"`
-	BaseN      int     `json:"base_n"`
-	BaseMedian float64 `json:"base_median"`
-	BaseMAD    float64 `json:"base_mad"`
-	CandN      int     `json:"candidate_n"`
-	CandMedian float64 `json:"candidate_median"`
-	CandMAD    float64 `json:"candidate_mad"`
+	key
+	BaseN, CandN           int
+	BaseMedian, CandMedian float64
+	BaseMAD, CandMAD       float64
 	// Change is the change of the median in percent; P the p-value.
-	Change  float64 `json:"change_percent"`
-	P       float64 `json:"p"`
-	Verdict string  `json:"verdict"`
+	Change, P float64
+	Verdict   string
 }
 
 // lowerIsBetter reports whether a smaller value of a metric is better: a
@@ -356,7 +330,7 @@ func lowerIsBetter(metric string) bool {
 	return false
 }
 
-func compare(base, candidate *runs, threshold, alpha float64, least int) []comparison {
+func compare(base, candidate *runs) []comparison {
 	keys := slices.Clone(base.order)
 	for _, k := range candidate.order {
 		if !slices.Contains(keys, k) {
@@ -366,7 +340,7 @@ func compare(base, candidate *runs, threshold, alpha float64, least int) []compa
 	var list []comparison
 	for _, k := range keys {
 		b, c := base.samples[k], candidate.samples[k]
-		cmp := comparison{Bench: k.Bench, Metric: k.Metric, BaseN: len(b), CandN: len(c), P: 1}
+		cmp := comparison{key: k, BaseN: len(b), CandN: len(c), P: 1}
 		if len(b) > 0 {
 			cmp.BaseMedian, cmp.BaseMAD = median(b), mad(b)
 		}
@@ -386,9 +360,9 @@ func compare(base, candidate *runs, threshold, alpha float64, least int) []compa
 				cmp.Verdict = verdictInformation
 			case len(b) < least || len(c) < least:
 				cmp.Verdict = verdictInsufficient
-			case significant(b, c, cmp.P, alpha) && cmp.Change > threshold:
+			case significant(b, c, cmp.P) && cmp.Change > threshold:
 				cmp.Verdict = verdictRegression
-			case significant(b, c, cmp.P, alpha) && cmp.Change < -threshold:
+			case significant(b, c, cmp.P) && cmp.Change < -threshold:
 				cmp.Verdict = verdictImprovement
 			default:
 				cmp.Verdict = verdictSame
@@ -405,7 +379,7 @@ func compare(base, candidate *runs, threshold, alpha float64, least int) []compa
 // three runs on each side the smallest two-sided p-value is 0.1, so
 // complete separation is the most three runs can show; the threshold, set
 // above the machine's noise, then decides whether the change matters.
-func significant(a, b []float64, p, alpha float64) bool {
+func significant(a, b []float64, p float64) bool {
 	if p < alpha {
 		return true
 	}
@@ -420,7 +394,7 @@ func significant(a, b []float64, p, alpha float64) bool {
 }
 
 // change is the change from a to b in percent. From zero, any rise is
-// infinite, which JSON cannot hold, so it is reported as 100%.
+// infinite, and is reported as 100%.
 func change(a, b float64) float64 {
 	switch {
 	case a == b:
@@ -557,27 +531,20 @@ func exactLower(n1, n2, u int) float64 {
 	return below / total
 }
 
-// report is the whole comparison.
-type report struct {
-	Threshold   float64      `json:"threshold_percent"`
-	Alpha       float64      `json:"alpha"`
-	Min         int          `json:"min_samples"`
-	Comparisons []comparison `json:"comparisons"`
-	Problems    []string     `json:"problems"`
-	Regressions int          `json:"regressions"`
-	Exit        int          `json:"exit"`
-}
-
-func (r report) print(w io.Writer) {
-	for _, p := range r.Problems {
+// report prints the comparison and returns the exit status it stands for.
+func report(w io.Writer, problems []string, comparisons []comparison) int {
+	for _, p := range problems {
 		fmt.Fprintf(w, "problem: %s\n", p)
 	}
-	if len(r.Comparisons) > 0 {
+	if len(comparisons) > 0 {
 		fmt.Fprintf(w, "%-58s %-18s %5s %13s %7s %5s %13s %7s %8s %7s  %s\n",
 			"benchmark", "metric", "n", "base", "+-", "n", "candidate", "+-", "change", "p", "verdict")
 	}
-	largest, at := 0.0, ""
-	for _, c := range r.Comparisons {
+	largest, at, regressions := 0.0, "", 0
+	for _, c := range comparisons {
+		if c.Verdict == verdictRegression {
+			regressions++
+		}
 		spread := func(m, d float64) string {
 			if m == 0 {
 				return "-"
@@ -594,14 +561,16 @@ func (r report) print(w io.Writer) {
 	if at != "" {
 		fmt.Fprintf(w, "the largest change of a median: %.1f%% (%s)\n", largest, at)
 	}
-	switch r.Exit {
-	case exitSame:
-		fmt.Fprintf(w, "no regression over %.0f%% at p < %g\n", r.Threshold, r.Alpha)
-	case exitRegression:
-		fmt.Fprintf(w, "%d regressions over %.0f%% at p < %g\n", r.Regressions, r.Threshold, r.Alpha)
-	default:
+	switch {
+	case len(problems) > 0:
 		fmt.Fprintln(w, "the input cannot be used: see the problems above")
+		return exitUnusable
+	case regressions > 0:
+		fmt.Fprintf(w, "%d regressions over %d%% at p < %g\n", regressions, threshold, alpha)
+		return exitRegression
 	}
+	fmt.Fprintf(w, "no regression over %d%% at p < %g\n", threshold, alpha)
+	return exitSame
 }
 
 func cut(s string, n int) string {

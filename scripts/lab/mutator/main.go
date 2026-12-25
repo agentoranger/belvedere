@@ -3,7 +3,7 @@
 // and lists the faults no test notices. `scripts/lab/mutate` runs it in the
 // builder. It is not part of the check: its list needs a person to read it.
 //
-//	mutator [-list] [-max N] [-seed N] [-only REGEXP] [-sites FILE] [-own] [-jobs N] [PACKAGE...]
+//	mutator [-list] [-max N] [-sites FILE] [PACKAGE...]
 //
 // A fault is one of these changes to a file that is not a test:
 //
@@ -33,8 +33,7 @@
 // itself never changes.
 //
 // -sites takes a file of file:line lines, to retry the faults an earlier run
-// listed or only those in changed lines. With -own, a fault is tried only
-// against the tests of the named packages.
+// listed or only those in changed lines.
 //
 // A test that fails only because the builder is busy counts its fault as
 // noticed, so the list of unnoticed faults can be too short, never too long.
@@ -204,22 +203,11 @@ func fail(format string, args ...any) {
 func main() {
 	list := flag.Bool("list", false, "count the faults per package and try none")
 	limit := flag.Int("max", 0, "try at most this many faults per package, chosen at random (0: all)")
-	seed := flag.Uint64("seed", 1, "the seed for the choice that -max makes")
-	only := flag.String("only", "", "try only faults whose file:line matches this regular expression")
 	sites := flag.String("sites", "", "try only faults at the places this file lists, one file:line per line")
-	own := flag.Bool("own", false, "try a fault only against the tests of the named packages")
-	jobs := flag.Int("jobs", runtime.NumCPU(), "the number of faults tried at the same time")
 	flag.Parse()
 	patterns := flag.Args()
 	if len(patterns) == 0 {
 		patterns = []string{"./cmd/...", "./internal/..."}
-	}
-	var match *regexp.Regexp
-	if *only != "" {
-		var err error
-		if match, err = regexp.Compile(*only); err != nil {
-			fail("-only: %v", err)
-		}
 	}
 	var listed map[string]bool
 	if *sites != "" {
@@ -274,8 +262,7 @@ func main() {
 			// A fault that is not asked for is not in the file's copy either.
 			chosen := map[*fault]bool{}
 			for _, f := range found {
-				at := fmt.Sprintf("%s:%d", f.rel, f.line)
-				if (match == nil || match.MatchString(at)) && (listed == nil || listed[at]) {
+				if listed == nil || listed[fmt.Sprintf("%s:%d", f.rel, f.line)] {
 					faults = append(faults, f)
 					chosen[f] = true
 				}
@@ -301,7 +288,7 @@ func main() {
 	// the next line of progress.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	defer stop()
-	r := &runner{ctx: ctx, root: root, work: work, jobs: *jobs, files: map[string]*file{}}
+	r := &runner{ctx: ctx, root: root, work: work, jobs: runtime.NumCPU(), files: map[string]*file{}}
 	for _, f := range files {
 		r.files[f.path] = f
 	}
@@ -317,11 +304,7 @@ func main() {
 	for _, f := range faults {
 		holds[f.pkg] = true
 	}
-	candidates := all
-	if *own {
-		candidates = targets
-	}
-	for _, p := range candidates {
+	for _, p := range all {
 		if p.tested() && reaches(p, byPath, holds, map[*pkg]bool{}) {
 			testers = append(testers, &tester{pkg: p, seconds: map[string]float64{}})
 		}
@@ -331,7 +314,8 @@ func main() {
 
 	var tries []*fault
 	chosen := map[*pkg]int{}
-	random := rand.New(rand.NewPCG(*seed, 0))
+	// The same choice for the same faults each time.
+	random := rand.New(rand.NewPCG(1, 0))
 	random.Shuffle(len(faults), func(i, j int) { faults[i], faults[j] = faults[j], faults[i] })
 	for _, f := range faults {
 		switch {
@@ -356,7 +340,7 @@ func main() {
 			alone++
 		}
 	}
-	note("trying %d faults, %d at a time; %d of them are built by themselves", len(tries), *jobs, alone)
+	note("trying %d faults, %d at a time; %d of them are built by themselves", len(tries), r.jobs, alone)
 	byPackage := map[string]*tester{}
 	for _, t := range testers {
 		byPackage[t.pkg.ImportPath] = t
@@ -1158,11 +1142,13 @@ func (r *runner) run(worker int, f *fault, t *tester, names []string) string {
 func (r *runner) alone(f *fault, t *tester) string {
 	r.slow.Do(func() {
 		// The faults that are built by themselves get a build cache of their
-		// own, beside the builder's so that both are on one file system:
-		// every such fault adds the packages it rebuilt to the cache.
+		// own: every such fault adds the packages it rebuilt to the cache.
+		// It is in /var/tmp, which is on the file system of the builder's
+		// cache, as its links need, and which the builder empties when a run
+		// was killed (builder-setup.sh).
 		r.main = goOutput("env", "GOCACHE")
 		var err error
-		if r.cache, err = os.MkdirTemp(filepath.Dir(r.main), "go-build-mutator-"); err != nil {
+		if r.cache, err = os.MkdirTemp("/var/tmp", "mutator-cache-"); err != nil {
 			fail("%v", err)
 		}
 		made = append(made, r.cache)

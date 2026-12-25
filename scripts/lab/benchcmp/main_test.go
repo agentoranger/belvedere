@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -35,7 +34,7 @@ func output(n int, scale float64, extra string) string {
 }
 
 // compareTexts writes two files and runs the command on them.
-func compareTexts(t *testing.T, base, candidate string, args ...string) (int, string) {
+func compareTexts(t *testing.T, base, candidate string) (int, string) {
 	t.Helper()
 	dir := t.TempDir()
 	files := []string{filepath.Join(dir, "base.txt"), filepath.Join(dir, "candidate.txt")}
@@ -48,7 +47,7 @@ func compareTexts(t *testing.T, base, candidate string, args ...string) (int, st
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	status := run(append(args, files...), &stdout, &stderr)
+	status := run(files, &stdout, &stderr)
 	return status, stdout.String() + stderr.String()
 }
 
@@ -73,16 +72,12 @@ func TestFaster(t *testing.T) {
 
 func TestSlower(t *testing.T) {
 	t.Parallel()
-	status, out := compareTexts(t, output(10, 1, ""), output(10, 1.2, ""), "-json")
-	if status != exitRegression {
-		t.Fatalf("status %d, output:\n%s", status, out)
-	}
-	var r report
-	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		t.Fatal(err)
+	base, candidate := output(10, 1, ""), output(10, 1.2, "")
+	if status, out := compareTexts(t, base, candidate); status != exitRegression || !strings.Contains(out, "\n2 regressions over 5% at p < 0.05\n") {
+		t.Errorf("status %d, output:\n%s", status, out)
 	}
 	found := false
-	for _, c := range r.Comparisons {
+	for _, c := range compare(parse(strings.NewReader(base), "base"), parse(strings.NewReader(candidate), "candidate")) {
 		if c.Bench == "BenchmarkKiosk/a_check-in" && c.Metric == "ns/op" {
 			found = true
 			if c.Verdict != verdictRegression || c.BaseN != 10 || c.CandN != 10 || math.Abs(c.Change-20) > 0.5 || c.P >= 0.05 {
@@ -93,8 +88,8 @@ func TestSlower(t *testing.T) {
 			t.Errorf("the allocations did not change, and read %+v", c)
 		}
 	}
-	if !found || r.Exit != exitRegression || r.Regressions != 2 {
-		t.Errorf("%+v", r)
+	if !found {
+		t.Error("the check-in is not among the comparisons")
 	}
 }
 
@@ -105,8 +100,8 @@ func TestThresholdAndEvidence(t *testing.T) {
 	if status, out := compareTexts(t, output(10, 1, ""), output(10, 1.04, "")); status != exitSame {
 		t.Errorf("a change of 4%% under the threshold of 5%%: status %d\n%s", status, out)
 	}
-	if status, out := compareTexts(t, output(10, 1, ""), output(10, 1.04, ""), "-threshold", "2"); status != exitRegression {
-		t.Errorf("a change of 4%% over the threshold of 2%%: status %d\n%s", status, out)
+	if status, out := compareTexts(t, output(10, 1, ""), output(10, 1.06, "")); status != exitRegression {
+		t.Errorf("a change of 6%% over the threshold of 5%%: status %d\n%s", status, out)
 	}
 	status, out := compareTexts(t, output(2, 1, ""), output(2, 2, ""))
 	if status != exitSame || !strings.Contains(out, verdictInsufficient) {
@@ -168,9 +163,6 @@ func TestMissing(t *testing.T) {
 	status, out := compareTexts(t, output(10, 1, ""), extra)
 	if status != exitSame || !strings.Contains(out, verdictMissingBase) || !strings.Contains(out, verdictMissingCand) {
 		t.Errorf("a renamed benchmark: status %d\n%s", status, out)
-	}
-	if status, out := compareTexts(t, output(10, 1, ""), output(10, 1, ""), "-min", "0"); status != exitUnusable {
-		t.Errorf("a bad flag: status %d\n%s", status, out)
 	}
 }
 
