@@ -2,6 +2,25 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.29.0 (2026-12-24)
+
+**Every published security advisory that names a part of a kiosk is now listed and assessed in public, and the Updates page shows which versions a kiosk runs.** One advisory affects a kiosk today, and it needs a step in your firewall. The update adds no migration.
+
+### To do
+
+- **Firewall:** Let only the networks of the tablets and the staff reach the kiosk's HTTPS port. A flaw in Caddy, the kiosk's web server (CVE-2026-97044), lets anyone who reaches that port keep the processor busy, which slows the kiosk down. No data is exposed. This release does not fix it: the fix comes with Caddy's next release, which a kiosk installs by itself once Alpine has it.
+
+### Added
+
+- **Updates:** Components, a folded card at the end of the page, lists the versions of Alpine, Caddy and Go, of every module in the kiosk's service, and the SHA-256 checksum of its build. It links to the list of known advisories.
+- **Advisories:** [SECURITY.md](https://github.com/agentoranger/belvedere/blob/main/SECURITY.md) lists each advisory for the service, Caddy and the Alpine packages, with the reason it does or does not affect a kiosk. It also says how to report a flaw privately.
+- **Release page:** From this release on, each page has the advisories known on the day of the release, and a file in the CycloneDX format that lists every part.
+
+### Changed
+
+- **SQLite:** The C library under the database module is updated to its newest version, 1.83.5.
+- **Development:** Advisories hold no release back. A release stops unless GitHub protects the main branch and the release tags from being overwritten.
+
 ## v0.28.6 (2026-12-24)
 
 **The staff pages call the text a guest accepts the Agreement, where they said NDA.** The update adds no migration.
