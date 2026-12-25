@@ -132,7 +132,6 @@ func acmeBox(t *testing.T) (*box, *testCA) {
 	}
 	b.paths.ACME, b.paths.ACMEHome, b.paths.ACMEUser = filepath.Join(folder, "etc", "acme"), filepath.Join(folder, "acme"), group.Name
 	b.paths.Lego, b.paths.Binary = filepath.Join(folder, "bin", "lego"), "/usr/local/bin/visitor"
-	b.paths.Webroot = filepath.Join(folder, "acme-http")
 	ca := newCA(t, "Test Intermediate")
 	b.write(filepath.Join(b.paths.ACME, acmeConf), "# The lab's CA\n"+
 		"DIRECTORY=https://ca.example.net/dir\nSTAGING=https://ca.example.net/staging\nROOTS=roots.pem\nRESOLVERS=192.0.2.53:53\n")
@@ -201,7 +200,7 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 	}
 	ran := b.run(noon.Add(time.Minute))
 	for _, want := range []string{"apk add --quiet lego", b.paths.Lego + " dnshelp\n", b.paths.Lego + " dnshelp --code dnsupdate",
-		"chown " + b.paths.ACMEUser + ":" + b.paths.ACMEUser + " " + b.paths.Webroot,
+		"chown " + b.paths.ACMEUser + ":" + b.paths.ACMEUser + " " + b.paths.ACMEHome,
 		"chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, tsigKey),
 		"chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, updateEnv),
 		startedRun + b.paths.ACMEUser + " -c exec /usr/local/bin/visitor acme"} {
@@ -216,7 +215,7 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 	}
 	j := b.job()
 	if j.Mode != acme.ModeTest || j.Directory != "https://ca.example.net/staging" || j.Name != acmeName || j.Method != "" ||
-		j.Provider != "" || j.Credentials != filepath.Join(b.paths.ACME, updateEnv) || j.Webroot != "" || j.Binding != "" ||
+		j.Provider != "" || j.Credentials != filepath.Join(b.paths.ACME, updateEnv) || j.Binding != "" ||
 		strings.Contains(b.read(filepath.Join(b.paths.Web, filepath.Base(acme.JobFile))), "c2VjcmV0") {
 		t.Errorf("the test's job %+v", j)
 	}
@@ -811,10 +810,8 @@ func TestACMEFolderIsMadeWholeOrNotAtAll(t *testing.T) {
 	}
 	b.rooted = false
 	b.run(noon.Add(time.Minute))
-	for _, folder := range []string{b.paths.ACMEHome, b.paths.Webroot} {
-		if _, err := os.Stat(folder); err != nil {
-			t.Errorf("the folder after the next run: %v", err)
-		}
+	if _, err := os.Stat(b.paths.ACMEHome); err != nil {
+		t.Errorf("the folder after the next run: %v", err)
 	}
 }
 
@@ -989,12 +986,12 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 
 	b.secret(bindingFile, "KID=kid\nHMAC=aG1hYw\n")
 	if ran, ready := step(system.ACME{Method: system.MethodHTTP}); ready != "" || !strings.Contains(ran, startedRun) ||
-		b.job().Webroot != b.paths.Webroot || b.job().Credentials != "" || b.job().Binding != filepath.Join(b.paths.ACME, bindingFile) ||
+		b.job().Method != system.MethodHTTP || b.job().Credentials != "" || b.job().Binding != filepath.Join(b.paths.ACME, bindingFile) ||
 		!b.desk.Status().ACME.Binding {
 		t.Errorf("HTTP-01: %q, %q, %+v", ran, ready, b.job())
 	}
 	if ran, ready := step(system.ACME{Method: system.MethodPersist}); ready != "" || !strings.Contains(ran, startedRun) ||
-		b.job().Method != system.MethodPersist || b.job().Credentials != "" || b.job().Webroot != "" {
+		b.job().Method != system.MethodPersist || b.job().Credentials != "" {
 		t.Errorf("DNS-PERSIST-01: %q, %q, %+v", ran, ready, b.job())
 	}
 	web := b.desk.Request().Web

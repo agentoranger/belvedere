@@ -417,10 +417,10 @@ func running(p Paths) bool {
 	return acme.Running(home)
 }
 
-// client makes sure the ACME user, its home and the HTTP-01 challenge folder
-// exist, and that the client is installed in a version this release knows.
-// Each is done only when missing, and the client is asked again only when
-// its program changed, so a minute in which all is in place runs no program.
+// client makes sure the ACME user and its home exist, and that the client is
+// installed in a version this release knows. Each is done only when missing,
+// and the client is asked again only when its program changed, so a minute in
+// which all is in place runs no program.
 func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	if _, err := os.Stat(p.ACMEHome); err != nil {
 		if _, err := tools.Run(ctx, "id", "-u", p.ACMEUser); err != nil {
@@ -435,12 +435,8 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 			}
 		}
 	}
-	// The ACME user writes challenge files to the second and Caddy serves
-	// them, outside the home, which nobody else may enter.
-	for path, mode := range map[string]os.FileMode{p.ACMEHome: 0o700, p.Webroot: 0o755} {
-		if err := owned(ctx, tools, path, mode, p.ACMEUser); err != nil {
-			return "Failed to create " + path + ": " + reason(err)
-		}
+	if err := owned(ctx, tools, p.ACMEHome, p.ACMEUser); err != nil {
+		return "Failed to create " + p.ACMEHome + ": " + reason(err)
 	}
 	stamp := stampOf(p.Lego)
 	if stamp != "" && stamp == k.Program && k.Client != "" {
@@ -470,14 +466,15 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	return ""
 }
 
-// owned makes a folder of the user's if it is missing. It gets its name last,
-// so a run stopped halfway leaves none that the user cannot write to.
-func owned(ctx context.Context, tools toolset, path string, mode os.FileMode, user string) error {
+// owned makes a folder that only the user may enter if it is missing. It gets
+// its name last, so a run stopped halfway leaves none that the user cannot
+// write to.
+func owned(ctx context.Context, tools toolset, path, user string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
 	fresh := path + ".new"
-	if err := os.MkdirAll(fresh, mode); err != nil {
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
 		return err
 	}
 	if _, err := tools.Run(ctx, "chown", user+":"+user, fresh); err != nil {
@@ -509,8 +506,6 @@ func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Req
 	}
 	if code := a.DNSProvider(); code != "" {
 		job.Credentials = filepath.Join(p.ACME, code+providerFile)
-	} else if a.Method == system.MethodHTTP {
-		job.Webroot = p.Webroot
 	}
 	text, err := json.MarshalIndent(job, "", "\t")
 	if err == nil {

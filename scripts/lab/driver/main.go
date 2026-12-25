@@ -1001,7 +1001,7 @@ func letsEncrypt(admin *browser, kiosk string) {
 	conn.Close()
 	want(slices.Equal(leaf.DNSNames, []string{acmeName}), "the served certificate names %v, want only %s", leaf.DNSNames, acmeName)
 
-	// HTTP-01: the CA fetches the challenge file from Caddy at port 80.
+	// HTTP-01: the CA asks at port 80, and Caddy passes that on to the client.
 	form.Set("do", "test")
 	form.Set("method", "http")
 	admin.post("/admin/certificate/acme", form).shows("testing HTTP-01 validation", http.StatusOK)

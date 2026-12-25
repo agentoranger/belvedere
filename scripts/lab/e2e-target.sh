@@ -43,8 +43,7 @@ mkdir -p /etc/pebble /var/bind/dyn
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj /CN=pebble \
   -addext "subjectAltName=IP:$address" -keyout /etc/pebble/key.pem -out /etc/pebble/cert.pem 2>/dev/null
 # External account binding is required, as some CAs demand; the kiosk's
-# root gets the KID and MAC key in eab.key. HTTP-01 is validated at port 80,
-# where Caddy serves the challenge files.
+# root gets the KID and MAC key in eab.key. HTTP-01 is validated at port 80.
 hmac=$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')
 printf 'KID=kiosk-lab\nHMAC=%s\n' "$hmac" >/etc/pebble/eab.key
 chmod 600 /etc/pebble/eab.key
@@ -94,8 +93,9 @@ $TTL 60
 EOF2
 chown -R named:named /var/bind/dyn
 rc-service --quiet named restart
-# No built-in validation delays or deliberate nonce rejections.
-PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 setsid pebble -config /etc/pebble/config.json -dnsserver 127.0.0.1:53 \
+# No built-in validation delays or deliberate nonce rejections, and no order
+# that passes by the validation of the one before.
+PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 PEBBLE_AUTHZREUSE=0 setsid pebble -config /etc/pebble/config.json -dnsserver 127.0.0.1:53 \
   >/var/log/pebble.log 2>&1 </dev/null &
 for _ in $(seq 20); do
   curl --silent --insecure --max-time 2 https://127.0.0.1:15000/roots/0 >/etc/pebble/root.pem && break

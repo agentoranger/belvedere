@@ -50,11 +50,12 @@ https:// {
 }
 
 http:// {
-	# HTTP-01 validation of certificates from Let's Encrypt. Every other
-	# request is redirected to HTTPS.
+	# HTTP-01 validation of certificates from Let's Encrypt, which the ACME
+	# client answers itself while it orders one; at any other time nothing
+	# listens there and the path answers 502. Every other request is
+	# redirected to HTTPS.
 	handle /.well-known/acme-challenge/* {
-		root * /var/lib/visitor-acme-http
-		file_server
+		reverse_proxy 127.0.0.1:81
 	}
 	handle {
 		redir https://{host}{uri} permanent

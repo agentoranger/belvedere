@@ -101,9 +101,9 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 	}
 	if text := Defaults().Web.Caddyfile(); strings.Contains(text, "ciphers") || strings.Contains(text, "@stranger") || strings.Contains(text, "tls1.2") ||
 		strings.Contains(text, "timeouts") || !strings.Contains(text, "\thandle {\n\t\tredir https://{host}{uri} permanent\n\t}\n}") ||
-		!strings.Contains(text, "handle /.well-known/acme-challenge/* {\n\t\troot * "+Webroot+"\n\t\tfile_server\n\t}") {
+		!strings.Contains(text, "handle /.well-known/acme-challenge/* {\n\t\treverse_proxy "+Challenges+"\n\t}") {
 		t.Errorf("the Caddyfile generated from the defaults contains \"ciphers\", \"@stranger\", \"tls1.2\" or \"timeouts\", "+
-			"or port 80 neither serves challenge files nor redirects the rest:\n%s", text)
+			"or port 80 neither passes challenges on nor redirects the rest:\n%s", text)
 	}
 	// Each timeout is written by itself, and port 80 off leaves no site for it.
 	for want, w := range map[string]Web{

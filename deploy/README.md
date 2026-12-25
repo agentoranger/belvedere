@@ -65,8 +65,7 @@ The schedule is read in the container's time zone, shown beside the start time o
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The only folder that needs to be preserved. |
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, the file `pending` while a release is being verified, and the root job's responses to the pages |
 | `/var/lib/visitor-acme/` | The home of the user `visitor-acme`, only where certificates from Let's Encrypt were turned on: the ACME account, the certificates of tests (`staging/`) and orders (`production/`), and the last run's result |
-| `/var/lib/visitor-acme-http/` | The HTTP-01 challenge files that the ACME client writes during an order and Caddy serves at port 80, only where certificates from Let's Encrypt were turned on |
-| `/var/log/` | `visitor/visitor.log`: the service log in JSON lines, written by the supervisor and not writable by the service. `visitor-update.log`: the output of every update run. `caddy/caddy.log`: Caddy's own log, which holds no request, not even one that failed |
+| `/var/log/` | `visitor/visitor.log`: the service log in JSON lines, written by the supervisor and not writable by the service. `visitor-update.log`: the output of every update run. Both are rotated daily after 02:00 to a file named for that day, such as `visitor.log-20261225`, which therefore holds mostly the lines of the day before and is compressed a day later. `caddy/caddy.log`: Caddy's own log, which holds no request, not even one that failed or was cut off |
 
 ## The kiosk does not answer
 
@@ -147,7 +146,7 @@ A kiosk whose hostname is in a public DNS domain can get its certificate from Le
 | Method | How the CA checks the name | Needs |
 | --- | --- | --- |
 | DNS (DNS-01), the default | A TXT record that the kiosk writes for each order, through a DNS provider | The provider's credentials, written by root. The kiosk makes outbound connections only. |
-| HTTP (HTTP-01) | A file the CA fetches from the kiosk at port 80 | The hostname's address record pointing at the kiosk, and port 80 open on the Web Server page and reachable from the internet. |
+| HTTP (HTTP-01) | A response the CA requests from the kiosk at port 80 | The hostname's address record pointing at the kiosk, and port 80 open on the Web Server page and reachable from the internet. |
 | Persistent DNS record (DNS-PERSIST-01), preview | One TXT record, published once, that names the kiosk's account with the CA | Nothing in the container. A draft standard: Let's Encrypt offers it in its staging environment only, so an order fails until it is offered in production. |
 
 TLS-ALPN-01 is not offered: Caddy holds port 443.
@@ -201,7 +200,7 @@ The page lists every DNS provider that lego supports, each with its own variable
 
 ### HTTP-01
 
-Point the hostname's A or AAAA record at the address where the kiosk's port 80 is reached from the internet, and keep port 80 on the Web Server page at its default, which redirects to HTTPS. Caddy serves the CA's challenge files from `/var/lib/visitor-acme-http/` and redirects every other request. Nothing is written in the container.
+Point the hostname's A or AAAA record at the address where the kiosk's port 80 is reached from the internet, and keep port 80 on the Web Server page at its default, which redirects to HTTPS. Caddy passes the CA's request to the ACME client, which answers it while it orders, and redirects every other request. Nothing else is needed.
 
 ### DNS-PERSIST-01 (preview)
 

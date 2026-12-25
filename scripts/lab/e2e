@@ -280,11 +280,12 @@ find / -xdev -user visitor-build ! -path /var/lib/visitor-build ! -path /var/lib
   ! -path '/var/lib/visitor-build/mod/*' | sed 's/^/the build user left a file behind: /'
 find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
 find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
-# The ACME client's user exists only on a kiosk that uses it, and owns only its
-# home and the folder of HTTP-01 challenge files.
-find / -xdev -user visitor-acme ! -path /var/lib/visitor-acme ! -path '/var/lib/visitor-acme/*' \
-  ! -path /var/lib/visitor-acme-http ! -path '/var/lib/visitor-acme-http/*' 2>/dev/null |
+# The ACME client's user exists only on a kiosk that uses it.
+find / -xdev -user visitor-acme ! -path /var/lib/visitor-acme ! -path '/var/lib/visitor-acme/*' 2>/dev/null |
   sed 's/^/the ACME user owns a file outside its home: /'
+# Whoever listens there during an order answers the CA in the client's place.
+su -s /bin/sh visitor -c 'timeout 1 nc -l -s 127.0.0.1 -p 81' 2>&1 | grep -q 'Permission denied' ||
+  echo 'the service user may listen on the port where the ACME client answers'
 for user in visitor visitor-build caddy $(getent passwd visitor-acme | cut -d: -f1); do
   [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "the user $user has a login shell"
   case $(grep "^$user:" /etc/shadow | cut -d: -f2) in
@@ -821,6 +822,8 @@ story_web() {
   # and the lab's exists only in its BIND.
   in_kiosk "grep -q ' ns.example.net\$' /etc/hosts || printf '%s ns.example.net\n' $target >>/etc/hosts"
   play acme
+  lab_ssh "$target" "grep -q 'validate w/ HTTP: http://kiosk.example.net:80/' /var/log/pebble.log" ||
+    fail 'the HTTP-01 test passed although the lab CA requested no challenge at port 80'
   for secret in tsig.key eab.key dnsupdate.env; do
     in_kiosk "su -s /bin/sh visitor -c 'cat /etc/visitor/acme/$secret' >/dev/null 2>&1" &&
       fail "the service user can read /etc/visitor/acme/$secret"
@@ -832,8 +835,7 @@ story_web() {
   # shellcheck disable=SC2016
   in_kiosk 'for secret in "$(sed -n "s/.*secret \"\(.*\)\".*/\1/p" /etc/visitor/acme/tsig.key)" \
       "$(sed -n "s/^HMAC=//p" /etc/visitor/acme/eab.key)"; do
-      grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /var/lib/visitor-acme-http \
-        /etc/visitor/web 2>/dev/null
+      grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /etc/visitor/web 2>/dev/null
     done | grep .' &&
     fail 'the TSIG key or the account binding is in a log, the service data, the root job report, the ACME user home or the job file'
 

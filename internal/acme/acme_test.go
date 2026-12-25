@@ -249,7 +249,7 @@ func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 		env                    []string
 	}{
 		{"HTTP-01", system.MethodHTTP, "", []string{"Hostname", "Credentials", "Address", "CAA", "Certificate authority", "Order"},
-			"--http --http.webroot /var/lib/visitor-acme-http --email it@example.net",
+			"--http --http.address 127.0.0.1:81 --email it@example.net",
 			[]string{"LEGO_EAB=true", "LEGO_EAB_HMAC=c2VjcmV0", "LEGO_EAB_KID=kid-1"}},
 		{"a provider's API", "", "cloudflare", []string{"Hostname", "Credentials", "CAA", "Certificate authority", "Order"},
 			"--dns cloudflare --dns.resolvers 192.0.2.53:53 --email it@example.net",
@@ -264,9 +264,6 @@ func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 		if c.provider != "" {
 			j.Credentials = filepath.Join(t.TempDir(), "cloudflare.env")
 			write(t, j.Credentials, "CF_DNS_API_TOKEN=token\n")
-		}
-		if c.method == system.MethodHTTP {
-			j.Webroot = "/var/lib/visitor-acme-http"
 		}
 		// CAA allows the CA for this method only.
 		dns.caa = []dnsq.CAARecord{{Tag: "issue", Value: "letsencrypt.org; validationmethods=" + j.choices().Challenge()}}

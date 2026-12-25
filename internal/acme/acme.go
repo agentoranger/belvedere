@@ -1,9 +1,10 @@
 // Package acme is `visitor acme`, which the root job starts detached
 // as the user visitor-acme to order a certificate from Let's Encrypt. It
 // checks what the method needs, then runs lego for DNS-01 (a DNS
-// provider), HTTP-01 (a file Caddy serves on port 80) or DNS-PERSIST-01 (a
-// record an Administrator publishes once). It installs nothing: the root
-// job checks and installs lego's certificate (internal/apply).
+// provider), HTTP-01 (an answer of lego's own that Caddy passes on from
+// port 80) or DNS-PERSIST-01 (a record an Administrator publishes once). It
+// installs nothing: the root job checks and installs lego's certificate
+// (internal/apply).
 //
 // The run holds a lock so the root job never starts a second one. Nothing
 // it writes holds a credential, key or challenge value: the provider's
@@ -81,11 +82,9 @@ type Job struct {
 	Trust     string `json:"trust,omitempty"`
 	// Credentials (the DNS provider's variables) and Binding (the external
 	// account binding) are root's files, readable by the ACME user.
-	Credentials string `json:"credentials,omitempty"`
-	Binding     string `json:"binding,omitempty"`
-	// Webroot is the folder Caddy serves challenge files from, for HTTP-01.
-	Webroot   string   `json:"webroot,omitempty"`
-	Resolvers []string `json:"resolvers,omitempty"`
+	Credentials string   `json:"credentials,omitempty"`
+	Binding     string   `json:"binding,omitempty"`
+	Resolvers   []string `json:"resolvers,omitempty"`
 	// Issuer is the CA's domain as CAA records name it, or empty to skip
 	// the CAA check for a CA that has none.
 	Issuer string `json:"issuer,omitempty"`
@@ -368,7 +367,7 @@ func (j Job) args() []string {
 	resolvers := ""
 	switch a := j.choices(); a.Method {
 	case system.MethodHTTP:
-		args = append(args, "--http", "--http.webroot", j.Webroot)
+		args = append(args, "--http", "--http.address", system.Challenges)
 	case system.MethodPersist:
 		args, resolvers = append(args, "--dns-persist"), "--dns-persist.resolvers"
 	default:
