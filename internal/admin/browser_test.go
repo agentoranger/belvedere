@@ -10,6 +10,7 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -732,11 +733,21 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	session := f.signIn()
 	_, hosts := crowd(f)
 	// down makes the next POST get the web server's answer while the
-	// service is down.
-	var down atomic.Bool
+	// service is down; late holds back the answer to the next POST, which the
+	// service has carried out by then.
+	var down, late atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && down.CompareAndSwap(true, false) {
 			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
+		if r.Method == http.MethodPost && late.CompareAndSwap(true, false) {
+			answer := httptest.NewRecorder()
+			f.handler.ServeHTTP(answer, r)
+			time.Sleep(300 * time.Millisecond)
+			maps.Copy(w.Header(), answer.Header())
+			w.WriteHeader(answer.Code)
+			_, _ = w.Write(answer.Body.Bytes())
 			return
 		}
 		f.handler.ServeHTTP(w, r)
@@ -800,6 +811,36 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	}
 	tick(hosts[50], false)
 	check("after a box of one row was ticked", hosts)
+
+	// Two rows changed at once, the answer to the first being late: the page
+	// ends with both, and asks before it is left while the second one waits.
+	// shown counts the answers once the page shows them.
+	b.Do(`(() => {
+		const real = window.fetch;
+		window.shown = 0;
+		window.fetch = async (...request) => {
+			const answer = await real(...request);
+			const text = answer.text.bind(answer);
+			answer.text = () => text().finally(() => setTimeout(() => window.shown++));
+			return answer;
+		};
+	})()`)
+	late.Store(true)
+	for _, host := range hosts[30:32] {
+		b.Do(`(() => { window.box = document.querySelector('#sites-` + strconv.FormatInt(host.ID, 10) + ` input:not(:checked)'); window.box.click(); })()`)
+	}
+	leaving := `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`
+	if asks := b.Do(leaving); asks != true {
+		t.Error("the page can be left without a question while a change waits for the answer to the one before it")
+	}
+	b.Wait("the answers to two rows changed at once", `window.shown === 2 && !document.querySelector('form[aria-busy]')`, patience)
+	check("after two rows were changed at once", hosts)
+	if still := b.Do(`window.box.isConnected && window.kept === true`); still != true {
+		t.Error("the answer to one row's change replaced the row whose change was still waiting, or the page was reloaded")
+	}
+	if asks := b.Do(leaving); asks != false {
+		t.Error("the page asks before it is left although every change has been answered")
+	}
 
 	// A search lists one row, whose form posts to the search's URL.
 	b.Open(server.URL + "/admin/users?q=Number007")

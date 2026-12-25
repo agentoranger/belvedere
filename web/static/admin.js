@@ -16,18 +16,21 @@ document.documentElement.classList.add('scripted');
 document.cookie = `zone=${Intl.DateTimeFormat().resolvedOptions().timeZone};path=/admin;secure`;
 
 const live = () => document.querySelectorAll('[data-live][id]');
-const read = async (answer) => new DOMParser().parseFromString(await answer.text(), 'text/html');
+const load = (address, how) => fetch(address, how).then(async (answer) =>
+  [answer, new DOMParser().parseFromString(await answer.text(), 'text/html')]);
 // A page of this release names this script. Any other answer (the web server's
 // error, a page of the next release) is for the browser to load.
 const ours = (page) => page.querySelector(`script[src="${new URL(import.meta.url).pathname}"]`);
 
 // The forms with unsubmitted input. A data-guard form is not left without
 // confirmation, by a link, closing the window, or submitting another form (the
-// script leaves that submission to the browser, which asks).
+// script leaves that submission to the browser, which asks). Nor is a page with
+// two forms busy: the second waits for its turn and is not sent yet.
 const touched = new WeakSet();
 const unsent = (but) =>
   [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
-addEventListener('beforeunload', (event) => unsent() && event.preventDefault());
+addEventListener('beforeunload', (event) =>
+  (unsent() || document.querySelectorAll('form[aria-busy]').length > 1) && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
 // A data-now form's answer is a new page, whose refusals follow() applies.
 document.addEventListener('change', ({ target }) =>
@@ -38,17 +41,16 @@ document.addEventListener('change', ({ target }) =>
 // it. It keeps its tick, so a switch back finds it as it was; a group whose
 // selected radio button is refused sends nothing, which the server reads as
 // its first choice.
-const refuse = () => document.querySelectorAll('[data-off]').forEach((input) => {
-  input.disabled = Boolean(input.form.querySelector(`${input.dataset.off}:checked`));
-});
+const refuse = () => document.querySelectorAll('[data-off]').forEach((input) =>
+  (input.disabled = Boolean(input.form.querySelector(`${input.dataset.off}:checked`))));
 
 // renew updates an element to the server's version, leaving what matches, so
 // scroll, focus and typed input survive. Matching children at both ends stay;
 // between them, equal counts are renewed one for one, else replaced. A typed-in
-// form that differs is replaced whole. What the reader opened stays open.
+// form that differs is replaced whole, and one still busy is left to its own
+// answer. What the reader opened stays open.
 function renew(old, now) {
-  if (!now) return old.remove();
-  if (old.isEqualNode(now)) return;
+  if (old.isEqualNode(now) || old.ariaBusy) return;
   if (!old.tagName || old.tagName !== now.tagName || touched.has(old)) return old.replaceWith(now);
   const kept = (key) => key === 'open' || now.hasAttribute(key);
   for (const key of old.getAttributeNames()) if (!kept(key)) old.removeAttribute(key);
@@ -93,8 +95,8 @@ function show(fresh) {
 // Live elements are polled by fetching the whole page (no route returns part
 // of one) from its own path: the address of a form that the browser submitted
 // may answer no GET. Each is renewed from a copy since renew moves nodes. One
-// missing from the response is removed; with none left, the whole page is
-// renewed.
+// missing from the response gives way to an empty text; with none left, the
+// whole page is renewed.
 let due;
 
 // follow runs whenever the page is in place: loaded, shown or polled.
@@ -109,14 +111,13 @@ async function look(mine = due) {
   // Nobody reads a hidden page, and nothing changes while a dialog is open.
   if (document.hidden || document.querySelector('dialog')?.open) return follow();
   const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
-  const response = await fetch(document.body.dataset.path, fresh10s).catch(() => null);
-  const fresh = response && (await read(response).catch(() => null));
+  const [response, fresh] = await load(document.body.dataset.path, fresh10s).catch(() => []);
   if (mine !== due) return; // a POST completed meanwhile, and its page wins
   // No response or a 5xx (a restart): poll again. Another error: stop.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or not a page of this release: the browser loads it.
   if (response.redirected || !ours(fresh)) return location.replace(response.url);
-  for (const old of live()) renew(old, fresh.getElementById(old.id)?.cloneNode(true));
+  for (const old of live()) renew(old, fresh.getElementById(old.id)?.cloneNode(true) ?? new Text());
   return live().length ? follow() : show(fresh);
 }
 
@@ -124,6 +125,11 @@ follow();
 
 // A POST form is submitted as the browser would, and the response shown in
 // place. A field's name can shadow a form property, so attributes are read.
+// Each POST waits for the answer to the one before: of two on their way at
+// once, the page rendered first could arrive last and hide what the other
+// saved.
+let turn = Promise.resolve();
+
 document.addEventListener('submit', async (event) => {
   const form = event.target;
   if (form.getAttribute('method') !== 'post' || unsent(form)) return;
@@ -136,8 +142,9 @@ document.addEventListener('submit', async (event) => {
   for (const said of document.querySelectorAll('p:has(+ .ok), p + .ok')) said.textContent = '';
   try {
     const body = form.getAttribute('enctype') ? sent : new URLSearchParams(sent);
-    const response = await fetch(form.getAttribute('action'), { method: 'post', body });
-    const fresh = await read(response);
+    const send = () => load(form.getAttribute('action'), { method: 'post', body })
+      .finally(() => form.removeAttribute('aria-busy'));
+    const [response, fresh] = await (turn = turn.then(send, send));
     if (!ours(fresh)) throw new Error('not a page of this release');
     if (response.redirected) history.replaceState(null, '', response.url);
     // The form shows the server's values, not what was typed into it.
@@ -146,7 +153,6 @@ document.addEventListener('submit', async (event) => {
     show(fresh);
   } catch {
     // Nothing to show in place: reload to show the current state.
-    form.removeAttribute('aria-busy');
     location.reload();
   }
 });
