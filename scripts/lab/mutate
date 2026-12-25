@@ -16,11 +16,15 @@ set -eu
 . "$(dirname "$0")/builder.sh"
 
 # -since COMMIT becomes the mutator's -sites FILE: the non-test Go lines the
-# working tree adds or changes since that commit.
+# working tree, its untracked files included, adds or changes since that
+# commit.
 since=
 if [ "${1:-}" = -since ]; then
   [ "$#" -ge 2 ] || die 'usage: scripts/lab/mutate [-since COMMIT] [arguments of the mutator]'
-  since=$(cd "$LAB_ROOT" && git diff --unified=0 "$2" -- cmd internal | awk '
+  # The pipe would hide a failure of git.
+  git -C "$LAB_ROOT" rev-parse --verify --quiet "$2^{commit}" >/dev/null || die "git does not know the commit $2"
+  tree=$(lab_tree) || die 'git cannot read the working tree'
+  since=$(git -C "$LAB_ROOT" diff --unified=0 "$2" "$tree" -- cmd internal | awk '
     /^\+\+\+ / { file = substr($2, 3) }
     /^@@/ && file ~ /\.go$/ && file !~ /_test\.go$/ {
       split(substr($3, 2), new, ",")
