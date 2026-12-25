@@ -198,12 +198,6 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 say "$headline"
 
-# plain: what a tool said, without the user name and password of an
-# address in it, which the service must not read.
-plain() {
-  sed 's|://[^/@ ]*@|://|g'
-}
-
 # begin WHAT: records the step, which the outcome names if the run stops.
 begin() {
   step=$1
@@ -417,8 +411,9 @@ if ! git --git-dir="$repo" rev-parse --git-dir >/dev/null 2>&1; then
   git init --quiet --bare "$repo"
 fi
 # Only root reads the copy, which can be a private repository's whole
-# source, and the address, which can contain a password. Every run closes
-# both, including those an earlier release left readable.
+# source, and the address, which can contain a password even if this run
+# refuses it. Every run closes both, including those an earlier release
+# left readable.
 chmod 0700 "$repo"
 [ ! -f /etc/visitor/repository ] || chmod 0600 /etc/visitor/repository
 # A killed fetch leaves lock files that fail every later fetch. Only this
@@ -432,16 +427,27 @@ if [ -f /etc/visitor/deploy_key ]; then
   export GIT_SSH_COMMAND
 fi
 fetched=0
-# A stalled connection times out within a minute, since the per-minute job
-# waits for this run's lock. gc.auto and maintenance.auto stop background
-# housekeeping that would outlive the run holding lock files of its own.
-said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-  -c gc.auto=0 -c maintenance.auto=false -C "$repo" fetch --no-tags "$url" \
-  'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1 9>&-) || fetched=$?
-# git names the URL, which can contain a password.
-if [ -n "$said" ]; then
-  printf '%s\n' "$said" | plain
-fi
+scheme=${url%%://*}
+authority=${url#*://}
+# Without a scheme, as in git@host:path, an address cannot hold a password.
+case ${scheme#"$url"}/${authority%%/*} in
+# git names the address in what it says, and over HTTP gives it to another
+# program on a command line that every user here can read. A user name over
+# HTTP can itself be a token.
+http/*@* | https/*@* | ?*/*:*@*)
+  note 'The repository address has credentials: use a deploy key.'
+  fetched=1
+  ;;
+*)
+  # A stalled connection times out within a minute, since the per-minute
+  # job waits for this run's lock. gc.auto and maintenance.auto stop
+  # background housekeeping that would outlive the run holding lock files
+  # of its own.
+  GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+    -c gc.auto=0 -c maintenance.auto=false -C "$repo" fetch --no-tags "$url" \
+    'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 9>&- || fetched=$?
+  ;;
+esac
 # A failed fetch stops every run but the daily start, which rebuilds from a
 # commit the copy already holds and is all that can bring back a kiosk
 # whose release does not start on its new host. It still ends as failed,
@@ -537,10 +543,11 @@ builder() {
 }
 # fetch COMMAND: runs a Go command that downloads modules, for five minutes
 # at most. What it said is shown only when it fails: its last lines,
-# without the downloads.
+# without the downloads, and without the user name and password that the
+# proxy's address can contain, which the service must not read.
 fetch() {
   builder "timeout 300 $1" >"$work/fetch" 2>&1 && return 0
-  grep -v '^go: downloading ' "$work/fetch" | plain | tail -n 5 | cut -c1-200
+  grep -v '^go: downloading ' "$work/fetch" | sed 's|://[^/@ ]*@|://|g' | tail -n 5 | cut -c1-200
   return 1
 }
 # modules: a digest of the export's go.mod, which names every module

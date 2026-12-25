@@ -949,10 +949,59 @@ story_bare() {
     fail "the bare kiosk's self-signed certificate does not list its IP address"
   root_answers || fail 'the root job wrote no result on the bare kiosk in 90 seconds'
 
-  # An address with a made-up password, naming no repository: the word can
-  # reach a file only from this address.
-  step 'a fetch that fails stops the update run, and the password in the address reaches no file of the run'
-  in_kiosk "echo http://reader:Thimblewick@$builder:8080/nothing.git >/etc/visitor/repository"
+  # The default configuration of the previous release is what its root job
+  # generated once an Administrator had saved the Web Server page.
+  step 'a web server configuration that the previous release generated is brought up to date'
+  (cd "$LAB_ROOT" && git show "$previous:deploy/caddy/Caddyfile") | in_kiosk 'cat >/etc/visitor/web/Caddyfile'
+  kiosk_until 90 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile && grep -q web/Caddyfile /etc/conf.d/caddy' ||
+    fail 'the root job did not bring the web server configuration up to date in 90 seconds'
+  kiosk_until 20 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' ||
+    fail 'the bare kiosk does not respond after its web server configuration was brought up to date'
+  # What listens on the port is reached under the challenge path alone. Its
+  # answer is cut off, and Caddy must not log the request: of a staff page,
+  # it would hold what an Administrator typed.
+  answered=$(in_kiosk "printf 'HTTP/1.0 200 OK\r\nContent-Length: 99\r\n\r\nanswer' |
+      timeout 20 nc -l -s 127.0.0.1 -p 81 >/dev/null 2>&1 &
+    curl --silent --max-time 5 --output /dev/null --write-out '%{http_code} ' http://127.0.0.1/admin/
+    curl --silent --max-time 10 --retry 3 http://127.0.0.1/.well-known/acme-challenge/Nettlecombe") || true
+  [ "$answered" = '301 answer' ] || fail "the web server does not pass the CA's request, and that alone, on to the ACME client: $answered"
+  in_kiosk 'test -s /var/log/caddy/caddy.log' || fail 'the web server log is empty or missing, so its content proves nothing'
+  in_kiosk 'grep -q Nettlecombe /var/log/caddy/caddy.log' && fail 'the web server log contains a request whose response was cut off'
+
+  # As on a full disk, after the rotation has renamed the file.
+  step 'the service continues while its log cannot be created, and then logs again'
+  in_kiosk 'sh -s' <<'EOT' || fail 'the service ended, or did not log again'
+set -e
+running=$(pgrep -x -f /usr/local/bin/visitor)
+logged() {
+  curl --fail --silent --insecure --max-time 5 --output /dev/null https://127.0.0.1/admin/login
+  sleep 0.5
+}
+mv /var/log/visitor /var/log/visitor.away
+for _ in 1 2 3; do logged; done
+mv /var/log/visitor.away /var/log/visitor
+lines=$(wc -l </var/log/visitor/visitor.log)
+for _ in $(seq 10); do logged; done
+[ "$(pgrep -x -f /usr/local/bin/visitor)" = "$running" ]
+[ "$(wc -l </var/log/visitor/visitor.log)" -gt "$lines" ]
+EOT
+
+  step 'a fetch that fails stops the update run, and an address with credentials is refused before git reads it'
+  unfetched "http://$builder:8080/nothing.git" nothing.git
+  # A made-up password: the word can reach a file only from this address.
+  unfetched "http://reader:Thimblewick@$builder:8080/nothing.git" 'The repository address has credentials: use a deploy key.'
+  in_kiosk 'grep nothing.git /var/lib/visitor-update/log' &&
+    fail 'the update run gave git the address with a password'
+  in_kiosk 'grep -l Thimblewick /var/log/visitor-update.log /var/lib/visitor-update/log /var/lib/visitor-update/status' &&
+    fail 'a file that the update run writes contains the password of the repository address'
+  in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.1\.0-' ||
+    fail 'the bare kiosk does not serve v0.1.0 after update runs that the fetch stopped'
+}
+
+# unfetched ADDRESS TEXT: an update run that follows ADDRESS stops at the
+# fetch, and its output holds TEXT.
+unfetched() {
+  in_kiosk "echo '$1' >/etc/visitor/repository"
   ended=0
   in_kiosk '/etc/periodic/daily/visitor-update --now' || ended=$?
   [ "$ended" = 1 ] || fail "the update run whose fetch failed ended with the status $ended, want 1"
@@ -961,13 +1010,7 @@ story_bare() {
     fail 'after a failed fetch the status file does not contain the alert update_failed'
   in_kiosk 'grep -qx "Failed step: Fetching the repository." /var/lib/visitor-update/status' ||
     fail 'after a failed fetch the status file does not name the fetch as the failed step'
-  in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.1\.0-' ||
-    fail 'the bare kiosk does not serve v0.1.0 after an update run that the fetch stopped'
-  in_kiosk 'grep -q "nothing\.git" /var/lib/visitor-update/log' ||
-    fail "the output of the run does not name the repository, so the password's absence proves nothing"
-  in_kiosk 'grep -l Thimblewick /var/log/visitor-update.log /var/lib/visitor-update/log /var/lib/visitor-update/status' &&
-    fail 'a file that the update run writes contains the password of the repository address'
-  return 0
+  in_kiosk "grep -qF '$2' /var/lib/visitor-update/log" || fail "the output of an update run without a fetch does not contain '$2'"
 }
 
 lab_init

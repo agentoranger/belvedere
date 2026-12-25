@@ -243,7 +243,8 @@ if [ -f "$seed/goproxy" ]; then
   put "$seed/goproxy" /etc/visitor/goproxy root:root 0600
 fi
 # The repository the kiosk follows (see the top). Only root reads the
-# file: a URL can contain a password.
+# file: a URL can contain a password, which the update run refuses and the
+# file then still holds.
 origin=$(git -C "$here" remote get-url origin 2>/dev/null) || origin=
 if [ -f "$seed/repository" ]; then
   put "$seed/repository" /etc/visitor/repository root:root 0600
