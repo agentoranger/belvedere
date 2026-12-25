@@ -46,26 +46,9 @@ lab_builder() {
 }
 
 # lab_push ADDRESS: replaces the builder's /src with the tree, sent as git
-# stores it, and runs builder-setup.sh in the same session.
-#
-# vendor/ is 97% of the tree and changes only with `go mod vendor`, so the
-# builder keeps a copy outside /src under git's name for its content, and a
-# tree with that vendor/ is sent without it. The copy is taken from a tree
-# sent in full, and has the name only once it is whole.
-#
-# The files get the builder's time (-m), because scripts/lab/go compares
-# theirs with it.
+# stores it, and runs builder-setup.sh in the same session. The files get
+# the builder's time (-m), because scripts/lab/go compares theirs with it.
 lab_push() {
-  push_kept=/var/cache/lab-vendor
-  push_unpack='rm -rf /src && mkdir /src && tar --no-same-owner -m -xf - -C /src'
-  push_setup='cd /src && sh scripts/lab/builder-setup.sh'
-  push_name=$(cd "$LAB_ROOT" && git rev-parse --verify --quiet "$LAB_TREE:vendor") || push_name=none
-  push_status=0
-  # 200 means no copy under the name; no setup command exits with 200.
-  lab_archive . ':(exclude)vendor' | lab_ssh "$1" "[ -d $push_kept/$push_name ] || exit 200
-    $push_unpack && cp -a $push_kept/$push_name /src/vendor && $push_setup" >&2 || push_status=$?
-  [ "$push_status" = 200 ] || return "$push_status"
-  lab_archive . | lab_ssh "$1" "$push_unpack && rm -rf $push_kept && mkdir -p $push_kept &&
-    { [ ! -d /src/vendor ] || { cp -a /src/vendor $push_kept/new && mv $push_kept/new $push_kept/$push_name; }; } &&
-    $push_setup" >&2
+  lab_archive . | lab_ssh "$1" 'rm -rf /src && mkdir /src && tar --no-same-owner -m -xf - -C /src &&
+    cd /src && sh scripts/lab/builder-setup.sh' >&2
 }

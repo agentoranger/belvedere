@@ -22,15 +22,16 @@ while [ -n "$left" ]; do
 done
 # A stopped test program leaves its folders behind.
 find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name 'systemd-private-*' -exec rm -rf {} +
-# Go evicts cache entries only after five days unused, too late for this
-# disk on a busy day, so a cache that crowds out a run is emptied.
+# Go evicts what it compiled only after five days unused, too late for this
+# disk on a busy day, and a module it downloaded never, so caches that crowd
+# out a run are emptied.
 free() {
   df -Pm /root | awk 'NR == 2 { print $4 }'
 }
 room=2048
 if [ "$(free)" -lt "$room" ] && command -v go >/dev/null 2>&1; then
-  echo "builder: $(free) MB are free, so the build cache is emptied" >&2
-  go clean -cache
+  echo "builder: $(free) MB are free, so Go's caches are emptied" >&2
+  go clean -cache -modcache
 fi
 if [ "$(free)" -lt "$room" ]; then
   echo "builder: $(free) MB are free and a run needs $room: the builder's disk holds something that is not the harness's" >&2

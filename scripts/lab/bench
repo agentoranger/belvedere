@@ -72,8 +72,7 @@ mkdir -p "$out"
 
 lab_init
 address=$(lab_builder)
-# The candidate is lab_builder's /src; the base is the revision's own files,
-# vendor/ included.
+# The candidate is lab_builder's /src; the base is the revision's own files.
 work=/var/tmp/bench
 (cd "$LAB_ROOT" && git archive "$revision") |
   lab_ssh "$address" "rm -rf $work && mkdir -p $work/base && tar --no-same-owner -xf - -C $work/base && cp -a /src $work/candidate"

@@ -66,7 +66,7 @@ The workstation needs only git, a POSIX shell, SSH and curl. All builds and test
 
 | Command | Description |
 | --- | --- |
-| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, the search for private keys and access tokens, the comparison of `vendor/` with its modules, the search for a newer release of any module, and a release build. About a minute. |
+| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, the search for private keys and access tokens, the search for a newer release of any module, and a release build. About a minute. |
 | `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot ("Lab test harness" in the design). About seven minutes. |
 | `sh scripts/lab/advisories` | Scans the service, Caddy and the Alpine Linux packages for published advisories, joins the findings with [the recorded assessments](security/assessments.json), and brings [SECURITY.md](SECURITY.md) up to date. Not part of the quality gate. About half a minute. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |

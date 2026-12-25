@@ -492,9 +492,8 @@ fi
 say "Installed: ${running:-none}"
 
 begin 'Preparing the build'
-# A clean export for visitor-build, which cannot reach the service's files,
-# without vendor/, which no build here reads. Not unpacked in a pipe, where
-# a truncated archive would look complete.
+# A clean export for visitor-build, which cannot reach the service's files.
+# Not unpacked in a pipe, where a truncated archive would look complete.
 commit=$(git -C "$repo" rev-parse --short=12 "$subject^{commit}")
 rm -rf "$work"
 install -d -o visitor-build -g visitor-build -m 0700 "$work" "$work/src" "$work/out" \
@@ -512,7 +511,7 @@ fi
 printf 'GOPROXY=%s\n' "${proxy:-https://proxy.golang.org}" >"$work/home/.config/go/env"
 chmod 0600 "$work/home/.config/go/env"
 chown -R visitor-build:visitor-build "$work"
-git -C "$repo" archive -o "$work/src.tar" "$subject" -- . ':(exclude)vendor'
+git -C "$repo" archive -o "$work/src.tar" "$subject"
 su -s /bin/sh visitor-build -c "tar -x -C $work/src -f $work/src.tar"
 rm -f "$work/src.tar"
 # The daily start builds the running release again as it is: with the

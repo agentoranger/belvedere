@@ -22,28 +22,17 @@ records=${RECORDS:-$work/records}
 mkdir -p "$records"
 started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
-# Shellcheck, the comparison of vendor/ and the search for newer modules need
-# nothing from the other steps, so they run beside them; each result is read
-# at its own step.
-
-# A kiosk on v0.27.1 or an earlier release builds from vendor/ with no
-# network, so a file changed there reaches it unseen. Made again from the
-# modules that go.sum names, the folder must come out the same.
-vendored() {
-  go mod verify >/dev/null && go mod vendor -o "$work/vendor" && diff -r vendor "$work/vendor"
-}
-vendored >"$work/vendored" 2>&1 &
-vendored=$!
+# Shellcheck and the search for newer modules need nothing from the other
+# steps, so they run beside them; each result is read at its own step.
 
 # Every module is at its newest release ("Baseline" in the design guide).
 # The update that brings them there, made on a copy of the tree, must leave
-# go.mod as it is. An update that cannot be tried fails too: then nothing
-# is known.
+# go.mod and go.sum as they are. An update that cannot be tried fails too:
+# then nothing is known.
 newest() {
-  mkdir "$work/newest" &&
-    tar -cf - --exclude=./vendor --exclude=./.git . | tar -xf - -C "$work/newest" &&
+  cp -a . "$work/newest" &&
     (cd "$work/newest" && go get -u ./... tool && go mod tidy) &&
-    diff go.mod "$work/newest/go.mod"
+    diff go.mod "$work/newest/go.mod" && diff go.sum "$work/newest/go.sum"
 }
 newest >"$work/newest.out" 2>&1 &
 newest=$!
@@ -84,17 +73,11 @@ go vet -tags browser,budget ./...
 step staticcheck
 go tool staticcheck -tags browser,budget ./...
 
-step shellcheck
-if ! wait "$shellcheck"; then
-  cat "$work/shellcheck"
-  exit 1
-fi
-
-# holding PATTERN-ARGUMENTS: lists the repository's own text files that hold
-# a match, so none in vendor/. Only grep's status 1 means no match: a search
-# that could not run must fail its step and not pass as an empty list.
+# holding PATTERN-ARGUMENTS: lists the repository's text files that hold a
+# match. Only grep's status 1 means no match: a search that could not run
+# must fail its step and not pass as an empty list.
 holding() {
-  grep -rIl --exclude-dir=vendor --exclude-dir=.git "$@" . || [ $? -eq 1 ]
+  grep -rIl --exclude-dir=.git "$@" . || [ $? -eq 1 ]
 }
 
 step 'no em or en dashes'
@@ -158,10 +141,9 @@ fi
 
 # Both waited for before the time budgets, so nothing runs beside a
 # measurement.
-step 'vendor/ against its modules'
-if ! wait "$vendored"; then
-  cat "$work/vendored"
-  echo 'vendor/ is not what go mod vendor makes from the modules in go.sum'
+step shellcheck
+if ! wait "$shellcheck"; then
+  cat "$work/shellcheck"
   exit 1
 fi
 
@@ -169,7 +151,7 @@ step 'every module at its newest release'
 if ! wait "$newest"; then
   cat "$work/newest.out"
   echo 'a module is behind its newest release, or the search for one failed; the update:'
-  echo '  sh scripts/lab/go get -u ./... tool && sh scripts/lab/go mod tidy && sh scripts/lab/go mod vendor'
+  echo '  sh scripts/lab/go get -u ./... tool && sh scripts/lab/go mod tidy'
   exit 1
 fi
 
@@ -192,7 +174,7 @@ echo "$(wc -l <"$records/budgets.txt") measurements are within their budgets"
 
 # The build of the update run, at Go's default processor level.
 step 'release build'
-CGO_ENABLED=0 go build -trimpath -mod=vendor \
+CGO_ENABLED=0 go build -trimpath \
   -ldflags '-s -w -X main.version=check -X main.commit=check' -o "$work/visitor" ./cmd/visitor
 size=$(wc -c <"$work/visitor")
 limit=$((30 * 1024 * 1024))

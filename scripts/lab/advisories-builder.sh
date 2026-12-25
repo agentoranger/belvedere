@@ -31,7 +31,7 @@ kiosk_go=$(sed -n 's/^go version \(go[0-9.]*\) .*/\1/p' "$listed")
 service() {
   export GOTOOLCHAIN="${kiosk_go:-local}"
   scan source ./cmd/visitor &
-  if CGO_ENABLED=0 go build -trimpath -mod=vendor -o "$folder/visitor" ./cmd/visitor; then
+  if CGO_ENABLED=0 go build -trimpath -o "$folder/visitor" ./cmd/visitor; then
     scan binary -mode=binary "$folder/visitor"
     (cd "$folder" && go version -m visitor) >"$folder/build.txt"
   fi

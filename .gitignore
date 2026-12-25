@@ -6,7 +6,7 @@
 *.out
 *.apk
 
-# Go (vendor/ is committed: the container builds from it)
+# Go
 go.work
 go.work.sum
 
@@ -18,9 +18,6 @@ go.work.sum
 *.sqlite-shm
 *.sqlite-wal
 /data/
-
-# The modules' own files are source, whatever their names
-!/vendor/**
 
 # Secrets and signing keys
 .env

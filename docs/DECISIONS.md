@@ -352,8 +352,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The daily start searches for no newer module.** It runs while the service is down, and its job is the release that ran: built again with the module versions it had. The module folder holds them since that build, so a host that cannot reach the proxy yet still gets its kiosk back.
 - **A module update is committed and pushed, and is no release.** Owner decision (2026-12-22). A kiosk takes a module's newer release by itself, so a release would bring it nothing; a release is for a change to Belvedere itself.
 - **`go.mod` names the Go line that Alpine ships, and the code uses it at once.** Owner decision (2026-12-22). A kiosk builds with Alpine's Go and no other, so an older line in `go.mod` would only withhold what every kiosk has.
-- **`vendor/` stays until the owner says that every installation runs a release that fetches its modules.** Owner decision (2026-12-22). The update run of v0.27.1 and earlier builds from `vendor/` alone: without it such a kiosk could build no later release, and would stay where it is for good.
-- **`vendor/` is compared with its modules in every check.** A kiosk on v0.27.1 or an earlier release builds from it with no network, so a file changed there would reach that kiosk unseen. An ignore rule for database files would leave out two data files of a module, which is why none applies inside `vendor/`.
+- **The repository holds no copy of its modules.** Owner decision (2026-12-25). Every installation fetches them, and `go.sum` names the hash each must have, so a copy would be 97 percent of the tree and one more thing to compare. A kiosk on v0.27.1 or an earlier release builds only from such a copy, so it updates through v0.29.0, the last release that has one (`deploy/README.md`).
 - **Every release has a page on GitHub, and the release script creates it.** Owner decision: whoever runs a kiosk reads what a release changed where it is published. The credential is the one git pushes with, so the workstation needs no other tool or secret.
 
 ### Backups
@@ -372,7 +371,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 
 Each direct module costs less than the code it replaces:
 
-- **`modernc.org/sqlite`:** SQLite without cgo keeps the binary static, at the cost of a large module and a large `vendor/`.
+- **`modernc.org/sqlite`:** SQLite without cgo keeps the binary static, at the cost of a large module.
 - **`github.com/coreos/go-oidc/v3` and `golang.org/x/oauth2`:** token validation must not be hand-rolled.
 - **`github.com/go-ldap/ldap/v3`:** a hand-written LDAP wire format is the greater risk.
 - **`rsc.io/qr`:** a QR encoder is not worth writing by hand, and this one has no dependencies.
@@ -393,7 +392,6 @@ Each direct module costs less than the code it replaces:
 - **A test holds each released migration to the schema it was released with.** An edited released file would leave installed kiosks with one schema and new ones with another; a new migration adds its line to `made` in `internal/store/schema_test.go`.
 - **In a browser test, a delay of 30 seconds or more runs 50 times faster and a shorter one 10 times faster.** One factor for every timer either leaves too little time to act within Undo's five seconds, or keeps the test waiting on the 30-second poll and the 60-second idle reset.
 - **The harness commands take turns, and the builder makes room before each.** They share one builder with an 8 GB disk and one `/src`, so two at once would replace each other's tree; Go removes a cache entry only after five days without use, too late for this disk.
-- **The builder keeps `vendor/`, and a harness command sends the rest of the tree.** `vendor/` is 97 percent of the tree and changes only with `go mod vendor`. The copy has git's name for its content, so a changed `vendor/` never meets the old copy.
 - **The builder takes Debian's newest packages once a day, and not at each command.** A builder that is used every day is never made again, so without this a pass would rest on the tools of the day it was made; at each command it would cost more than most commands take.
 - **The builder builds everything as a release is built, except the race detector's tests.** Go keeps what it compiles by the flags it was compiled with, so one set of flags compiles SQLite once for the whole check and for a benchmark's two sides, and the time budgets and benchmarks measure the code a kiosk runs.
 - **The harness makes its templates, and no setting names one.** A name in the settings stays at an old release until a person changes it, and the harness could not tell a file it may remove. A new builder and a new kiosk therefore start from the newest official template, and the first command after `reap --all` makes the lab from nothing.
