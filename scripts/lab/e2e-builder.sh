@@ -143,6 +143,8 @@ prepare)
     -keyout "$lab/pki/ca.key" -out "$lab/pki/ca.pem" 2>/dev/null
   certificate idp 3
   certificate ad 3
+  # What the kiosk presents to the syslog collector.
+  certificate sender 3
   certificate visitor 90
   # visitor-short is within the last fifth of its lifetime, so flagged.
   cp "$lab/pki/visitor.pem" "$lab/pki/visitor-long.pem"

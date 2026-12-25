@@ -13,19 +13,18 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
-	"github.com/agentoranger/belvedere/internal/syslogtest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // open opens auditing on a data directory that outlives the service, with
 // its own record and an empty registration.
-func open(t *testing.T, dir string) (*Service, *Forwarder) {
+func open(t *testing.T, dir string) *Service {
 	t.Helper()
 	return openAt(t, dir, nil)
 }
 
 // openAt is open with a clock of the test's.
-func openAt(t *testing.T, dir string, now func() time.Time) (*Service, *Forwarder) {
+func openAt(t *testing.T, dir string, now func() time.Time) *Service {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -37,25 +36,20 @@ func openAt(t *testing.T, dir string, now func() time.Time) (*Service, *Forwarde
 	if err != nil {
 		t.Fatal(err)
 	}
-	forward := NewForwarder("belvedere", nil)
-	s, err := Open(Options{Root: root, Forward: forward, Store: record, M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler), Now: now})
+	s, err := Open(Options{Root: root, Log: "visitor.log", Host: func() string { return "" }, Store: record, M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler), Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, forward
+	return s
 }
 
 // The page posts the CA with every save, so an expired one must not block
 // other settings.
 func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	t.Parallel()
-	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { server.Close() })
+	server := collect(t, TLS)
 	at := time.Now()
-	s, _ := openAt(t, t.TempDir(), func() time.Time { return at })
+	s := openAt(t, t.TempDir(), func() time.Time { return at })
 	secure := Syslog{Way: TLS, Host: "logs.example.com", CA: string(server.CA())}
 	if err := s.Save(t.Context(), Settings{Syslog: secure}); err != nil {
 		t.Fatal(err)
@@ -70,7 +64,7 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 		}
 	}
 	was := s.Settings()
-	err = s.Save(t.Context(), Settings{Syslog: secure})
+	err := s.Save(t.Context(), Settings{Syslog: secure})
 	if problem, is := errors.AsType[web.Problem](err); !is || !strings.HasPrefix(string(problem), "Syslog: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
 		t.Errorf("a save of syslog over TLS with an expired CA certificate: error %v, want the Problem that names the expired certificate", err)
 	}
@@ -84,20 +78,11 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	s, forward := open(t, dir)
+	s := open(t, dir)
 	if s.Fault() != nil || s.Settings() != (Settings{}) || s.Forwarding().On {
 		t.Fatalf("a new installation: settings %+v, fault %v; want empty settings, no fault and forwarding off", s.Settings(), s.Fault())
 	}
-	// Open has set the destination: with forwarding off, no line is queued.
-	if _, err := forward.Write([]byte("a line\n")); err != nil || forward.Status().Waiting != 0 {
-		t.Errorf("a line written while forwarding is off: status %+v, error %v; want no error and no queued line", forward.Status(), err)
-	}
-
-	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { server.Close() })
+	server := collect(t, TLS)
 	for name, c := range map[string]struct {
 		to   Syslog
 		want string
@@ -138,7 +123,7 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 		}
 	}
 
-	again, _ := open(t, dir)
+	again := open(t, dir)
 	if again.Fault() != nil || again.Settings() != want || !again.Forwarding().On {
 		t.Errorf("after a restart: settings %+v, fault %v; want the stored settings, no fault and forwarding on", again.Settings(), again.Fault())
 	}
@@ -152,7 +137,7 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 // is refused with the message for that limit, not as a malformed value.
 func TestSaveAcceptsSettingsUpToTheirLimits(t *testing.T) {
 	t.Parallel()
-	s, _ := open(t, t.TempDir())
+	s := open(t, t.TempDir())
 	const port = "Syslog: Port must be between 1 and 65535."
 	// A hostname in labels of 63 characters.
 	host := func(n int) string {
@@ -204,8 +189,8 @@ func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "audit", "settings.json"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		s, forward := open(t, dir)
-		if s.Fault() == nil || s.Settings() != (Settings{}) || forward.Status().On {
+		s := open(t, dir)
+		if s.Fault() == nil || s.Settings() != (Settings{}) || s.Forwarding().On {
 			t.Errorf("a settings file with %s: loaded as %+v, fault %v; want empty settings, a fault and forwarding off", name, s.Settings(), s.Fault())
 		}
 	}
@@ -214,7 +199,7 @@ func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 	}
 }
 
-// Only the clock and Away have a default.
+// Only the clock, Away and Began have a default.
 func TestOpenRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
@@ -227,7 +212,7 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	complete := Options{
-		Root: root, Forward: NewForwarder("belvedere", nil), Store: storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open),
+		Root: root, Log: "visitor.log", Host: func() string { return "" }, Store: storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open),
 		M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler),
 	}
 	bare, err := Open(complete)
@@ -238,12 +223,13 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 		t.Errorf("Watch of a service without Away: error %v, want none", err)
 	}
 	for name, drop := range map[string]func(*Options){
-		"Root":    func(o *Options) { o.Root = nil },
-		"Forward": func(o *Options) { o.Forward = nil },
-		"Store":   func(o *Options) { o.Store = nil },
-		"M365":    func(o *Options) { o.M365 = nil },
-		"Alert":   func(o *Options) { o.Alert = nil },
-		"Logger":  func(o *Options) { o.Logger = nil },
+		"Root":   func(o *Options) { o.Root = nil },
+		"Log":    func(o *Options) { o.Log = "" },
+		"Host":   func(o *Options) { o.Host = nil },
+		"Store":  func(o *Options) { o.Store = nil },
+		"M365":   func(o *Options) { o.M365 = nil },
+		"Alert":  func(o *Options) { o.Alert = nil },
+		"Logger": func(o *Options) { o.Logger = nil },
 	} {
 		o := complete
 		drop(&o)
@@ -253,8 +239,9 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 	}
 }
 
-// watcher is auditing over a forwarder whose clock and waits the test
-// controls. The data directory, record and log outlive a restart.
+// watcher is auditing over a log and a clock that the test controls. The data
+// directory, the record and the log outlive a restart. What the service
+// itself logs is kept in logs, apart from the log it forwards.
 type watcher struct {
 	t      *testing.T
 	dir    string
@@ -276,7 +263,7 @@ func watching(t *testing.T, body string) *watcher {
 // watchingOn is watching over an empty database that the caller opened.
 func watchingOn(t *testing.T, body string, db *store.Store) *watcher {
 	t.Helper()
-	w := &watcher{t: t, dir: t.TempDir(), logs: &strings.Builder{}, record: db}
+	w := &watcher{t: t, dir: t.TempDir(), logs: &strings.Builder{}, record: db, sender: prepare(t)}
 	if body != "" {
 		if err := os.Mkdir(filepath.Join(w.dir, "audit"), 0o700); err != nil {
 			t.Fatal(err)
@@ -289,15 +276,12 @@ func watchingOn(t *testing.T, body string, db *store.Store) *watcher {
 	return w
 }
 
-// open starts the service as a restart does: a new forwarder, no alert
-// raised, the clock where it was.
+// open starts the service, after stopping the one before, with no alert
+// raised.
 func (w *watcher) open() {
 	w.t.Helper()
-	was := w.sender
-	w.sender = start(w.t)
-	if was != nil {
-		was.stop()
-		w.sender.clock.add(was.clock.Now().Sub(w.sender.clock.Now()))
+	if w.audit != nil {
+		w.sender.stop()
 	}
 	root, err := os.OpenRoot(w.dir)
 	if err != nil {
@@ -309,12 +293,14 @@ func (w *watcher) open() {
 		w.t.Fatal(err)
 	}
 	w.away, w.listed = false, false
-	w.audit, err = Open(Options{Root: root, Forward: w.sender.forward, Store: w.record, M365: registration,
-		Alert: func(failing bool) { w.listed = failing }, Away: func(failing bool) { w.away = failing },
+	w.audit, err = Open(Options{Root: root, Log: w.sender.log, Host: func() string { return "visitors.example.com" }, Began: w.sender.clock.Now(),
+		Store: w.record, M365: registration, Alert: func(failing bool) { w.listed = failing }, Away: func(failing bool) { w.away = failing },
 		Logger: slog.New(slog.NewJSONHandler(w.logs, nil)), Now: w.sender.clock.Now})
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.sender.forward = w.audit.forward
+	w.sender.run(w.audit.Forward)
 }
 
 // run runs the scheduler's two jobs of auditing.
@@ -351,6 +337,218 @@ func (w *watcher) lines() int {
 	return strings.Count(w.logs.String(), "\n")
 }
 
+// The next start goes on where the last one stopped, by the place that is
+// stored at the stop and every minute. After a power cut it sends again what
+// was sent since, so nothing is missing.
+func TestForwardingGoesOnAfterARestart(t *testing.T) {
+	t.Parallel()
+	collector := collect(t, TCP)
+	w := watching(t, "")
+	file := filepath.Join(w.dir, "audit", "forwarded.json")
+	last := func(want string, lines int) {
+		t.Helper()
+		w.sender.sent(collector, lines)
+		if got := collector.Lines()[lines-1].Text; !strings.Contains(got, want) {
+			t.Errorf("line %d that the collector received: %s, want %q", lines, got, want)
+		}
+	}
+	w.save(to(collector, TCP))
+	w.sender.logger.Info("line 1")
+	last("line 1", 1)
+	w.sender.clock.add(brief)
+	w.open()
+	w.sender.logger.Info("line 2")
+	last("line 2", 2)
+
+	w.sender.settled()
+	w.run()
+	stored, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.sender.logger.Info("line 3")
+	last("line 3", 3)
+	w.sender.stop()
+	if err := os.WriteFile(file, stored, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.open()
+	last("line 3", 4)
+
+	// Turned off, forwarding keeps no place: turned on again, it begins
+	// with the next line.
+	w.save(Syslog{})
+	w.sender.logger.Info("written while forwarding is off")
+	w.open()
+	w.save(to(collector, TCP))
+	w.sender.logger.Info("line 4")
+	last("line 4", 5)
+
+	// Without a readable place, it begins with the start.
+	w.sender.stop()
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.sender.logger.Info("written before the start")
+	w.open()
+	w.sender.logger.Info("line 5")
+	last("line 5", 6)
+	if w.lines() != 1 || !strings.Contains(w.logs.String(), `"level":"ERROR","msg":"the place in the log up to which it was forwarded could not be loaded`) {
+		t.Errorf("the service's log after a start that could not read the place: %s, want one ERROR line that says so", w.logs)
+	}
+
+	w.sender.settled()
+	if err := os.RemoveAll(filepath.Dir(file)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.audit.Watch(t.Context(), w.sender.clock.Now()); err == nil || !strings.Contains(err.Error(), "store the place in the log") {
+		t.Errorf("Watch while the place cannot be stored: error %v, want the one of the failed write", err)
+	}
+	was := w.audit.Settings()
+	if err := w.audit.Save(t.Context(), Settings{}); err == nil || !strings.Contains(err.Error(), "store the settings") || w.audit.Settings() != was {
+		t.Errorf("Save while the settings cannot be stored: error %v, settings %+v; want the one of the failed write, and the settings as before", err, w.audit.Settings())
+	}
+}
+
+// Settings that cannot be read stop the forwarding, but nothing is lost: once
+// they are saved again, it goes on where it stopped. Saved as off, it is off.
+func TestForwardingGoesOnAfterUnreadSettings(t *testing.T) {
+	t.Parallel()
+	collector := collect(t, TCP)
+	w := watching(t, "")
+	w.save(to(collector, TCP))
+	halt := func() {
+		t.Helper()
+		w.sender.settled()
+		w.sender.stop()
+		if err := os.WriteFile(filepath.Join(w.dir, "audit", "settings.json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w.open()
+		w.sender.logger.Info("written while the settings cannot be read")
+		w.run()
+		// The next start finds them so too. A change of the client
+		// certificate alone turns nothing on.
+		w.open()
+		if err := w.audit.SetClient(nil); err != nil {
+			t.Fatal(err)
+		}
+		w.run()
+	}
+	w.sender.logger.Info("line 1")
+	w.sender.sent(collector, 1)
+	halt()
+	w.save(to(collector, TCP))
+	w.sender.sent(collector, 2)
+	halt()
+	w.save(Syslog{})
+	w.run()
+	w.save(to(collector, TCP))
+	w.sender.logger.Info("line 4")
+	w.sender.sent(collector, 3)
+	for i, want := range []string{"line 1", "written while the settings cannot be read", "line 4"} {
+		if got := collector.Lines()[i].Text; !strings.Contains(got, want) {
+			t.Errorf("line %d that the collector received: %s, want %q", i+1, got, want)
+		}
+	}
+}
+
+// The certificate is stored with its key in a file that only the service can
+// read, and the next connection presents it.
+func TestClientCertificateIsStoredAndPresented(t *testing.T) {
+	t.Parallel()
+	bundle, err := certs.Credential(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, _, err := bundle.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := collect(t, TLS)
+	collector.Require(chain)
+	w := watching(t, "")
+	if leaf, err := w.audit.Client(); leaf != nil || err != nil {
+		t.Errorf("the client certificate of a new installation: %v, error %v; want none", leaf, err)
+	}
+	refused := func(want string) {
+		t.Helper()
+		w.sender.backoff()
+		if fault := w.audit.Forwarding().Fault; !strings.HasPrefix(fault, want) {
+			t.Errorf("the fault with a collector that requires a certificate: %q, want %q", fault, want)
+		}
+	}
+	w.save(to(collector, TLS))
+	refused("the syslog server refused the TLS connection")
+	w.sender.logger.Info("a line")
+	if lines, since, err := w.audit.Waiting(t.Context()); lines != 1 || !since.Equal(w.sender.clock.Now()) || err != nil {
+		t.Errorf("Waiting after one line was written: %d since %v, error %v; want 1 since %v", lines, since, err, w.sender.clock.Now())
+	}
+	if err := w.audit.SetClient(bundle); err != nil {
+		t.Fatal(err)
+	}
+	w.sender.sent(collector, 1)
+	file := filepath.Join(w.dir, "audit", "client.pem")
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the certificate's file: info %v, error %v; want permissions 0600", info, err)
+	}
+	if leaf, err := w.audit.Client(); err != nil || !leaf.Equal(bundle.Leaf) {
+		t.Errorf("the stored client certificate: %v, error %v; want the one that was set", leaf, err)
+	}
+
+	for range 2 {
+		if err := w.audit.SetClient(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused("the syslog server refused the TLS connection")
+	if err := os.WriteFile(file, []byte("no certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if leaf, err := w.audit.Client(); leaf != nil || err == nil {
+		t.Errorf("the client certificate from a damaged file: %v, error %v; want an error", leaf, err)
+	}
+	w.sender.clock.add(w.sender.backoff())
+	eventually(t, "the forwarder has tried again", func() bool {
+		return strings.HasPrefix(w.audit.Forwarding().Fault, "the client certificate cannot be read: ")
+	})
+
+	// What cannot be stored or removed is reported.
+	if err := errors.Join(os.Remove(file), os.MkdirAll(filepath.Join(file, "a folder in its place"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	for what, bundle := range map[string]*certs.Bundle{"store": bundle, "remove": nil} {
+		if err := w.audit.SetClient(bundle); err == nil || !strings.HasPrefix(err.Error(), "audit: "+what+" the client certificate: ") {
+			t.Errorf("SetClient where the file cannot be written: error %v, want one that says that it failed to %s the certificate", err, what)
+		}
+	}
+}
+
+// A test message uses the saved settings, and a failure is worded for the
+// page.
+func TestTestMessageUsesTheSavedSettings(t *testing.T) {
+	t.Parallel()
+	collector := collect(t, TCP)
+	w := watching(t, "")
+	test := func(to Syslog) error {
+		t.Helper()
+		w.save(to)
+		return w.audit.Test(t.Context(), "Grace Hopper")
+	}
+	if err := test(Syslog{}); err != web.Problem("Failed to send the test message: forwarding is disabled. Select a protocol and save.") {
+		t.Errorf("a test message while forwarding is off: error %v, want the problem that it is disabled", err)
+	}
+	if err := test(nowhere); err == nil || Why(err) != "the syslog server did not respond" {
+		t.Errorf("a test message to a collector that is not there: error %v, want one that says that it did not respond", err)
+	}
+	if err := test(to(collector, TCP)); err != nil {
+		t.Errorf("a test message to a collector: error %v", err)
+	}
+	if line := collector.Await(t, "test message"); !strings.HasSuffix(line.Text, `"level":"INFO","msg":"test message","admin":"Grace Hopper"}`) {
+		t.Errorf("the collector received %s, want a line of the log's form with the Administrator's name", line.Text)
+	}
+}
+
 // The alert rises after five minutes, logged once. A restart keeps the
 // outage's start; it ends when a connection has lasted five seconds.
 func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
@@ -358,11 +556,16 @@ func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
 	collector := listen(t)
 	w := watching(t, "")
 	w.save(collector.to)
-	collector.next().Close()
-	w.sender.backoff()
+	refused := func() {
+		t.Helper()
+		collector.next().Close()
+		w.sender.backoff()
+	}
+	refused()
 	began := w.sender.clock.Now()
 	w.run()
 	w.sender.clock.add(Patience - time.Nanosecond)
+	refused()
 	w.run()
 	if w.away || w.lines() != 0 || !w.stored().IsZero() {
 		t.Errorf("just under five minutes into the outage: alert %v, stored outage %v, log %s; want no alert, nothing stored and an empty log", w.away, w.stored(), w.logs)
@@ -370,9 +573,10 @@ func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
 	w.sender.clock.add(time.Nanosecond)
 	w.run()
 	w.sender.clock.add(time.Minute)
+	refused()
 	w.run()
 	if logs := w.logs.String(); !w.away || !w.stored().Equal(began) || w.lines() != 1 || !strings.Contains(logs, `"level":"ERROR"`) ||
-		!strings.Contains(logs, "the syslog collector is not accepting lines, and lines are queued") || !strings.Contains(logs, `"syslog_error":"connection closed by the syslog server`) {
+		!strings.Contains(logs, "the syslog collector is not accepting lines, and they wait in the log") || !strings.Contains(logs, `"syslog_error":"connection closed by the syslog server`) {
 		t.Errorf("five minutes into the outage, after two runs: alert %v, stored outage %v, log %s; want the alert, the outage stored with its start, %v, and one ERROR line with the reason as syslog_error", w.away, w.stored(), logs, began)
 	}
 
@@ -409,6 +613,8 @@ func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
 		collector.next().Close()
 		w.sender.backoff()
 		w.sender.clock.add(Patience)
+		// The next attempt is due, and its connection is young.
+		collector.next()
 		w.run()
 		if !w.away || w.stored().IsZero() {
 			t.Fatalf("five minutes into an outage: alert %v, stored outage %v; want the alert, stored", w.away, w.stored())
@@ -419,17 +625,22 @@ func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
 	if !w.away {
 		t.Error("the alert was cleared by a save that did not change the syslog settings, during an outage")
 	}
+	began := w.stored()
+	if err := w.audit.SetClient(nil); err != nil {
+		t.Fatal(err)
+	}
+	collector.next()
+	if w.run(); !w.away || !w.stored().Equal(began) || w.lines() != 1 {
+		t.Errorf("after a change of the client certificate during an outage: alert %v, stored outage %v, log %s; want the alert, the outage since %v and no new line", w.away, w.stored(), w.logs, began)
+	}
 	w.save(Syslog{})
 	w.run()
 	if w.away || !w.stored().IsZero() || w.lines() != 1 {
 		t.Errorf("after forwarding was turned off during an outage: alert %v, stored outage %v, log %s; want no alert, nothing stored, and no line but the outage's", w.away, w.stored(), w.logs)
 	}
 
-	// Nothing listens at the other collector's address.
 	fail()
-	other := listen(t)
-	other.close()
-	w.save(other.to)
+	w.save(nowhere)
 	w.sender.backoff()
 	w.run()
 	if w.away || !w.stored().IsZero() || w.lines() != 2 {

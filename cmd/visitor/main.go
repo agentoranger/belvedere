@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -15,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -29,9 +27,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
-	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/kiosk"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/notify"
@@ -70,13 +68,16 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		// After the first signal, a second one ends the process immediately.
 		context.AfterFunc(ctx, stop)
-		err := service(ctx, stop, os.Stdout, os.Getenv, build, wiring{
+		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+		err := run(ctx, logger, os.Getenv, build, wiring{
 			socket:  system.Socket,
 			data:    apply.Production.Data,
 			answers: apply.Production.Answers,
+			log:     apply.Production.Log,
 			open:    store.Open,
 		})
 		if err != nil {
+			logger.Error("the service stopped", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
 	}
@@ -106,29 +107,6 @@ func surplus(words []string) bool {
 	return len(words) > 1 && !(len(words) == 2 && words[0] == "system" && words[1] == "watch")
 }
 
-// service runs the service until ctx is done. Every log line, from startup
-// to the last line naming why a run failed, goes to out and to the
-// forwarder. stopped is called as soon as the run returns, before the last
-// lines are sent.
-func service(ctx context.Context, stopped func(), out io.Writer, getenv func(string) string, build string, p wiring) error {
-	p.forward = audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
-	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(out, p.forward), nil))
-	sending, sent := context.WithCancel(context.Background())
-	left := make(chan struct{})
-	go func() {
-		p.forward.Run(sending)
-		close(left)
-	}()
-	err := run(ctx, logger, getenv, build, p)
-	stopped()
-	if err != nil {
-		logger.Error("the service stopped", slog.String("error", err.Error()))
-	}
-	sent()
-	<-left
-	return err
-}
-
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
 	fmt.Fprintln(os.Stderr, "       visitor version    the build")
@@ -138,21 +116,22 @@ func usage() {
 }
 
 // wiring is what differs between the service in production and a test of
-// it: file locations, the password work factor, the database driver (a test
-// one fails chosen statements) and the log forwarder.
+// it: file locations, the password work factor and the database driver (a
+// test one fails chosen statements).
 type wiring struct {
-	socket  string // the Unix socket Caddy connects to
-	data    string // the data directory, which contains the database
-	answers string // the folder of root's responses and the update run's result
+	socket  string      // the Unix socket Caddy connects to
+	data    string      // the data directory, which contains the database
+	answers string      // the folder of root's responses and the update run's result
+	log     logfile.Log // the file the supervisor writes the service's lines to
 	// passwords' zero value uses the full work factor.
 	passwords auth.Passwords
 	open      func(ctx context.Context, path string) (*store.Store, error)
-	forward   *audit.Forwarder
 }
 
 // run is the whole service. It returns when ctx is done and everything has
 // shut down, or immediately with the reason the service cannot start.
 func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, build string, p wiring) error {
+	began := time.Now()
 	// A stored file or value that did not load is logged and never prevents
 	// startup: what it configured stays off or at its default.
 	faulty := func(fault error, message string) {
@@ -268,19 +247,26 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	// Each forwarded line carries this installation's host name. Incomplete
 	// auditing settings forward and write nothing.
-	p.forward.Named(func() string {
-		if address := live.Get().Address; address != nil {
-			return address.Hostname()
-		}
-		name, _ := os.Hostname()
-		return name
-	})
-	auditing, err := audit.Open(audit.Options{Root: root, Forward: p.forward, Store: db, M365: registration, Logger: logger,
+	auditing, err := audit.Open(audit.Options{Root: root, Log: p.log, Began: began, Store: db, M365: registration, Logger: logger,
+		Host: func() string {
+			if address := live.Get().Address; address != nil {
+				return address.Hostname()
+			}
+			name, _ := os.Hostname()
+			return name
+		},
 		Alert: func(failing bool) { alerts.Set(web.SharePointFailed, failing) },
 		Away:  func(failing bool) { alerts.Set(web.SyslogFailed, failing) }})
 	if err != nil {
 		return err
 	}
+	// Forwarding outlasts everything started below, so that it sends their
+	// last lines too, and also why a start before this one failed.
+	forwarding, stop := context.WithCancel(context.WithoutCancel(ctx))
+	var sender sync.WaitGroup
+	sender.Go(func() { auditing.Forward(forwarding) })
+	defer sender.Wait()
+	defer stop()
 	// The alert of each destination that was on stays raised until the
 	// Auditing page is saved.
 	faulty(auditing.Fault(), "the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint")
@@ -342,6 +328,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		M365:      registration,
 		Mail:      mail,
 		Audit:     auditing,
+		Log:       p.log,
 		Told:      telling.Wake,
 		Owed:      telling.Arrived,
 		Teams:     telling.TeamsOn,

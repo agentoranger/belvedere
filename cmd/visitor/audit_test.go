@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,18 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
+
+// logged returns a logger that writes to the service's log file, as the
+// supervisor does with what the service prints.
+func logged(t *testing.T, p wiring) *slog.Logger {
+	t.Helper()
+	file, err := os.OpenFile(string(p.log), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	return slog.New(slog.NewJSONHandler(file, nil))
+}
 
 // collected starts a syslog collector and stores in dir the auditing
 // settings that forward to it.
@@ -25,41 +38,31 @@ func collected(t *testing.T, dir string) *syslogtest.Server {
 }
 
 // The collector receives every line of a run exactly as logged, from the
-// first startup line (held until the settings are read) to the shutdown
-// line, under the installation's host name.
+// first startup line, written before the settings are read, to the last one,
+// under the installation's host name.
 func TestServiceForwardsLogToCollector(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	collector := collected(t, dir)
-	logs := &safeBuilder{}
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("the service's log:\n%s", logs)
-		}
-	})
 	p := wired(dir)
 	p.answers = filepath.Join(dir, "update")
 	ctx, cancel := context.WithCancel(t.Context())
-	stopped := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- service(ctx, func() { close(stopped) }, logs, env(seed), "v1.2.3-abc1234", p) }()
+	go func() { done <- run(ctx, logged(t, p), env(seed), "v1.2.3-abc1234", p) }()
 
 	collector.Await(t, `"msg":"serving"`)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-stopped:
-	default:
-		t.Error("service returned without calling stopped")
+	log, err := os.ReadFile(string(p.log))
+	if err != nil {
+		t.Fatal(err)
 	}
-	collector.Await(t, `"msg":"shutting down"`)
-
-	wrote := strings.Split(strings.TrimRight(logs.String(), "\n"), "\n")
+	wrote := strings.Split(strings.TrimRight(string(log), "\n"), "\n")
 	got := collector.Lines()
-	if len(got) != len(wrote) {
-		t.Fatalf("the service's log has %d lines and the collector received %d", len(wrote), len(got))
+	if len(got) != len(wrote) || !strings.Contains(string(log), `"msg":"shutting down"`) {
+		t.Fatalf("the service's log has %d lines and the collector received %d, want the same number, and the shutdown among them:\n%s", len(wrote), len(got), log)
 	}
 	for i, line := range got {
 		if line.Text != wrote[i] || line.Host != "visitor.example.com" || line.App != "belvedere" {
@@ -71,25 +74,35 @@ func TestServiceForwardsLogToCollector(t *testing.T) {
 	}
 }
 
-// A failed start forwards its reason, under the host's own name while the
-// settings name no address.
-func TestServiceForwardsWhyItStopped(t *testing.T) {
+// The reason of a failed start is forwarded by the next one, under the host's
+// own name while the settings name no address.
+func TestServiceForwardsWhyTheLastStartFailed(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	collector := collected(t, dir)
-	logs := &safeBuilder{}
 	p := wired(dir)
-	p.socket = filepath.Join(dir, "missing", "visitor.sock")
-	err := service(t.Context(), func() {}, logs, env(nil), "test", p)
+	logger := logged(t, p)
+	missing := p
+	missing.socket = filepath.Join(dir, "missing", "visitor.sock")
+	err := run(t.Context(), logger, env(nil), "test", missing)
 	if err == nil || !strings.HasPrefix(err.Error(), "socket: ") {
-		t.Fatalf("service with a socket in a folder that does not exist: error %v, want the socket's error", err)
+		t.Fatalf("run with a socket in a folder that does not exist: error %v, want the socket's error", err)
 	}
+	// What main writes once run has returned.
+	logger.Error("the service stopped", slog.String("error", err.Error()))
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"level":"ERROR","msg":"the service stopped","error":"socket: `
-	if line := collector.Await(t, want); line.Host != host {
-		t.Errorf("the collector received %+v, want it under the host name %s. The service's log:\n%s", line, host, logs)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, logger, env(nil), "test", p) }()
+	if line := collector.Await(t, `"level":"ERROR","msg":"the service stopped","error":"socket: `); line.Host != host {
+		t.Errorf("the collector received %+v, want it under the host name %s", line, host)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -2,8 +2,12 @@ package admin
 
 import (
 	"context"
+	"crypto/x509"
+	"errors"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -25,7 +30,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
-		f.forward.Run(ctx)
+		f.audit.Forward(ctx)
 		close(done)
 	}()
 	t.Cleanup(func() {
@@ -58,9 +63,16 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 			t.Errorf("the Auditing page does not contain %q", want)
 		}
 	}
-	if strings.Contains(page, "Status:") || strings.Contains(page, "Not connected since") || strings.Contains(page, "Encryption is disabled") {
+	if strings.Contains(page, "Syslog Status") || strings.Contains(page, "Not connected since") || strings.Contains(page, "Not encrypted.") {
 		t.Errorf("the Auditing page shows a collector status or an encryption warning while forwarding is disabled: %s", page)
 	}
+	test := func(code int, notice string) {
+		t.Helper()
+		if w := f.request("POST", "/admin/auditing/test", session, nil); w.Code != code || !strings.Contains(w.Body.String(), notice) {
+			t.Errorf("sending a test message: status %d, want %d with %q: %s", w.Code, code, notice, w.Body)
+		}
+	}
+	test(http.StatusBadRequest, `role="alert">Failed to send the test message: forwarding is disabled. Select a protocol and save.</p>`)
 
 	// A rejected form shows the submitted values again.
 	code, body := post(url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}, "syslog_port": {"six"}})
@@ -92,25 +104,47 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"changed":"auditing"`) {
 		t.Errorf("the log of the save lacks \"changed\":\"auditing\": %s", f.logs)
 	}
-	shows("Status: Connected.")
-	if _, err := f.forward.Write([]byte(`{"time":"2026-12-11T15:00:00Z","level":"INFO","msg":"a line"}` + "\n")); err != nil {
-		t.Fatal(err)
+	// Saved again as it is, the destination keeps its connection, and the
+	// notice says nothing of it.
+	if code, body := post(form); code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) {
+		t.Errorf("saving the same destination again: status %d, want 200 and only that the settings were saved: %s", code, body)
 	}
-	server.Await(t, `"msg":"a line"`)
-
-	// The collector goes down: the page shows since when, lines queued and
-	// dropped, and the alert is a banner on every page. The line sent a
-	// moment before waits again, in front of these.
-	server.Close()
-	shows("Not connected since Dec 10, 2026, 12:00:00 PM.")
-	for range audit.Waiting + 2 {
-		if _, err := f.forward.Write([]byte("a line\n")); err != nil {
-			t.Fatal(err)
+	page = shows(`<dt>Connection</dt><dd><span class="pass">Connected</span></dd>`)
+	for _, want := range []string{"<dt>Last line sent</dt><dd>None</dd>", "<dt>Lines waiting</dt><dd>None</dd>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the Auditing page of a connection that has carried nothing lacks %q: %s", want, page)
 		}
 	}
-	page = shows("Messages dropped since the service started: 3. The local service log is complete.")
-	if !strings.Contains(page, "Queued messages: 1,000.") {
-		t.Errorf("the Auditing page of a collector that is down lacks \"Queued messages: 1,000.\": %s", page)
+	f.wrote("", `{"time":"2026-12-11T15:00:00Z","level":"INFO","msg":"a line"}`)
+	server.Await(t, `"msg":"a line"`)
+	shows("<dt>Last line sent</dt><dd>Dec 11, 2026, 10:00:00 AM</dd>")
+	test(http.StatusOK, `role="status">Successfully sent the test message. Confirm that it arrived on the syslog server.</p>`)
+	server.Await(t, `"msg":"test message","admin":"admin@example.com"`)
+
+	// The collector goes down: the page shows since when, and what waits, and
+	// the alert is a banner on every page. The line sent a moment before waits
+	// again, in front of the later ones.
+	server.Close()
+	shows("Not connected since Dec 10, 2026, 12:00:00 PM. Last error: ")
+	f.wrote("", `{"time":"2026-12-11T15:00:01Z","level":"INFO","msg":"a later line"}`, `{"time":"2026-12-11T15:00:02Z","level":"INFO","msg":"the last line"}`)
+	shows("<dt>Lines waiting</dt><dd>3, since Dec 11, 2026, 10:00:00 AM</dd>")
+	test(http.StatusBadGateway, `role="alert">Failed to send the test message: the syslog server did not respond.</p>`)
+	if logs := f.logs.String(); !strings.Contains(logs, `"auditing":"test message","syslog_error":"dial tcp `) {
+		t.Errorf("the log of a test message to a collector that is down lacks the network's error: %s", logs)
+	}
+	if !strings.Contains(page, "<h2>Syslog Status</h2>") {
+		t.Errorf("the status has no heading of its own: %s", page)
+	}
+	// A log that cannot be read is no log without a line.
+	if err := errors.Join(os.Rename(string(f.log), string(f.log)+".aside"), os.Mkdir(string(f.log), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	shows("<dt>Lines waiting</dt><dd>Unknown. The service log cannot be read.</dd>")
+	if logs := f.logs.String(); !strings.Contains(logs, `"log_error":"visitor.log: `) {
+		t.Errorf("the log lacks the reason why the lines cannot be counted: %s", logs)
+	}
+	if err := errors.Join(os.Remove(string(f.log)), os.Rename(string(f.log)+".aside", string(f.log))); err != nil {
+		t.Fatal(err)
 	}
 	f.alerts.Set(web.SyslogFailed, true)
 	page = f.request("GET", "/admin/visits", session, nil).Body.String()
@@ -122,9 +156,10 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	// empty port is the protocol's default. The name leads nowhere, and when
 	// the sender has learned that is not this test's to say: no status here.
 	code, body = post(url.Values{"syslog_way": {"udp"}, "syslog_host": {"logs.example.com"}})
-	if code != http.StatusOK || !strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="syslog_port" value=""`) ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings. Forwarding continues with the first line not sent yet.`) ||
+		!strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="syslog_port" value=""`) ||
 		f.audit.Settings().Syslog.Port != 514 || !strings.Contains(f.logs.String(), `"plain_syslog":true`) {
-		t.Errorf("enabling forwarding over UDP without a port: status %d, settings %+v, body %s; want 200, the warning \"Not encrypted.\", an empty port field, the default port 514, and \"plain_syslog\":true in the log", code, f.audit.Settings(), body)
+		t.Errorf("changing to UDP without a port: status %d, settings %+v, body %s; want 200, the status that forwarding continues, the warning \"Not encrypted.\", an empty port field, the default port 514, and \"plain_syslog\":true in the log", code, f.audit.Settings(), body)
 	}
 	// A collector that is there: UDP has no connection to report.
 	datagrams, err := syslogtest.Start("127.0.0.1:0", syslogtest.UDP)
@@ -135,13 +170,105 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	if code, body := post(url.Values{"syslog_way": {"udp"}, "syslog_host": {datagrams.Host()}, "syslog_port": {strconv.Itoa(datagrams.Port())}}); code != http.StatusOK {
 		t.Fatalf("enabling forwarding over UDP to a collector: status %d, body %s", code, body)
 	}
-	shows("Status: Sending. UDP delivery is not acknowledged.")
+	shows("<dt>Connection</dt><dd>UDP. Delivery is not acknowledged.</dd>")
 
 	// Off again: no collector status, the host name kept.
 	code, body = post(url.Values{"syslog_host": {"logs.example.com"}})
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || strings.Contains(body, "Not connected since") || strings.Contains(body, "Status:") || strings.Contains(body, "Encryption is disabled") ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || strings.Contains(body, "Not connected since") || strings.Contains(body, "Syslog Status") || strings.Contains(body, "Not encrypted.") ||
 		!strings.Contains(body, `name="syslog_host" value="logs.example.com"`) || f.audit.Forwarding().On {
 		t.Errorf("disabling forwarding: status %d, body %s; want 200, \"Successfully saved the settings.\", no collector status, the host name in the form, and forwarding off", code, body)
+	}
+}
+
+// The certificate that a collector may require is imported on the Auditing
+// page by the same form and the same checks as the web server's.
+func TestAuditingPageClientCertificate(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	const path = "/admin/auditing/certificate"
+	page := func() string {
+		t.Helper()
+		return f.request("GET", "/admin/auditing", session, nil).Body.String()
+	}
+	if body := page(); !strings.Contains(body, `<details class="card">`+"\n"+`<summary><h2>Syslog Client Certificate</h2></summary>`) || !strings.Contains(body, `action="`+path+`"`) ||
+		strings.Contains(body, "Remove certificate") || strings.Contains(body, "<dt>Subject</dt>") {
+		t.Errorf("without a client certificate, the page lacks the closed card with the form that imports one, or shows one: %s", body)
+	}
+
+	authority, sign := newAuthority(t, f.now)
+	key, _, err := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(usage x509.ExtKeyUsage) *x509.Certificate {
+		t.Helper()
+		return sign(key.Public(), "visitor.example.com", f.now.AddDate(-1, 0, 0), f.now.AddDate(0, 0, 20), usage)
+	}
+	leaf := issue(x509.ExtKeyUsageClientAuth)
+	keyPEM, err := certs.KeyPEM(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, files := range map[string][][]byte{
+		"Select the certificate files to import.":                 nil,
+		"A certificate was found, but no private key.":            {chainPEM(leaf)},
+		"The certificate is not valid for client authentication.": {chainPEM(issue(x509.ExtKeyUsageServerAuth)), keyPEM},
+		"The upload exceeds the maximum size.":                    {make([]byte, maxCertificate)},
+	} {
+		if w := f.importTo(path, session, "", files...); w.Code < 400 || w.Code >= 500 || !strings.Contains(w.Body.String(), `role="alert">`+want) {
+			t.Errorf("an import that lacks what is needed: status %d, want a refusal with %q: %s", w.Code, want, w.Body)
+		}
+	}
+	if client, err := f.audit.Client(); client != nil || err != nil {
+		t.Errorf("after rejected imports, the client certificate is %v, error %v; want none", client, err)
+	}
+
+	// An empty file among them is passed over.
+	w := f.importTo(path, session, "", chainPEM(leaf, authority), nil, keyPEM)
+	body, print := w.Body.String(), certs.Describe(leaf, nil).Fingerprint
+	for _, want := range []string{`role="status">Successfully imported the client certificate.` + "\nThe certificate expires on ", `<details class="card" open>`, "<dt>Subject</dt><dd>visitor.example.com</dd>",
+		"<dt>Issuer</dt><dd>Example Root</dd>", `<dt>Validity Period</dt><dd>Until Dec 30, 2026 &middot; <span class="due">20 days remaining</span></dd>`, print, "Remove certificate"} {
+		if w.Code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("importing a client certificate: status %d, want 200 and a page with %q: %s", w.Code, want, body)
+		}
+	}
+	if client, err := f.audit.Client(); err != nil || !client.Equal(leaf) {
+		t.Errorf("the stored client certificate is %v, error %v; want the imported one", client, err)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, `"changed":"syslog client certificate `+print+`"`) || strings.Contains(logs+body, "PRIVATE KEY") {
+		t.Errorf("the log lacks the import, or the log or the page contains the private key: %s", logs)
+	}
+
+	// A file that cannot be read is said so, and can be removed.
+	if err := os.WriteFile(filepath.Join(f.dir, "audit", "client.pem"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if body := page(); !strings.Contains(body, `<p class="problem">Failed to load the client certificate: tls: failed to find any PEM data`) || !strings.Contains(body, "Remove certificate") {
+		t.Errorf("with a damaged file of the client certificate, the page lacks the reason or the button that removes it: %s", body)
+	}
+	if w := f.request("POST", path+"/remove", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully removed the client certificate and its private key.</p>`) ||
+		strings.Contains(w.Body.String(), "Failed to load") || !strings.Contains(f.logs.String(), `"changed":"syslog client certificate removed"`) {
+		t.Errorf("removing the client certificate: status %d, want 200, the notice, no certificate and a log line: %s", w.Code, w.Body)
+	}
+
+	// One that signed itself says so. One that cannot be stored fails.
+	bundle, err := certs.Credential(f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, ownKey, err := bundle.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.importTo(path, session, "", own, ownKey); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Issuer</dt><dd>Self-signed</dd>") {
+		t.Errorf("importing a self-signed client certificate: status %d, want 200 and the issuer \"Self-signed\": %s", w.Code, w.Body)
+	}
+	if err := errors.Join(os.Remove(filepath.Join(f.dir, "audit", "client.pem")), os.MkdirAll(filepath.Join(f.dir, "audit", "client.pem", "a folder in its place"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.importTo(path, session, "", own, ownKey); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "The request could not be completed.") {
+		t.Errorf("importing a client certificate that cannot be stored: status %d, want 500 and the error page: %s", w.Code, w.Body)
 	}
 }
 
@@ -173,7 +300,7 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 			t.Errorf("the Auditing page does not contain %q", want)
 		}
 	}
-	if strings.Contains(page, "Verify List") || strings.Contains(page, "Status:") || strings.Contains(page, "No visits written since") {
+	if strings.Contains(page, "Verify List") || strings.Contains(page, "Status: ") || strings.Contains(page, "No visits written since") {
 		t.Errorf("the Auditing page shows Verify List or a list status while the SharePoint visitor log is disabled: %s", page)
 	}
 	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||

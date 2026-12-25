@@ -172,7 +172,7 @@ func TestRunWithFailingDatabase(t *testing.T) {
 		}
 	})
 	// A stop during the verification waits for nothing and reports nothing.
-	t.Run("stopped while verifying", func(t *testing.T) {
+	t.Run("stopped", func(t *testing.T) {
 		t.Parallel()
 		p, faults := faulty(t)
 		ctx, cancel := context.WithCancel(t.Context())

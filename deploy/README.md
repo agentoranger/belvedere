@@ -62,7 +62,7 @@ The schedule is read in the container's time zone, shown beside the start time o
 | `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into `current`, created once during provisioning |
 | `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key and the module proxy's address (`goproxy`) if they were provided, the web server configuration once it has been changed on a page (`web/`), and the credentials and settings for certificates from Let's Encrypt, which root writes (`acme/`) |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` |
-| `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The only folder that needs to be preserved. |
+| `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The folder to preserve, besides the service log. |
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, the file `pending` while a release is being verified, and the root job's responses to the pages |
 | `/var/lib/visitor-acme/` | The home of the user `visitor-acme`, only where certificates from Let's Encrypt were turned on: the ACME account, the certificates of tests (`staging/`) and orders (`production/`), and the last run's result |
 | `/var/log/` | `visitor/visitor.log`: the service log in JSON lines, written by the supervisor and not writable by the service. `visitor-update.log`: the output of every update run. Both are rotated daily after 02:00 to a file named for that day, such as `visitor.log-20261225`, which therefore holds mostly the lines of the day before and is compressed a day later. `caddy/caddy.log`: Caddy's own log, which holds no request, not even one that failed or was cut off |
@@ -273,7 +273,7 @@ The service starts with the file as it is. Unlike Restore on the Backups page, t
 
 ## Rebuild a kiosk
 
-The container is disposable. The only data it holds that exists nowhere else is in `/var/lib/visitor/`.
+The container is disposable. The data it holds that exists nowhere else is in `/var/lib/visitor/`, and the service log in `/var/log/visitor/`, unless a syslog server has it. A backup contains neither the service log nor the settings listed below.
 
 **From a backup.** Set up a new container as above, with the same hostname. Sign in with the new installation's initial account, change its password, and open Backups. Under Restore, select the latest `visitor-<weekday>.db` from the backup destination as the snapshot file and select Restore database. The service restarts with the restored database: the visits up to the snapshot, the sites and settings, and the user accounts with their passwords, two-factor authentication and sites. The tablets remain enrolled, and verification on the Visit Log Integrity page succeeds. Visits after the snapshot are lost. Sign in again with a restored account.
 
@@ -289,11 +289,11 @@ A snapshot holds the database and nothing else. Configure the following again. N
 | Microsoft 365 | Only if Entra ID, email through Microsoft 365, Teams notifications or the SharePoint visitor log was in use: the cloud and the two IDs, and a new certificate, uploaded to the app registration ("After a rebuild" in [docs/MICROSOFT365.md](../docs/MICROSOFT365.md)). |
 | Authentication | Require two-factor authentication, also on an installation with local accounts only. Entra ID and Active Directory, each with its groups, the suggestion group of each site, and the bind password. |
 | Notifications | The delivery method, the From address, the alert email address, the SMTP server with its password, and Teams notifications. |
-| Auditing | The syslog collector and the SharePoint visitor log. |
+| Auditing | The syslog collector, with the client certificate it may require, and the SharePoint visitor log. |
 | Web Server, Updates, Database | Every value that differed from its default. |
 | Settings | The log retention period, if it was not 90 days. |
 
-**From the old disk.** If the old disk is still readable, no data is lost. Stop the old service if it is running and copy `/var/lib/visitor/` from it (from the Proxmox host if the container does not start: `pct mount <id>` mounts its disk under `/var/lib/lxc/<id>/rootfs`). Set up the new container, then run:
+**From the old disk.** If the old disk is still readable, no data is lost. Stop the old service if it is running and copy `/var/lib/visitor/` and, to keep the service log, `/var/log/visitor/` from it (from the Proxmox host if the container does not start: `pct mount <id>` mounts its disk under `/var/lib/lxc/<id>/rootfs`). Set up the new container. To keep the service log, first set the log retention period on the new container's Settings page to that of the old kiosk, because a new container deletes files of the log that are older than 90 days. Then run:
 
 ```sh
 rc-service visitor stop
@@ -301,9 +301,11 @@ rm -rf /var/lib/visitor
 # copy the old folder to /var/lib/visitor here
 chown -R visitor:visitor /var/lib/visitor
 chmod -R go-rwx /var/lib/visitor
+# copy the files of the old log folder over those in /var/log/visitor here
+chown root:visitor /var/log/visitor/*
 rc-service visitor start
 ```
 
-The folder holds every setting configured on the pages except the certificate, which must be uploaded again.
+The first folder holds every setting configured on the pages except the certificate, which must be uploaded again. The service adds its lines to the old `visitor.log`, and a syslog server also receives the lines that the old kiosk had not sent yet.
 
 In both cases, check afterwards that `/healthz` responds with the status `ok` (`degraded` means that an alert is raised, and `alerts` names it) and that Verify on the Visit Log Integrity page reports that the visit log is intact.

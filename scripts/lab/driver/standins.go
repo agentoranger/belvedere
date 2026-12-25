@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -193,21 +194,32 @@ func follow[T any](list func() []T, each func(T)) {
 	}
 }
 
+// recorded returns every item that a stand-in recorded in a sink so far.
+func recorded[T any](sink string) []T {
+	body, _ := os.ReadFile(filepath.Join(lab, "state", sink))
+	var items []T
+	for line := range strings.Lines(string(body)) {
+		var item T
+		// The last line may not be complete yet.
+		if json.Unmarshal([]byte(line), &item) == nil {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
 // awaited waits up to two minutes for an item that a stand-in recorded in a
 // sink and that fits, and returns the first one. If none arrives, it fails
 // the run with the message said returns.
 func awaited[T any](sink string, fits func(T) bool, said func() string) T {
 	var found T
 	eventually(2*time.Minute, func() bool {
-		body, _ := os.ReadFile(filepath.Join(lab, "state", sink))
-		for line := range strings.Lines(string(body)) {
-			var item T
-			if json.Unmarshal([]byte(line), &item) == nil && fits(item) {
-				found = item
-				return true
-			}
+		items := recorded[T](sink)
+		i := slices.IndexFunc(items, fits)
+		if i >= 0 {
+			found = items[i]
 		}
-		return false
+		return i >= 0
 	}, said)
 	return found
 }
@@ -253,10 +265,12 @@ const (
 
 // collector serves the syslog stand-in over TLS on the RFC 5425 port with a
 // self-signed certificate, saves its CA for the scene that pastes it into
-// the Auditing page, and records every accepted message.
+// the Auditing page, accepts only a sender with a certificate from the lab's
+// CA, and records every accepted message.
 func collector() {
 	server, err := syslogtest.Start(":6514", syslogtest.TLS, syslogHost)
 	must(err)
+	server.Require([]byte(readFile(filepath.Join(lab, "pki", "ca.pem"))))
 	keep("syslog-ca.pem", string(server.CA()))
 	// As follow, but checking for rejected messages every round, even one
 	// in which nothing arrived.

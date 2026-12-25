@@ -54,7 +54,7 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	if f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: frontend.Templates, Now: func() time.Time { return f.now }}); err != nil || f.mail.Fault() == nil {
 		t.Fatalf("opening email over a settings file that is not JSON: error %v, fault %v; want no error and a fault", err, f.mail.Fault())
 	}
-	f.audit, err = audit.Open(audit.Options{Root: root, Forward: audit.NewForwarder("belvedere", nil), Store: f.store, M365: f.m365, Logger: slog.New(slog.DiscardHandler),
+	f.audit, err = audit.Open(audit.Options{Root: root, Log: f.log, Host: func() string { return "visitor.example.com" }, Store: f.store, M365: f.m365, Logger: slog.New(slog.DiscardHandler),
 		Alert: func(failing bool) { f.alerts.Set(web.SharePointFailed, failing) }, Away: func(failing bool) { f.alerts.Set(web.SyslogFailed, failing) }})
 	if err != nil || f.audit.Fault() == nil {
 		t.Fatalf("opening auditing over a settings file that is not JSON: error %v, fault %v; want no error and a fault", err, f.audit.Fault())
@@ -81,6 +81,10 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	// A rejected save leaves the line; a stored save removes it.
 	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), line) {
 		t.Errorf("a rejected save of the Auditing page: status %d, body %s; want 400 and the line about the stored settings", w.Code, w.Body)
+	}
+	// Forwarding did not end while its settings could not be read.
+	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tcp"}, "syslog_host": {"logs.example.com"}}); !strings.Contains(w.Body.String(), "Successfully saved the settings. Forwarding continues with the first line not sent yet.") {
+		t.Errorf("saving where the log is forwarded after its settings did not load: status %d, body %s; want the notice that forwarding continues with the first line not sent yet", w.Code, w.Body)
 	}
 	for _, path := range pages {
 		// The cloud is the one field the Microsoft 365 save needs.

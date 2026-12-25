@@ -21,9 +21,9 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/admin"
-	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/sched"
@@ -45,11 +45,10 @@ var seed = map[string]string{
 	"VISITOR_RETENTION_DAYS": "365",
 }
 
-// wired returns a test service's wiring in dir, with a quick password hash
-// and a forwarder that nothing runs.
+// wired returns a test service's wiring in dir, with a quick password hash.
 func wired(dir string) wiring {
-	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}, open: store.Open,
-		forward: audit.NewForwarder("test", nil)}
+	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, log: logfile.Log(filepath.Join(dir, "visitor.log")),
+		passwords: auth.Passwords{Rounds: 1000}, open: store.Open}
 }
 
 // safeBuilder is a log buffer that the service can write while the test
@@ -1099,6 +1098,27 @@ func (s *scheduled) run(name string, now time.Time) error {
 
 func (s *scheduled) raised(code string) bool {
 	return slices.Contains(s.alerts.List(), code)
+}
+
+// The record is verified once after each start. A verification that could not
+// be finished is an error, and the next run begins it again.
+func TestJobsVerifyTheRecordOnce(t *testing.T) {
+	t.Parallel()
+	s := newScheduled(t)
+	verify := s.jobs[0]
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if err := verify.Run(ended, time.Now()); !errors.Is(err, context.Canceled) || s.logs.String() != "" {
+		t.Errorf("a verification that was cut short: error %v, log %s; want the reason and nothing in the log", err, s.logs)
+	}
+	for range 2 {
+		if err := verify.Run(t.Context(), time.Now()); err != nil {
+			t.Errorf("a verification that ran to its end: error %v", err)
+		}
+	}
+	if got := strings.Count(s.logs.String(), `"msg":"the visit log was verified"`); got != 1 {
+		t.Errorf("the log of two runs after it records %d verifications, want 1: %s", got, s.logs)
+	}
 }
 
 // The close, expire and purge jobs log what they did and nothing when idle.

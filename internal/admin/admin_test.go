@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -23,6 +24,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/email"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/media"
@@ -61,15 +63,17 @@ type fixture struct {
 	m365     *m365.Service
 	mail     *email.Service
 	audit    *audit.Service
-	forward  *audit.Forwarder
 	handler  http.Handler
 	now      time.Time
 	provider *oidctest.Provider
 	idp      *httptest.Server
 	alerts   *web.Alerts
-	logs     *strings.Builder
-	kiosk    store.Kiosk
-	nda      store.NDA
+	// logs is what the service wrote in this test. log is the file that the
+	// supervisor writes it to, in which a test puts the lines it needs.
+	logs  *strings.Builder
+	log   logfile.Log
+	kiosk store.Kiosk
+	nda   store.NDA
 
 	// dir is the data directory. A fake runs the backups' programs:
 	// programs records each start, copyFails is each copy's result, and a
@@ -175,9 +179,8 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	if err != nil || f.mail.Fault() != nil {
 		t.Fatal(err, f.mail.Fault())
 	}
-	// The audit forwarder has no destination.
-	f.forward = audit.NewForwarder("belvedere", func() time.Time { return f.now })
-	if f.audit, err = audit.Open(audit.Options{Root: root, Forward: f.forward, Store: s, M365: f.m365, Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	f.log = logfile.Log(filepath.Join(f.dir, "visitor.log"))
+	if f.audit, err = audit.Open(audit.Options{Root: root, Log: f.log, Host: func() string { return "visitor.example.com" }, Store: s, M365: f.m365, Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
 		Alert: func(failing bool) { f.alerts.Set(web.SharePointFailed, failing) }, Now: func() time.Time { return f.now }}); err != nil || f.audit.Fault() != nil {
 		t.Fatal(err, f.audit.Fault())
 	}
@@ -187,6 +190,7 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 		M365:      f.m365,
 		Mail:      f.mail,
 		Audit:     f.audit,
+		Log:       f.log,
 		Told:      func() { f.told++ },
 		Owed:      func() { f.owed++ },
 		Teams:     func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
@@ -274,6 +278,24 @@ func (f *fixture) program(_ context.Context, _, program string, args ...string) 
 		return []byte("Connection refused\n"), f.copyFails
 	}
 	return nil, nil
+}
+
+// wrote adds lines to a file of the service log: the one being written, or
+// the one that the rotation put away on a day such as 20261209.
+func (f *fixture) wrote(day string, lines ...string) {
+	f.t.Helper()
+	path := string(f.log)
+	if day != "" {
+		path += "-" + day
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = file.WriteString(strings.Join(lines, "\n") + "\n")
+		err = errors.Join(err, file.Close())
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // request sends one request as a staff page's browser would, to a recorder
@@ -670,6 +692,9 @@ var adminRoutes = []struct {
 	{"POST", "/admin/notifications/teams", "/admin/notifications/teams", admin},
 	{"GET", "/admin/auditing", "/admin/auditing", admin},
 	{"POST", "/admin/auditing", "/admin/auditing", admin},
+	{"POST", "/admin/auditing/test", "/admin/auditing/test", admin},
+	{"POST", "/admin/auditing/certificate", "/admin/auditing/certificate", admin},
+	{"POST", "/admin/auditing/certificate/remove", "/admin/auditing/certificate/remove", admin},
 	{"POST", "/admin/auditing/list", "/admin/auditing/list", admin},
 	{"GET", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites", "/admin/sites", admin},

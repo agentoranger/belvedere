@@ -27,6 +27,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/email"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -99,6 +100,8 @@ type Options struct {
 	M365    *m365.Service
 	Mail    *email.Service
 	Audit   *audit.Service
+	// Log is the service log, which the Service Log page shows.
+	Log logfile.Log
 	// Told wakes the notifier after a save of the Notifications page, which
 	// also ends a channel's wait.
 	Told func()
@@ -138,6 +141,7 @@ type Handler struct {
 	m365      *m365.Service
 	mail      *email.Service
 	audit     *audit.Service
+	log       logfile.Log
 	told      func()
 	owed      func()
 	teams     func() bool
@@ -181,6 +185,9 @@ func New(o Options) (*Handler, error) {
 	if o.Audit == nil {
 		return nil, errors.New("admin: the auditing service is missing")
 	}
+	if o.Log == "" {
+		return nil, errors.New("admin: the service log is missing")
+	}
 	h := &Handler{
 		store:     o.Store,
 		backup:    o.Backup,
@@ -190,6 +197,7 @@ func New(o Options) (*Handler, error) {
 		m365:      o.M365,
 		mail:      o.Mail,
 		audit:     o.Audit,
+		log:       o.Log,
 		told:      o.Told,
 		owed:      o.Owed,
 		teams:     o.Teams,
@@ -301,6 +309,9 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/notifications/teams", needs: admin, run: h.testTeams},
 		{pattern: "GET /admin/auditing", needs: admin, run: h.auditingPage},
 		{pattern: "POST /admin/auditing", needs: admin, run: h.saveAuditing},
+		{pattern: "POST /admin/auditing/test", needs: admin, run: h.testSyslog},
+		{pattern: "POST /admin/auditing/certificate", needs: admin, body: maxCertificate, run: h.importClient},
+		{pattern: "POST /admin/auditing/certificate/remove", needs: admin, run: h.dropClient},
 		{pattern: "POST /admin/auditing/list", needs: admin, run: h.findList},
 		{pattern: "GET /admin/sites", needs: admin, run: h.sitesPage},
 		{pattern: "POST /admin/sites", needs: admin, run: h.saveSite},

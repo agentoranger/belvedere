@@ -23,16 +23,9 @@
     <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="syslog_ca-hint">{{.Syslog.CA}}</textarea></label>
   <p class="note" id="syslog_ca-hint">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .}}
-  {{if .Forwarding.On}}
-  {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{count .Forwarding.Waiting}}.</p>
-  {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged.</p>
-  {{else if .Forwarding.Connected}}<p class="note">Status: Connected.</p>
-  {{else}}<p class="note">Status: Connecting. Reload the page to check.</p>{{end}}
-  {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{count .Forwarding.Lost}}. The local service log is complete.</p>{{end}}
-  {{end}}
-  <p class="note">Sends every service log line as RFC 5424 (facility local0).</p>
+  <p class="note">Sends every line of the service log as RFC 5424 (facility local0).</p>
   <p class="note">Sign-ins, staff actions, and the daily chain head. No guest names.</p>
-  <p class="note">While unreachable: {{count .Most "message" "messages"}} queued, oldest dropped first.</p>
+  <p class="note">While the server is unreachable, lines wait in the service log.</p>
   <p class="note">An alert is raised after five minutes unreachable.</p>
   </section>
 
@@ -62,6 +55,44 @@
 
   <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
+
+{{with .Forwarding}}{{if .On}}
+<section class="card">
+<h2>Syslog Status</h2>
+{{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Fault}}.</p>{{end}}
+<dl>
+  <dt>Connection</dt><dd>{{if .Away}}<span class="fail">Not connected</span>{{else if .Datagrams}}UDP. Delivery is not acknowledged.{{else if .Connected}}<span class="pass">Connected</span>{{else}}Connecting. Reload the page to check.{{end}}</dd>
+  <dt>Last line sent</dt><dd>{{if .Last}}{{.Last}}{{else}}None{{end}}</dd>
+  <dt>Lines waiting</dt><dd>{{if .Unread}}Unknown. The service log cannot be read.{{else if .Waiting}}{{count .Waiting}}, since {{.Since}}{{else}}None{{end}}</dd>
+</dl>
+<p class="note">Uses the saved settings. Save any changes first.</p>
+<form method="post" action="/admin/auditing/test" class="actions">
+  <button>{{icon "sync"}}<span>Send test message</span></button>
+</form>
+</section>
+{{end}}{{end}}
+
+<details class="card"{{if or .Client .Unusable}} open{{end}}>
+<summary><h2>Syslog Client Certificate</h2></summary>
+<div class="source">
+<p class="note">For a syslog server that requires a client certificate over TLS. Its private key is stored on the server and excluded from backups.</p>
+{{with .Unusable}}<p class="problem">Failed to load the client certificate: {{.}}. Over TLS, nothing is forwarded until the certificate is replaced or removed.</p>{{end}}
+{{with .Client}}
+<dl>
+  <dt>Subject</dt><dd>{{.Subject}}</dd>
+  <dt>Issuer</dt><dd>{{.Issuer}}</dd>
+  {{template "validity" .}}
+  <dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+</dl>
+{{end}}
+{{if or .Client .Unusable}}
+<form method="post" action="/admin/auditing/certificate/remove" class="actions">
+  <button data-confirm="Remove the client certificate? Its private key is deleted, and a syslog server that requires a client certificate no longer accepts the log.">{{icon "deny"}}<span>Remove certificate</span></button>
+</form>
+{{end}}
+{{template "import" "/admin/auditing/certificate"}}
+</div>
+</details>
 
 {{if .Listing.On}}
 <section class="card">

@@ -1523,8 +1523,8 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 	}
 	slices.Sort(sent)
 	slices.Sort(marked)
-	if !slices.Equal(sent, marked) || len(marked) != 4 {
-		t.Errorf("the routes marked as taking a file are %v, and the pages send a multipart form to %v; want the same four", marked, sent)
+	if !slices.Equal(sent, marked) || len(marked) != 5 {
+		t.Errorf("the routes marked as taking a file are %v, and the pages send a multipart form to %v; want the same five", marked, sent)
 	}
 	// Each, and no other path, has a body limit above a plain form's, or a
 	// file would be cut off at the size of a form.

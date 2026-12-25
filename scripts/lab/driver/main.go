@@ -35,6 +35,7 @@ import (
 	_ "time/tzdata" // the builder may have no time zone database
 
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/syslogtest"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
@@ -111,31 +112,85 @@ func keep(name, body string) {
 }
 
 // forwarded turns on log forwarding over TLS to a collector with a private
-// CA, checks the forwarded lines of the save and of the next action, and
-// turns forwarding off again.
+// CA, which refuses the kiosk until its client certificate is imported, and
+// checks the forwarded lines of the save and of the next action, a test
+// message, and the Service Log page.
 func forwarded(admin *browser) {
 	admin.signIn()
 	admin.post("/admin/auditing", url.Values{"syslog_way": {"tls"}, "syslog_host": {syslogHost}, "syslog_ca": {state("syslog-ca.pem")}}).
 		shows("turning on log forwarding on the Auditing page", http.StatusOK)
-	line := logged(`"auditing":"save"`)
+	admin.post("/admin/auditing/test", nil).
+		shows("a test message without the client certificate that the collector requires", http.StatusBadGateway, "the syslog server refused the TLS connection")
+	admin.upload("/admin/auditing/certificate", "file", filepath.Join(lab, "pki", "sender.pem"), "file", filepath.Join(lab, "pki", "sender.key")).
+		shows("importing the client certificate on the Auditing page", http.StatusOK)
+	admin.post("/admin/auditing/test", nil).shows("a test message with the client certificate", http.StatusOK)
+	logged(`"msg":"test message"`)
+	// The line of the save itself, which waited for the certificate.
+	line := logged(savedForwarding)
 	want(line.Host == kioskHost && line.App == "belvedere" && line.Secure && line.Priority == 134 && strings.HasPrefix(line.Text, `{"time":"`),
 		"the forwarded log line for the Auditing save is %+v, want the kiosk's host name, app belvedere, TLS, priority 134 and a text that starts with {\"time\":\"", line)
-	var p page
-	eventually(time.Minute, func() bool {
-		p = admin.get("/admin/auditing")
-		return strings.Contains(p.body, "Status: Connected.")
-	}, func() string {
-		return "the Auditing page did not show \"Status: Connected.\" within 1 minute:\n" + p.body
-	})
+	admin.connection(`<span class="pass">Connected</span>`)
 	admin.verify()
 	logged("/admin/verify")
+
+	p := admin.get("/admin/log?q=syslog%3Dtls")
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "<span>auditing=save</span>"), "the Service Log page does not show the line of the Auditing save among those with syslog=tls:\n%s", p.body)
+	say("the kiosk forwarded its log over TLS to a syslog collector that requires a client certificate, one message per log line, with the kiosk's host name")
+}
+
+// savedForwarding is in the log line of the save that turned log forwarding
+// on, the first line that the collector is owed.
+const savedForwarding = `"auditing":"save","syslog":"tls"`
+
+// connection waits until the Auditing page shows log forwarding's connection
+// in a state, and returns the page.
+func (b *browser) connection(shown string) page {
+	var p page
+	eventually(time.Minute, func() bool {
+		p = b.get("/admin/auditing")
+		return strings.Contains(p.body, "<dt>Connection</dt><dd>"+shown)
+	}, func() string {
+		return "the Auditing page did not show the connection as " + shown + " within 1 minute:\n" + p.body
+	})
+	return p
+}
+
+// caughtUp checks, once the collector can be reached again, that it has
+// every line of the log since forwarding was turned on, unchanged and in
+// order, and turns forwarding off. The log is the download of the Service
+// Log page.
+func caughtUp(admin *browser) {
+	admin.signIn()
+	admin.connection(`<span class="pass">Connected</span>`)
+	p := admin.get("/admin/log/download?from=&to=&level=&q=")
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.Header.Get("Content-Disposition"), "attachment"), "the download of the service log: status %d, want 200 and an attachment", p.StatusCode)
+	keep("download.log", p.body)
+	log := strings.Split(strings.TrimSuffix(p.body, "\n"), "\n")
+	first := slices.IndexFunc(log, func(line string) bool { return strings.Contains(line, savedForwarding) })
+	want(first >= 0, "the download of the service log does not hold the line of the save that turned forwarding on:\n%s", p.body)
+	owed := log[first:]
+	logged(owed[len(owed)-1])
+
+	// A line whose connection ended soon after it is sent again, so only the
+	// first of equal ones counts. The test message is not in the log.
+	seen := map[string]bool{}
+	var got []string
+	for _, line := range recorded[syslogtest.Line](syslogSink) {
+		if !seen[line.Text] && !strings.Contains(line.Text, `"msg":"test message"`) {
+			got = append(got, line.Text)
+		}
+		seen[line.Text] = true
+	}
+	for i, line := range owed {
+		want(i < len(got) && got[i] == line, "line %d of the %d that the collector is owed is not the one it has there: %s", i+1, len(owed), line)
+	}
 
 	p = admin.post("/admin/auditing", url.Values{"syslog_host": {syslogHost}}).shows("turning off log forwarding on the Auditing page", http.StatusOK)
 	// The protocol is the page's one list, and Disabled is its option without
 	// the attribute.
 	want(!strings.Contains(p.body, " selected>"), "the Auditing page still shows a protocol for log forwarding after forwarding was turned off:\n%s", p.body)
 	admin.calm("log forwarding was turned off")
-	say("the kiosk forwarded its log to a syslog collector over TLS, one message per log line, with the kiosk's host name")
+	say("the collector has all %d lines that the kiosk logged since forwarding was turned on, unchanged and in order", len(owed))
 }
 
 func play(scene, kiosk string, args []string) {
@@ -193,6 +248,24 @@ func play(scene, kiosk string, args []string) {
 		delivered(admin, kiosk)
 	case "forwarded":
 		forwarded(admin)
+	case "cut-off":
+		// The service was restarted while the collector's name leads to a port
+		// that nothing listens on.
+		admin.signIn()
+		p := admin.connection(`<span class="fail">Not connected</span>`)
+		want(strings.Contains(p.body, "Last error: the syslog server did not respond."), "the Auditing page does not say why the collector cannot be reached:\n%s", p.body)
+		waiting := find(p.body, `<dt>Lines waiting</dt><dd>([0-9,]+), since `, "the number of lines waiting for the collector")[1]
+		say("%s lines wait in the log while the collector cannot be reached", waiting)
+	case "caught-up":
+		caughtUp(admin)
+	case "log-days":
+		// log-days KIOSK DAYS: sets the log retention period of a new
+		// installation, and leaves the other settings as the seed gave them.
+		admin.signIn()
+		p := admin.get("/admin/settings")
+		want(strings.Contains(p.body, `name="log_days" value="90"`), "the Settings page of a new installation does not show 90 days as the log retention period:\n%s", p.body)
+		admin.post("/admin/settings", url.Values{"address": {"https://" + kioskHost}, "retention": {"365"}, "log_days": {argument}}).
+			shows("setting the log retention period on the Settings page", http.StatusOK)
 	case "ssh":
 		// The public key is on the target by now, so the first backup comes
 		// within a minute. The smb scene checks the notice that visit data is

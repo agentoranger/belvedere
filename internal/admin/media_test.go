@@ -134,15 +134,18 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("saving the choice of the stored file without a new file: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
 	}
-	// A multipart body that is cut short gets a plain error message.
-	for _, path := range []string{mediaPath, backgroundPath} {
-		cut := "--x\r\nContent-Disposition: form-data; name=\"slot\"\r\n\r\nlogo\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.svg\"\r\n\r\n<svg"
-		w := f.request("POST", path, session, nil, func(r *http.Request) {
-			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
-			r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
-		})
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to read the upload: the transfer was incomplete.") {
-			t.Errorf("posting a truncated multipart body to %s: status %d, body %s; want 400 and \"Failed to read the upload: the transfer was incomplete.\"", path, w.Code, w.Body)
+	// A multipart body that is cut short, in its file or in a field before
+	// that, gets a plain error message.
+	const whole = "--x\r\nContent-Disposition: form-data; name=\"slot\"\r\n\r\nlogo\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.svg\"\r\n\r\n<svg"
+	for _, path := range []string{mediaPath, backgroundPath, certificatePath, "/admin/auditing/certificate"} {
+		for _, cut := range []string{whole, whole[:strings.Index(whole, "ogo")]} {
+			w := f.request("POST", path, session, nil, func(r *http.Request) {
+				r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
+				r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+			})
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to read the upload: the transfer was incomplete.") {
+				t.Errorf("posting a multipart body to %s that ends with %q: status %d, body %s; want 400 and \"Failed to read the upload: the transfer was incomplete.\"", path, cut[len(cut)-4:], w.Code, w.Body)
+			}
 		}
 	}
 	// An upload over the route's size limit gets a plain error message.

@@ -7,6 +7,7 @@ package syslogtest
 import (
 	"bufio"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -28,6 +29,10 @@ const (
 	UDP = "udp"
 )
 
+// largest is the longest message the collector accepts, in bytes: no longer
+// one than RFC 5425 expects of a collector.
+const largest = 8192
+
 // Line is one message the collector accepted.
 type Line struct {
 	// Priority is the facility times eight plus the severity.
@@ -47,6 +52,7 @@ type Server struct {
 	listener net.Listener
 	packets  net.PacketConn
 	ca       []byte
+	secure   *tls.Config
 
 	mu    sync.Mutex
 	conns map[net.Conn]bool
@@ -80,11 +86,20 @@ func Start(address, way string, names ...string) (*Server, error) {
 			return nil, err
 		}
 		s.ca = []byte(authority)
-		listener = tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+		s.secure = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+		listener = tls.NewListener(listener, s.secure)
 	}
 	s.listener = listener
 	go s.accept()
 	return s, nil
+}
+
+// Require makes a collector over TLS accept only a sender that presents a
+// certificate issued by the CA, given as PEM. It is called before the first
+// connection.
+func (s *Server) Require(ca []byte) {
+	s.secure.ClientAuth, s.secure.ClientCAs = tls.RequireAndVerifyClientCert, x509.NewCertPool()
+	s.secure.ClientCAs.AppendCertsFromPEM(ca)
 }
 
 // Close stops the collector and closes every open connection to it.
@@ -151,6 +166,13 @@ func (s *Server) Await(t testing.TB, words string) Line {
 	}
 }
 
+// Open returns the number of connections that are open.
+func (s *Server) Open() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.conns)
+}
+
 // Bad returns the reason for each rejected message, in order of arrival.
 // For a correct sender it is empty.
 func (s *Server) Bad() []string {
@@ -182,6 +204,10 @@ func (s *Server) serve(conn net.Conn) {
 		delete(s.conns, conn)
 		s.mu.Unlock()
 	}()
+	// A sender refused in the handshake sends no message.
+	if secure, ok := conn.(*tls.Conn); ok && secure.Handshake() != nil {
+		return
+	}
 	in := bufio.NewReader(conn)
 	for {
 		count, err := in.ReadString(' ')
@@ -192,8 +218,12 @@ func (s *Server) serve(conn net.Conn) {
 			return
 		}
 		length, err := strconv.Atoi(strings.TrimSuffix(count, " "))
-		if err != nil || length < 1 || length > 64<<10 {
+		if err != nil || length < 1 {
 			s.refuse("a message without its length ahead of it")
+			return
+		}
+		if length > largest {
+			s.refuse("a message of " + strconv.Itoa(length) + " bytes")
 			return
 		}
 		message := make([]byte, length)
@@ -213,6 +243,10 @@ func (s *Server) receive() {
 		if err != nil {
 			return
 		}
+		if n > largest {
+			s.refuse("a datagram of " + strconv.Itoa(n) + " bytes")
+			continue
+		}
 		s.take(string(packet[:n]), false)
 	}
 }
@@ -225,7 +259,7 @@ func (s *Server) refuse(why string) {
 
 // take stores a message if it is a valid RFC 5424 message with the fields
 // the service sends: a priority, version 1, a timestamp, a host name, an
-// app name, a process ID, no message ID, no structured data, and the text.
+// app name, no process ID, no message ID, no structured data, and the text.
 // Otherwise it records the reason for rejecting it.
 func (s *Server) take(message string, secure bool) {
 	parts := strings.SplitN(message, " ", 8)
@@ -245,14 +279,14 @@ func (s *Server) take(message string, secure bool) {
 		s.refuse("a message whose time is none: " + message)
 		return
 	}
-	for _, name := range parts[2:5] {
+	for _, name := range parts[2:4] {
 		if name == "" || strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r > '~' }) {
 			s.refuse("a message with a name that is not printable ASCII: " + message)
 			return
 		}
 	}
-	if parts[5] != "-" || parts[6] != "-" {
-		s.refuse("a message with a message ID or structured data, which the service sends none of: " + message)
+	if parts[4] != "-" || parts[5] != "-" || parts[6] != "-" {
+		s.refuse("a message with a process ID, a message ID or structured data, which the service sends none of: " + message)
 		return
 	}
 	s.mu.Lock()

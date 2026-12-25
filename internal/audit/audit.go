@@ -1,13 +1,16 @@
 // Package audit sends the audit trail where this installation cannot alter
 // it: every line of the service log (which never holds a visitor's name) to
-// a syslog collector as it is written, and every visit to a SharePoint list
+// a syslog collector within a second, and every visit to a SharePoint list
 // kept under the tenant's own policies.
 package audit
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -16,17 +19,25 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The settings files in the data directory. Database snapshots omit them,
-// and a restore or reset leaves them unchanged.
+// The files in the data directory. Database snapshots omit them, and a
+// restore or reset leaves them unchanged.
 const (
 	home         = "audit"
 	settingsFile = home + "/settings.json"
+	// placeFile holds the place in the service log up to which it was
+	// forwarded. The database would lose it in a restore, which leaves the
+	// log as it is.
+	placeFile = home + "/forwarded.json"
+	// clientFile holds the certificate presented to the collector, after its
+	// private key.
+	clientFile = home + "/client.pem"
 )
 
 // The transport protocols for sending lines to the collector.
@@ -70,8 +81,12 @@ type Settings struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Forward sends the log lines; the service sets its destination.
-	Forward *Forwarder
+	// Log is the service log, which is forwarded under the name that Host
+	// returns. Began is when this start wrote its first line: forwarding
+	// begins there if no place in the log is stored.
+	Log   logfile.Log
+	Host  func() string
+	Began time.Time
 	// Store holds the record the visitor log follows; M365 writes to
 	// SharePoint.
 	Store *store.Store
@@ -88,7 +103,7 @@ type Options struct {
 // Service holds the audit configuration and runs it.
 type Service struct {
 	root    *os.Root
-	forward *Forwarder
+	forward *forwarder
 	store   *store.Store
 	m365    *m365.Service
 	alert   func(failing bool)
@@ -108,11 +123,14 @@ type Service struct {
 	// SharePoint asks it to wait.
 	gate *pace.Gate
 
-	// sent is log forwarding's stored state, late whether the collector
+	// sent is log forwarding's stored outage, late whether the collector
 	// counts as unreachable. Only Watch and Skip (which runs before the
 	// first Watch) use them.
 	sent *store.Follower
 	late bool
+	// kept is the stored place in the log. keeping guards it.
+	keeping sync.Mutex
+	kept    logfile.Place
 
 	mu       sync.Mutex
 	settings Settings
@@ -127,13 +145,13 @@ type Service struct {
 	why   string
 }
 
-// Open loads the stored settings, or starts with everything off, and sets
-// the forwarder's destination.
+// Open loads the stored settings, or starts with everything off. Forward then
+// sends the log.
 func Open(o Options) (*Service, error) {
-	if o.Root == nil || o.Forward == nil || o.Store == nil || o.M365 == nil || o.Alert == nil || o.Logger == nil {
+	if o.Root == nil || o.Log == "" || o.Host == nil || o.Store == nil || o.M365 == nil || o.Alert == nil || o.Logger == nil {
 		return nil, errors.New("audit: an option is missing")
 	}
-	s := &Service{root: o.Root, forward: o.Forward, store: o.Store, m365: o.M365, alert: o.Alert, away: o.Away, logger: o.Logger, now: o.Now,
+	s := &Service{root: o.Root, store: o.Store, m365: o.M365, alert: o.Alert, away: o.Away, logger: o.Logger, now: o.Now,
 		listed: o.Store.Follower(placeKey), sent: o.Store.Follower(sentKey)}
 	if s.away == nil {
 		s.away = func(bool) {}
@@ -160,8 +178,90 @@ func Open(o Options) (*Service, error) {
 		stored = Settings{}
 	}
 	s.settings = stored
-	s.forward.Set(stored.Syslog)
+	if _, err := atomicfile.ReadJSON(s.root, placeFile, &s.kept); err != nil {
+		s.logger.Error("the place in the log up to which it was forwarded could not be loaded, and forwarding begins with this start",
+			slog.String("error", err.Error()))
+		s.kept = logfile.Place{}
+	}
+	after := s.kept
+	if after.At.IsZero() {
+		after.At = o.Began
+	}
+	s.forward = newForwarder(o.Log, stored.Syslog, after)
+	s.forward.host, s.forward.certificate, s.forward.now, s.forward.halted = o.Host, s.certificate, s.now, s.unsent
 	return s, nil
+}
+
+// Forward sends the service log to the collector until ctx ends, then what
+// the log holds by then.
+func (s *Service) Forward(ctx context.Context) {
+	s.forward.run(ctx)
+	if err := s.keep(); err != nil {
+		s.logger.Error("storing the place in the log up to which it was forwarded", slog.String("error", err.Error()))
+	}
+}
+
+// keep stores the place in the log from which the next start goes on.
+func (s *Service) keep() error {
+	s.keeping.Lock()
+	defer s.keeping.Unlock()
+	place := s.forward.place()
+	if place == s.kept {
+		return nil
+	}
+	if err := atomicfile.WriteJSON(s.root, placeFile, place); err != nil {
+		return fmt.Errorf("audit: store the place in the log: %w", err)
+	}
+	s.kept = place
+	return nil
+}
+
+// certificate reads the client certificate, or returns nil if there is none.
+// Each connection reads the file, so nothing else needs to know of a change.
+func (s *Service) certificate() (*tls.Certificate, error) {
+	text, err := s.root.ReadFile(clientFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		var own tls.Certificate
+		if own, err = tls.X509KeyPair(text, text); err == nil {
+			return &own, nil
+		}
+	}
+	return nil, err
+}
+
+// Client returns the certificate that is presented to a collector that asks
+// for one, or nil.
+func (s *Service) Client() (*x509.Certificate, error) {
+	own, err := s.certificate()
+	if own == nil {
+		return nil, err
+	}
+	return own.Leaf, nil
+}
+
+// SetClient stores a client certificate with its chain and key, or removes
+// the stored one if bundle is nil, and connects anew.
+func (s *Service) SetClient(bundle *certs.Bundle) error {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	if bundle == nil {
+		if err := s.root.Remove(clientFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("audit: remove the client certificate: %w", err)
+		}
+	} else {
+		chain, key, err := bundle.PEM()
+		if err == nil {
+			err = atomicfile.Write(s.root, clientFile, append(key, chain...))
+		}
+		if err != nil {
+			return fmt.Errorf("audit: store the client certificate: %w", err)
+		}
+	}
+	s.forward.anew(func() {})
+	return nil
 }
 
 // Fault returns why the stored settings did not load at startup, until a save
@@ -189,7 +289,23 @@ func (s *Service) Settings() Settings {
 
 // Forwarding returns the status of log forwarding.
 func (s *Service) Forwarding() Status {
-	return s.forward.Status()
+	return s.forward.status()
+}
+
+// Waiting returns the number of log lines that were not sent yet, and the
+// time of the first. Counting them ends with ctx.
+func (s *Service) Waiting(ctx context.Context) (lines int, since time.Time, err error) {
+	return s.forward.waiting(ctx)
+}
+
+// Test sends the collector a message over a connection of its own, with the
+// saved settings. The error is a web.Problem while forwarding is off, else why
+// the collector did not accept the message, which Why words for the page.
+func (s *Service) Test(ctx context.Context, by string) error {
+	if s.Settings().Syslog.Way == Off {
+		return web.Problem("Failed to send the test message: forwarding is disabled. Select a protocol and save.")
+	}
+	return s.forward.try(ctx, compose(s.now(), slog.LevelInfo, "test message", slog.String("admin", by)))
 }
 
 // sentKey is the settings key of log forwarding's state: since when the
@@ -198,36 +314,37 @@ const sentKey = "audit_syslog"
 
 // Watch updates the forwarding alert: raised while the collector has been
 // unreachable for Patience, or while settings that turned forwarding on did
-// not load. The scheduler runs it one at a time. The log records the failure
-// and the recovery once each; the collector is told how many lines it missed.
+// not load. It also stores how far the log was forwarded, so a power cut
+// makes the next start repeat at most a minute of it. The scheduler runs it
+// one at a time. The log records the failure and the recovery once each.
 func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 	// The first run resumes an outage stored at the last stop; see
-	// Forwarder.Resume.
+	// forwarder.resume.
 	began, err := s.sent.Resume(ctx)
 	if err != nil {
 		return err
 	}
 	if !began.IsZero() {
-		s.forward.Resume(began)
+		s.forward.resume(began)
 		s.late = true
 	}
-	status, failing := s.forward.Status(), s.forward.Failing()
+	status, failing := s.forward.status(), s.forward.failing()
 	unsent, _ := s.unread()
 	s.away(failing || unsent)
 	switch {
 	case failing && !s.late:
-		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
-			slog.String("syslog_error", status.Cause), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
+		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and they wait in the log",
+			slog.String("syslog_error", status.Cause), slog.Time("since", status.Away))
 	case s.late && !failing:
 		// Forwarding turned off, or moved to a collector that has accepted
 		// nothing yet, has not recovered.
 		if status.On && status.Connected {
-			s.logger.InfoContext(ctx, "the syslog collector is accepting lines again", slog.Int64("lost", status.Lost))
+			s.logger.InfoContext(ctx, "the syslog collector is accepting lines again")
 		}
 	}
 	s.late = failing
 	// A restart reads the alert from the record.
-	return s.sent.Fail(ctx, failing, status.Away)
+	return errors.Join(s.keep(), s.sent.Fail(ctx, failing, status.Away))
 }
 
 // put stores settings that the caller has validated and makes them current.
@@ -241,10 +358,11 @@ func (s *Service) put(settings Settings) error {
 	return nil
 }
 
-// Save validates and stores the settings; the next log line goes to the new
-// destination. A newly enabled or changed list is first looked up in
-// Microsoft 365, and nothing is stored if it is missing or lacks a column.
-// Only visits from then on are written.
+// Save validates and stores the settings. Forwarding that was off begins with
+// the next log line; a new destination goes on where the last one stopped, as
+// does one saved over settings that could not be read. A newly enabled or
+// changed list is first looked up in Microsoft 365, and nothing is stored if
+// it is missing or lacks a column. Only visits from then on are written.
 func (s *Service) Save(ctx context.Context, settings Settings) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -287,10 +405,10 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 		s.alert(false)
 	}
 	// Unchanged syslog settings keep the connection.
-	if was.Syslog != to {
-		s.forward.Set(to)
+	if was.Syslog != to || unsent {
+		s.forward.set(to)
 	}
-	return s.started(ctx, was.SharePoint, list)
+	return errors.Join(s.keep(), s.started(ctx, was.SharePoint, list))
 }
 
 func (to Syslog) tidy() Syslog {

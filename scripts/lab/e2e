@@ -719,8 +719,45 @@ story_day() {
   lab_ssh "$target" 'ls -l /home/backup/backups/' >&2
   lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || fail 'the backup target received no snapshot over SSH'
 
-  step 'the service log is forwarded to a syslog collector over TLS'
+  step 'the service log is forwarded over TLS to a syslog collector that requires a client certificate'
   play forwarded
+
+  # From the next start on, the collector's name leads to a port that
+  # nothing listens on. The log ends as a power cut can leave it.
+  step 'every line of the log reaches the collector, through an outage with restarts and rotations'
+  in_kiosk "cp /etc/hosts /root/hosts && sed -i 's/ syslog\.lab\.test//' /etc/hosts &&
+    echo '127.0.0.1 syslog.lab.test' >>/etc/hosts && rc-service --quiet visitor stop &&
+    printf 'half a line' >>/var/log/visitor/visitor.log && rc-service --quiet visitor start"
+  play cut-off
+  in_kiosk "grep -qx 'half a line' /var/log/visitor/visitor.log" ||
+    fail 'the start wrote its first line onto the end of an unfinished one'
+  # Two days' rotations: the first file is renamed for the day before, so
+  # that the second rotation compresses it.
+  in_kiosk 'sh -s' <<'EOT' || fail 'the rotations did not leave the service log in a compressed file, a renamed one and a new one'
+set -e
+cd /var/log/visitor
+today=visitor.log-$(date +%Y%m%d)
+before=visitor.log-$(date -d "@$(($(date +%s) - 86400))" +%Y%m%d)
+logrotate --force /etc/logrotate.d/visitor
+mv "$today" "$before"
+rc-service --quiet visitor restart
+for _ in $(seq 100); do
+  [ ! -s visitor.log ] || break
+  sleep 0.1
+done
+logrotate --force /etc/logrotate.d/visitor
+test -s "$before.gz"
+test ! -e "$before"
+test -s "$today"
+EOT
+  in_kiosk 'rc-service --quiet visitor restart && cat /root/hosts >/etc/hosts'
+  play caught-up
+  # The download and the forwarded lines have one reader in common, so the
+  # rotated files are read without it, too.
+  in_kiosk 'cd /var/log/visitor && zcat visitor.log-*.gz && cat visitor.log-????????' |
+    lab_ssh "$builder" 'cd /srv/e2e/state && cat >rotated.log && test -s rotated.log && test -s download.log &&
+      ! grep -vxFf download.log rotated.log >&2' ||
+    fail 'the download of the service log lacks lines of its rotated files (printed above)'
 
   step 'a scheduled backup is delivered over SMB'
   play smb "$target"

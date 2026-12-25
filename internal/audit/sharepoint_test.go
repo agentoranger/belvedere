@@ -141,7 +141,7 @@ func (f *fixture) open() *Service {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() { root.Close() })
-	s, err := Open(Options{Root: root, Forward: NewForwarder("belvedere", nil), Store: f.store, M365: f.m365,
+	s, err := Open(Options{Root: root, Log: "visitor.log", Host: func() string { return "" }, Store: f.store, M365: f.m365,
 		Alert: func(failing bool) { f.failing = failing }, Away: func(failing bool) { f.away = failing },
 		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)), Now: f.clock})
 	if err != nil {
