@@ -764,7 +764,7 @@ The harness uses API access to a lab Proxmox host to create, test and destroy co
 | `scripts/lab/e2e` | The end-to-end run, in fresh Alpine containers. About 7 minutes |
 | `scripts/lab/advisories` | Scans the whole stack for published advisories, as "Releasing" describes. About half a minute |
 | `scripts/lab/show` | Keeps one kiosk running the working tree's build, updated by its own update run, and prints its address; `--new` replaces it |
-| `scripts/lab/reap` | Destroys harness containers older than 24 hours, or all of them with `--all` |
+| `scripts/lab/reap` | Destroys harness containers older than 24 hours; with `--all`, all of them and the lab's templates, which the next command makes again |
 
 The end-to-end run provisions each kiosk from an empty template with the script an operator runs. The builder stands in for GitHub, Go's module proxy, a certificate authority, Entra ID and its tenant, Active Directory over LDAPS and a mail server over STARTTLS; a second container provides an SSH account and an SMB share that requires encryption. `scripts/lab/driver` acts as a staff browser and a lobby tablet, and judges an action by its status and by which slot holds the notice. Six scenarios run in parallel, each on its own kiosk: updates, rebuilds, a day of work, the web server's pages, a restore, and a kiosk from a clone alone. Together they show:
 
@@ -788,7 +788,7 @@ Guardrails (**must**):
 - A harness command stops, and creates nothing, when it cannot read the node's list of containers or the configuration of a container in its range, or when a container there is still being created.
 - The end-to-end run destroys what it created on exit, also on failure or interrupt. A run ended without its exit leaves a record of its containers, which the next run destroys first, but only a container with the harness's tag and the recorded role in its description, never the builder or the kept kiosk.
 - Two containers persist between runs: the builder and the kiosk that `show` keeps. `reap` removes both once a day old, and the next run recreates them, the kiosk with an empty record.
-- The harness builds its own lab template once, because Proxmox's Alpine template has no SSH server: the official file, verified against the checksum Proxmox publishes, plus an SSH server and the DHCP setting below. It is the only file the harness keeps on the template storage. A production kiosk is built from the official template.
+- The harness makes its own two templates from the newest official ones in the lab host's index, verified against the checksums there: the builder's is Debian's unchanged, and the kiosks' is Alpine's plus an SSH server, which the official one lacks, and the DHCP setting below. Their names carry the harness's tag, and the scripts remove no other file from the template storage. A production kiosk is built from the official template.
 - Every lab container has a MAC address derived from its VMID, by which alone the template's DHCP client asks for its lease, so a VMID keeps one lease however often it is recreated.
 - The harness commands take turns, across all working trees of the clone.
 - Before every run the builder ends what an interrupted command left running, empties its temporary folders and, when less than 2 GB of its disk is free, its build cache; a run that still lacks room stops before it builds anything. Once a day it takes Debian's newest packages and the newest patch release of Go.

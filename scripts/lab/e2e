@@ -26,8 +26,6 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 # shellcheck source=scripts/lab/builder.sh
 . "$(dirname "$0")/builder.sh"
-# shellcheck source=scripts/lab/template.sh
-. "$(dirname "$0")/template.sh"
 
 keep=${1:-}
 # Reject anything else: a mistyped --keep would destroy what was to be kept.
@@ -988,7 +986,7 @@ mkdir -p "$run"
 
 step 'send the working tree to the builder'
 builder=$(lab_builder)
-template=$(lab_alpine_template "$builder")
+template=$(lab_template alpine "$builder")
 # The repository as it is before the updates story changes the other, over
 # HTTP.
 still=http://$builder:8080/still.git

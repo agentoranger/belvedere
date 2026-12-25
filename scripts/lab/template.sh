@@ -1,53 +1,72 @@
 #!/bin/sh
-# The lab's Alpine template. Sourced after lib.sh and builder.sh.
+# The lab's two container templates. Sourced after lib.sh.
 #
-# The official template plus an SSH server, which the harness needs, and a
-# DHCP client that leases by MAC address alone. Built once in the builder
-# and uploaded to the host's template storage under a name with the
-# harness's tag, by which it is found again.
+# Each is made from the newest official one the lab host offers, checked
+# against the SHA-512 in the host's index, and kept on the host's template
+# storage (LAB_TEMPLATE_STORAGE, `local` unless .env.lab names another) under
+# a name with the harness's tag, which no other template has: by it, it is
+# found again, and `reap --all` removes it.
 
-# template-build.sh's version, part of the name, so that a template built
-# before a change to that script is not used.
-LAB_TEMPLATE_MADE=2
+# The version of what is done to them here and in template-build.sh, part of
+# the name, so that one made before a change is not used.
+LAB_TEMPLATE_MADE=3
 
-# lab_alpine_template BUILDER_ADDRESS: prints the lab template's volume id,
-# building and uploading it first if needed.
-lab_alpine_template() {
-  [ -n "${LAB_TEMPLATE_ALPINE:-}" ] || die "LAB_TEMPLATE_ALPINE is not set in .env.lab"
-  template_storage=${LAB_TEMPLATE_ALPINE%%:*}
-  template_official=${LAB_TEMPLATE_ALPINE##*/}
-  template_name=$LAB_TAG-$LAB_TEMPLATE_MADE-$template_official
+# lab_templates: prints the volume ids of the harness's templates.
+lab_templates() {
+  templates_all=$(api GET "/nodes/$LAB_NODE/storage/${LAB_TEMPLATE_STORAGE:-local}/content?content=vztmpl") ||
+    die "cannot list the templates of ${LAB_TEMPLATE_STORAGE:-local}"
+  printf '%s' "$templates_all" | grep -o "\"volid\":\"[^\"/]*/$LAB_TAG-[^\"]*\"" | cut -d'"' -f4 || true
+}
+
+# lab_template_remove VOLUME_ID: removes one that lab_templates printed.
+lab_template_remove() {
+  say "removing the lab template ${1##*/}"
+  upid=$(api DELETE "/nodes/$LAB_NODE/storage/${LAB_TEMPLATE_STORAGE:-local}/content/$1") ||
+    die "cannot remove ${1##*/}: $upid"
+  wait_task "$(printf '%s' "$upid" | json_field data)"
+}
+
+# lab_template SYSTEM [BUILDER_ADDRESS]: prints the volume id of the lab's
+# template of SYSTEM, making it first if the storage has none from the newest
+# official one, and then removing the older. `alpine` is built in the builder
+# (template-build.sh); `debian`, of which the builder itself is made, is the
+# official file, which the host downloads.
+lab_template() {
+  template_storage=${LAB_TEMPLATE_STORAGE:-local}
+  template_offered=$(api GET "/nodes/$LAB_NODE/aplinfo") || die "cannot read the host's index of templates"
+  # One line for each official template, its name first.
+  template_newest=$(printf '%s' "$template_offered" | tr '{' '\n' |
+    sed -n 's/.*"template":"\('"$1"'-[0-9.]*-[a-z]*_[^"]*_amd64\.[^"]*\)".*/\1 &/p' | sort -V | tail -n 1)
+  [ -n "$template_newest" ] || die "the host's index of templates lists no official one of $1"
+  template_name=$LAB_TAG-$LAB_TEMPLATE_MADE-${template_newest%% *}
+  template_url=$(printf '%s' "$template_newest" | json_field location)
+  template_sum=$(printf '%s' "$template_newest" | json_field sha512sum)
+  [ -n "$template_sum" ] || die "the host's index of templates has no checksum of ${template_newest%% *}"
   template_volume=$template_storage:vztmpl/$template_name
 
-  template_have=$(api GET "/nodes/$LAB_NODE/storage/$template_storage/content?content=vztmpl") ||
-    die "cannot list the templates of $template_storage"
-  case $template_have in
-  *"\"$template_volume\""*)
-    printf '%s\n' "$template_volume"
-    return 0
-    ;;
-  esac
-
-  say "building the lab template $template_name"
-  lab_ssh "$1" "sh /src/scripts/lab/template-build.sh $(quote "$template_official" "$template_name")" >&2
-  lab_ssh "$1" "cat /tmp/$template_name" >"$LAB_STATE/$template_name"
-  upid=$(api POST "/nodes/$LAB_NODE/storage/$template_storage/upload" \
-    --max-time 600 --form content=vztmpl --form "filename=@$LAB_STATE/$template_name") ||
-    die "cannot upload the lab template: $upid"
-  wait_task "$(printf '%s' "$upid" | json_field data)"
-  rm -f "$LAB_STATE/$template_name"
-
-  # Keep one: remove every other template named with the harness's tag,
-  # which nothing else on the storage uses.
-  printf '%s' "$template_have" | grep -o '"volid":"[^"]*"' | cut -d'"' -f4 | while read -r template_old; do
-    case $template_old in
-    "$template_volume") ;;
-    "$template_storage:vztmpl/$LAB_TAG-"*)
-      say "removing the lab template ${template_old##*/}"
-      api DELETE "/nodes/$LAB_NODE/storage/$template_storage/content/$template_old" >/dev/null ||
-        say "cannot remove ${template_old##*/}: it stays on $template_storage"
-      ;;
-    esac
-  done
+  template_have=$(lab_templates) || exit 1
+  if ! printf '%s\n' "$template_have" | grep -qxF "$template_volume"; then
+    say "making the lab template $template_name"
+    if [ "$1" = debian ]; then
+      upid=$(api POST "/nodes/$LAB_NODE/storage/$template_storage/download-url" \
+        --data-urlencode content=vztmpl --data-urlencode "filename=$template_name" \
+        --data-urlencode "url=$template_url" \
+        --data-urlencode checksum-algorithm=sha512 --data-urlencode "checksum=$template_sum") ||
+        die "the host cannot download $template_url: $upid"
+    else
+      lab_ssh "$2" "sh /src/scripts/lab/template-build.sh $(quote "$template_url" "$template_sum")" >"$LAB_STATE/$template_name" ||
+        die "cannot build $template_name"
+      upid=$(api POST "/nodes/$LAB_NODE/storage/$template_storage/upload" \
+        --max-time 600 --form content=vztmpl --form "filename=@$LAB_STATE/$template_name") ||
+        die "cannot upload the lab template: $upid"
+      rm "$LAB_STATE/$template_name"
+    fi
+    wait_task "$(printf '%s' "$upid" | json_field data)"
+    for template_old in $template_have; do
+      case $template_old in
+      *"-$1-"*) lab_template_remove "$template_old" ;;
+      esac
+    done
+  fi
   printf '%s\n' "$template_volume"
 }

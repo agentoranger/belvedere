@@ -1,9 +1,13 @@
 #!/bin/sh
-# Destroys every harness container older than 24 hours, or all with --all:
-# only containers with the harness's tag inside its VMID range.
+# Destroys every harness container older than 24 hours; with --all, every one
+# of them and the lab's templates, so that the next command starts from
+# nothing. Only containers with the harness's tag inside its VMID range, and
+# only template files with that tag in their name.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=scripts/lab/template.sh
+. "$(dirname "$0")/template.sh"
 
 lab_init
 now=$(date +%s)
@@ -13,4 +17,9 @@ for id in $(printf '%s\n' "$harness" | cut -d' ' -f1); do
   if [ "${1:-}" = --all ] || [ -z "$created" ] || [ $((now - created)) -gt 86400 ]; then
     lab_destroy "$id"
   fi
+done
+[ "${1:-}" = --all ] || exit 0
+templates=$(lab_templates)
+for template in $templates; do
+  lab_template_remove "$template"
 done

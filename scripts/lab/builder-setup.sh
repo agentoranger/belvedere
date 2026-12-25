@@ -42,10 +42,12 @@ want=$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' go.mod)
   echo "builder: go.mod does not name a Go version" >&2
   exit 1
 }
-# Written last, with the Go line it is for, so that an installation that
-# stopped halfway is made again.
+# Written last, with the Go line and the version of this script it is for, so
+# that an installation that stopped halfway, or lacks a package named below
+# since, is made again.
 installed=/var/cache/lab-installed
-if [ -n "$(find "$installed" -mmin -1440 2>/dev/null)" ] && [ "$(cat "$installed")" = "$want" ]; then
+wanted="$want $(cksum <"$0")"
+if [ -n "$(find "$installed" -mmin -1440 2>/dev/null)" ] && [ "$(cat "$installed")" = "$wanted" ]; then
   exit 0
 fi
 
@@ -55,10 +57,10 @@ apt-get update -qq
 apt-get upgrade -y -qq -o Dpkg::Options::=--force-confold >/dev/null
 # gcc and libc6-dev: the race detector needs cgo. The headless browser runs
 # the page tests; the backup tests compare key fingerprints with the real
-# ssh-keygen.
+# ssh-keygen; the lab's Alpine template is an xz archive.
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl gcc libc6-dev git shellcheck chromium-headless-shell \
-  openssh-client >/dev/null
+  openssh-client xz-utils >/dev/null
 apt-get clean
 
 version=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
@@ -80,4 +82,4 @@ if [ "$(head -n 1 /usr/local/go/VERSION 2>/dev/null || true)" != "$version" ]; t
   ln -sf /usr/local/go/bin/go /usr/local/bin/go
   ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 fi
-echo "$want" >"$installed"
+echo "$wanted" >"$installed"

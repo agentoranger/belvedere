@@ -14,8 +14,6 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 # shellcheck source=scripts/lab/builder.sh
 . "$(dirname "$0")/builder.sh"
-# shellcheck source=scripts/lab/template.sh
-. "$(dirname "$0")/template.sh"
 
 case ${1:-} in
 '' | --new) ;;
@@ -46,7 +44,7 @@ if [ -n "$kiosk_id" ] && [ "$(lab_ssh "$builder" 'cat /srv/show/kiosk 2>/dev/nul
 fi
 
 if [ -z "$kiosk_id" ]; then
-  template=$(lab_alpine_template "$builder")
+  template=$(lab_template alpine "$builder")
   # The guide's suggested size.
   kiosk_id=$(lab_create show "$template" 1024 4 2)
   kiosk=$(lab_address "$kiosk_id")

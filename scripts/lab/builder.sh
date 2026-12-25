@@ -3,6 +3,9 @@
 # minutes, and how the working tree gets into it. Sourced after lib.sh.
 # `reap` removes it once a day old; the next command makes a new one.
 
+# shellcheck source=scripts/lab/template.sh
+. "$(dirname "$0")/template.sh"
+
 # The parallel tests are bound by processor time and gain from every core
 # up to about this number.
 LAB_BUILDER_CORES=16
@@ -11,12 +14,12 @@ LAB_BUILDER_MEMORY=8192
 # lab_builder: prints the builder's address, creating it if needed, with
 # LAB_TREE in /src and the toolchain installed.
 lab_builder() {
-  [ -n "${LAB_TEMPLATE_DEBIAN:-}" ] || die "LAB_TEMPLATE_DEBIAN is not set in .env.lab"
   builder_id=$(lab_find builder) || die 'cannot tell whether the lab has a builder, so none is created'
   # One created or started here needs some seconds before SSH answers.
   builder_started=
   if [ -z "$builder_id" ]; then
-    builder_id=$(lab_create builder "$LAB_TEMPLATE_DEBIAN" "$LAB_BUILDER_MEMORY" 8 "$LAB_BUILDER_CORES")
+    builder_template=$(lab_template debian) || exit 1
+    builder_id=$(lab_create builder "$builder_template" "$LAB_BUILDER_MEMORY" 8 "$LAB_BUILDER_CORES")
     builder_started=1
   else
     # Resize to this size; new cores show only after a restart.
