@@ -82,4 +82,8 @@ if [ "$(head -n 1 /usr/local/go/VERSION 2>/dev/null || true)" != "$version" ]; t
   ln -sf /usr/local/go/bin/go /usr/local/bin/go
   ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 fi
+# Every command builds as a release is built, so what one compiles, the next
+# finds in the cache. Only the race detector's tests need cgo, and
+# scripts/check.sh turns it on for them.
+go env -w CGO_ENABLED=0 GOFLAGS=-trimpath
 echo "$wanted" >"$installed"
