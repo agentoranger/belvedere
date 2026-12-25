@@ -15,8 +15,7 @@
 # wait for builds or the next full minute, so in series they would take
 # twice as long. A story waits for another only for what it produces. Each
 # story's output goes to .lab/e2e and is printed at the end. A run that
-# passed on a tree that is exactly a commit leaves a receipt and its records
-# (lab_passed): the stories' output, the measurements, and the list of what
+# passed leaves its records (lab_passed): the stories' output, the measurements, and the list of what
 # one kiosk ran, which scripts/lab/advisories reads.
 #
 # --keep keeps the remaining containers for inspection; `reap` removes them
@@ -41,6 +40,7 @@ update=/etc/periodic/daily/visitor-update
 run=$LAB_STATE/e2e
 stories='target updates day restore bare'
 builder=
+passed=
 pids=
 story=
 kiosk=
@@ -99,6 +99,8 @@ forget_run() {
 
 cleanup() {
   code=$?
+  # A signal can end the script with the status of whatever ran last.
+  [ -n "$passed" ] || [ "$code" != 0 ] || code=1
   # A second interrupt must not leave containers and stand-ins behind.
   trap - EXIT
   trap '' INT TERM
@@ -118,7 +120,7 @@ cleanup() {
     lab_ssh "$builder" 'sh /src/scripts/lab/e2e-builder.sh stop' || true
   fi
   if [ "$code" = 0 ]; then
-    lab_passed e2e "$commit" "$run/records"
+    lab_passed e2e "$run/records"
     say 'the end-to-end run passed'
   else
     say 'the end-to-end run FAILED'
@@ -220,7 +222,7 @@ kiosk_up() {
       apk add --quiet ca-certificates && update-ca-certificates 2>/dev/null &&
       echo '$builder idp.lab.test ad.lab.test mail.lab.test syslog.lab.test' >>/etc/hosts"
   [ "$1" != none ] || return 0
-  (cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'tar -xf - -C /root'
+  lab_archive deploy | in_kiosk 'tar -xf - -C /root'
   # Renamed in transit, since two stories read the builder's folder at once.
   lab_ssh "$builder" "cd /srv/e2e && tar -cf - --transform 's,^pki/visitor-$1.pem,seed/cert.pem,' \
     --transform 's,^pki/visitor-$1.key,seed/key.pem,' seed pki/visitor-$1.pem pki/visitor-$1.key" |
@@ -937,7 +939,6 @@ story_bare() {
 }
 
 lab_init
-commit=$(lab_commit)
 # The updates story needs the previous release's tag in this clone.
 previous=$(cd "$LAB_ROOT" && git tag --list 'v*' --merged HEAD |
   grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)
@@ -1014,8 +1015,10 @@ say "container: $(measured disk_used) of disk used"
 
 mkdir "$run/records"
 cp "$run"/*.log "$run/kiosk.txt" "$run/records/"
-# For scripts/lab/advisories, also from a tree that is no commit yet.
+printf '%s\n' "$previous" >"$run/records/previous.txt"
+# For scripts/lab/advisories, until the next run.
 cp "$run/kiosk.txt" "$LAB_STATE/kiosk.txt"
 for name in build_seconds build_peak small_seconds service_rss cold_start binary_size built_for disk_used; do
   echo "$name $(measured "$name")"
 done >"$run/records/measured.txt"
+passed=1

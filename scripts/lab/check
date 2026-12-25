@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs scripts/check.sh on the working tree in the lab's builder. A pass on
-# a tree that is exactly a commit leaves a receipt and the run's records:
-# its output and what check.sh wrote for a later reader (lab_passed).
+# Runs scripts/check.sh on the working tree in the lab's builder. A pass
+# leaves the run's records: its output and what check.sh wrote for a later
+# reader (lab_passed).
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -9,17 +9,17 @@ set -eu
 . "$(dirname "$0")/builder.sh"
 
 lab_init
-commit=$(lab_commit)
 address=$(lab_builder)
 records=$LAB_STATE/check
 rm -rf "$records"
 mkdir -p "$records"
 # A pipeline ends with the status of tee, so the check's own is put in a
-# file.
+# file: only a check that says it passed did.
 {
-  lab_ssh "$address" 'rm -rf /var/tmp/records && cd /src && RECORDS=/var/tmp/records sh scripts/check.sh' 2>&1 ||
-    echo $? >"$records/failed"
+  lab_ssh "$address" 'rm -rf /var/tmp/records && cd /src && RECORDS=/var/tmp/records sh scripts/check.sh' 2>&1 &&
+    : >"$records/passed"
 } | tee "$records/check.txt"
-[ ! -f "$records/failed" ] || exit "$(cat "$records/failed")"
+[ -f "$records/passed" ] || exit 1
+rm "$records/passed"
 lab_ssh "$address" 'tar -cf - -C /var/tmp/records .' | tar -xf - -C "$records"
-lab_passed check "$commit" "$records"
+lab_passed check "$records"

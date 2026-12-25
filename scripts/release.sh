@@ -5,7 +5,7 @@
 #
 # On a clean tree identical to origin/main, whose branch and release tags
 # GitHub protects, it runs the check and the end-to-end run in the lab
-# (unless each passed on this commit within a day), makes the security
+# (unless each passed on these files within a day), makes the security
 # assessment of the release, and only then pushes the annotated tag, which every
 # kiosk builds on its next update run. Last it creates the GitHub release page
 # from the release's changelog section and the assessment, with its files.
@@ -72,20 +72,33 @@ protected() {
   die 'no active ruleset on GitHub keeps v* tags from being moved and deleted, so nothing is released'
 }
 
-# receipt RUN: whether a run passed on $head (lab_passed in
-# scripts/lab/lib.sh) less than a day ago. After a day the lab's packages and
-# Go patch release may have changed. A receipt that is damaged, from a time
-# ahead of the clock, or without its records counts for nothing, and the run
-# is made again.
-receipt() {
-  read -r commit at 2>/dev/null <".lab/passed-$1" || return 1
-  [ "$commit" = "$head" ] || return 1
-  case $at in
-  '' | 0* | *[!0-9]*) return 1 ;;
-  esac
-  age=$(($(date +%s) - at))
-  [ "$age" -ge 0 ] && [ "$age" -lt 86400 ] || return 1
-  [ -d ".lab/evidence/$1-$commit-$at" ]
+# passed RUN: prints the newest folder of records that a run left (lab_passed
+# in scripts/lab/lib.sh) when it passed on exactly the files of $head, less
+# than a day ago, or nothing. It is the files that were tested, so a run
+# before they were committed counts. After a day the lab's packages and Go
+# patch release may have changed. The end-to-end run also depends on the
+# release it updates from, which must still be the newest. Records from a
+# time ahead of the clock, or without the file that the scans or a later
+# reader need, count for nothing, and the run is made again.
+passed() {
+  for folder in ".lab/evidence/$1-$tree"-*; do
+    at=${folder##*-}
+    case $at in
+    '' | 0* | *[!0-9]*) continue ;;
+    esac
+    age=$(($(date +%s) - at))
+    if [ "$age" -lt 0 ] || [ "$age" -ge 86400 ]; then
+      continue
+    fi
+    case $1 in
+    check) [ ! -s "$folder/build.txt" ] || printf '%s\n' "$folder" ;;
+    *)
+      if [ -s "$folder/kiosk.txt" ] && [ "$(cat "$folder/previous.txt" 2>/dev/null)" = "$last" ]; then
+        printf '%s\n' "$folder"
+      fi
+      ;;
+    esac
+  done | sort | tail -n 1
 }
 
 # kept: prints the newest folder in which a release of $tag's commit left its
@@ -246,6 +259,7 @@ esac
 
 git fetch --quiet --tags origin main
 head=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
 [ "$head" = "$(git rev-parse origin/main)" ] || die 'main is not at the same commit as origin/main'
 
 # A kiosk only ever moves to a higher tag, so a lower one would never run.
@@ -265,21 +279,26 @@ esac
 
 protected
 
+runs=
 for run in check e2e; do
-  if receipt "$run"; then
-    printf 'release: scripts/lab/%s passed on this commit within a day, and is not repeated\n' "$run"
+  records=$(passed "$run")
+  if [ -n "$records" ]; then
+    printf 'release: scripts/lab/%s passed on these files within a day, and is not repeated\n' "$run"
   else
     sh "scripts/lab/$run"
-    receipt "$run" || die "scripts/lab/$run left no receipt for this commit"
+    records=$(passed "$run")
+    [ -n "$records" ] || die "scripts/lab/$run left no records of a pass on this commit"
   fi
+  runs="$runs ${records##*/}"
 done
 
 # Advisories inform and gate nothing, nor does an assessment that could not be
-# made. It is kept beside the runs' records, so that the page can be made
-# again as it was.
+# made. It is of the packages and the Caddy that this commit's own end-to-end
+# run had, whose records the loop ended with, and is kept beside those records,
+# so that the page can be made again as it was.
 told=.lab/evidence/release-$head-$(date +%s)
 printf '\nrelease: the security assessment of this release:\n'
-if sh scripts/lab/advisories "$tag"; then
+if sh scripts/lab/advisories "$tag" "$records/kiosk.txt"; then
   mv .lab/advisories "$told"
 else
   echo 'release: the assessment could not be made, and the release page says so'
@@ -288,6 +307,7 @@ else
     'Not scanned. The absence of findings does not indicate the absence of vulnerabilities.' >"$told/notice.md"
   echo '**Not scanned.** No assessment is available for this release.' >"$told/assessment.md"
 fi
+printf 'release %s\ncommit %s\nruns%s\n' "$tag" "$head" "$runs" >"$told/release.txt"
 printf '\n'
 
 # The lab tested the working tree, so the tree must still match the commit.

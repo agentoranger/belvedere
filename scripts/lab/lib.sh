@@ -62,40 +62,66 @@ lab_leave() {
   [ "${LAB_TURN:-}" != $$ ] || rm -rf "$LAB_STATE/turn"
 }
 
-# lab_commit prints HEAD if the tree is exactly HEAD, untracked files
-# included.
-lab_commit() {
-  (cd "$LAB_ROOT" && [ -z "$(git status --porcelain)" ] && git rev-parse HEAD) || true
+# lab_tree prints the name git gives the working tree as it is, untracked
+# files included and ignored ones not. The name follows from every path,
+# mode and content, as a commit would store them, so a commit of the same
+# files has the same one. Made in an index of its own, never in git's.
+lab_tree() {
+  (
+    cd "$LAB_ROOT" || exit 1
+    tree_index=$(mktemp) || exit 1
+    trap 'rm -f "$tree_index"' EXIT
+    cp "$(git rev-parse --git-path index)" "$tree_index" &&
+      GIT_INDEX_FILE=$tree_index git add --all &&
+      GIT_INDEX_FILE=$tree_index git write-tree
+  )
 }
 
-# lab_passed NAME COMMIT FOLDER: records a passed check or end-to-end run
-# for scripts/release.sh, if the tree was that commit at the start and still
-# is. FOLDER, the run's records, becomes evidence/NAME-COMMIT-TIME, named by
-# the receipt's own two words and in place before the receipt is.
+# lab_archive PATHSPEC...: archives files of the tree this command works on,
+# with the modes of a clone. An ignored file is in no tree, so .env.lab and
+# the harness's key stay on the workstation.
+lab_archive() {
+  (cd "$LAB_ROOT" && git -c tar.umask=0022 archive "$LAB_TREE" -- "$@")
+}
+
+# lab_passed NAME FOLDER: keeps the records of a passed check or end-to-end
+# run as evidence/NAME-TREE-TIME, if the tree is still the one it tested.
+# The folder is the receipt: one rename puts it there whole, and
+# scripts/release.sh accepts it for a commit with that tree.
 #
-# A receipt counts for a day, so the records of a commit that no tag names
+# It counts for a day, so the records of a tree that no release tag names
 # are removed once older; a release's records stay.
 lab_passed() {
-  [ -n "$2" ] && [ "$(lab_commit)" = "$2" ] || return 0
+  if [ "$(lab_tree)" != "$LAB_TREE" ]; then
+    say 'the working tree changed during the run, so the run counts for no commit'
+    return 0
+  fi
   passed_at=$(date +%s)
   mkdir -p "$LAB_STATE/evidence"
-  mv "$3" "$LAB_STATE/evidence/$1-$2-$passed_at"
-  printf '%s %s\n' "$2" "$passed_at" >"$LAB_STATE/passed-$1"
+  mv "$2" "$LAB_STATE/evidence/$1-$LAB_TREE-$passed_at"
+  say "records: .lab/evidence/$1-$LAB_TREE-$passed_at"
+  # Without git's answer nothing is known to be unneeded.
+  passed_tagged=$(cd "$LAB_ROOT" && git for-each-ref --format='%(tree) %(objectname) %(*tree) %(*objectname)' refs/tags) || return 0
   for passed_kept in "$LAB_STATE"/evidence/*-*-*; do
-    passed_commit=${passed_kept%-*}
+    passed_of=${passed_kept%-*}
     case ${passed_kept##*-} in
     '' | *[!0-9]*) continue ;;
     esac
     [ $((passed_at - ${passed_kept##*-})) -gt 86400 ] || continue
-    [ -n "$(cd "$LAB_ROOT" && git tag --points-at "${passed_commit##*-}" 2>/dev/null)" ] || rm -rf "$passed_kept"
+    case $passed_tagged in
+    *"${passed_of##*-}"*) ;;
+    *) rm -rf "$passed_kept" ;;
+    esac
   done
 }
 
-# lab_init takes the turn, reads .env.lab, and stops unless the API host is
-# the allowed one and presents the recorded certificate.
+# lab_init takes the turn, names the tree the command works on (LAB_TREE),
+# reads .env.lab, and stops unless the API host is the allowed one and
+# presents the recorded certificate.
 lab_init() {
   [ -f "$LAB_MAIN_TREE/.env.lab" ] || die ".env.lab is missing"
   lab_turn
+  LAB_TREE=$(lab_tree) || die 'git cannot read the working tree'
   # shellcheck disable=SC1091
   . "$LAB_MAIN_TREE/.env.lab"
   for name in LAB_API_URL LAB_API_HOST_ALLOWED LAB_API_FINGERPRINT LAB_TOKEN_ID \

@@ -67,7 +67,7 @@ else
 fi
 
 tag=$(in_builder release)
-(cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
+lab_archive deploy | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
 in_kiosk 'sh /root/deploy/provision/provision.sh' >&2
 # The seed is for the first provisioning only: a later one would replace
 # the certificate installed on the TLS Certificate page.

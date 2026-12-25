@@ -25,7 +25,7 @@ The workstation has git, a POSIX shell, SSH and curl, but no Go. Builds and test
 
 - **Notice wording is pinned by the handler and browser tests**, which run in the check. Owner decision (2026-12-18): the end-to-end run judges an action by its status and by which notice slot holds the notice (`TestLayoutMarksResultsAsTheLabDriverReadsThem` pins that markup), and reads text only where the text is the result. A change of notice wording needs no end-to-end run. Other page text is read by `scripts/lab/driver` (`main.go`, `browser.go`), `scripts/lab/e2e`, `internal/admin/browser_test.go` and `internal/kiosk/browser_test.go`: after changing such text, search these files for the old text before the run.
 - **Test thoroughly, without needless time.** Owner decision (2026-12-19): no cap on reruns. A failure is fixed and its test run again as often as it takes; a comparison is three alternating runs of each side, once; a suite is never rerun only to confirm a pass.
-- **The lab commands take turns**, and each copies the working tree to the builder. Do not edit files during a check or an end-to-end run: `scripts/release.sh` accepts a run that passed on the same clean commit within a day, and a tree that changed during the run gets no record.
+- **The lab commands take turns**, and each copies the working tree to the builder. Do not edit files during a check or an end-to-end run: `scripts/release.sh` accepts a run that passed on the same files within a day, before or after their commit, and a tree that changed during the run gets no record.
 - **One end-to-end run per change.** What `go test`, the check or a look in the builder can show is not tried with the end-to-end run.
 
 ## Rules for every change

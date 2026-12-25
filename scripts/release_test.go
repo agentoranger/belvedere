@@ -29,7 +29,7 @@ const (
 // The stand-ins. curl answers from a file named by the URL's path and fails
 // without one, as with --fail. A request that changes something is recorded,
 // with what it sent, and what a signed-in reader then sees of the release
-// page is in the file page. A lab run leaves its receipt as lab_passed does.
+// page is in the file page. A lab run leaves its records as lab_passed does.
 const (
 	curl = `file=
 for last; do
@@ -62,11 +62,14 @@ cat "$STAND/$name"
 	date = "echo $NOW\n"
 	lab  = `run=${0##*/}
 echo "$run" >>"$STAND/ran"
-mkdir -p ".lab/evidence/$run-$(git rev-parse HEAD)-$NOW"
-echo "$(git rev-parse HEAD) $NOW" >".lab/passed-$run"
+records=".lab/evidence/$run-$(git rev-parse 'HEAD^{tree}')-$NOW"
+mkdir -p "$records"
+echo 'made now' | tee "$records/build.txt" >"$records/kiosk.txt"
+git tag --list | tail -n 1 >"$records/previous.txt"
 `
 	advisories = `[ ! -e "$STAND/unscanned" ] || exit 1
 echo "one advisory for $1"
+cp "$2" "$STAND/listed"
 mkdir .lab/advisories
 printf '> [!WARNING]\n> Do this.\n\n' >.lab/advisories/notice.md
 printf 'Scanned.\n\n| "One" | a\\b |\n' >.lab/advisories/assessment.md
@@ -80,7 +83,7 @@ done
 type desk struct {
 	t           *testing.T
 	tree, stand string
-	head        string
+	files       string // git's name for the files of the commit
 }
 
 func newDesk(t *testing.T) *desk {
@@ -114,7 +117,7 @@ func newDesk(t *testing.T) *desk {
 	d.git("add", ".")
 	d.git("commit", "--quiet", "--message", "The first")
 	d.git("push", "--quiet", "origin", "main")
-	d.head = strings.TrimSpace(d.git("rev-parse", "HEAD"))
+	d.files = strings.TrimSpace(d.git("rev-parse", "HEAD^{tree}"))
 	return d
 }
 
@@ -134,11 +137,13 @@ func (d *desk) answer(path, body string) {
 	d.write(filepath.Join(d.stand, strings.ReplaceAll(api+path, "/", "_")), body)
 }
 
-// receipt leaves the receipt of a run, and its records.
-func (d *desk) receipt(run, line string) {
+// passed leaves the records of a run, in a folder named for what it tested
+// and when. The end-to-end run updated from the release previous.
+func (d *desk) passed(run, of, at, previous string) {
 	d.t.Helper()
-	d.write(filepath.Join(d.tree, ".lab/passed-"+run), line)
-	d.write(filepath.Join(d.tree, ".lab/evidence", run+"-"+strings.ReplaceAll(strings.TrimSpace(line), " ", "-"), "records"), "")
+	for name, body := range map[string]string{"build.txt": "made at " + at, "kiosk.txt": "listed at " + at, "previous.txt": previous + "\n"} {
+		d.write(filepath.Join(d.tree, ".lab/evidence", run+"-"+of+"-"+at, name), body)
+	}
 }
 
 func (d *desk) command(name string, args ...string) (string, error) {
@@ -305,30 +310,29 @@ func TestPageIsCompletedFromWhatTheReleaseKept(t *testing.T) {
 	}
 }
 
-// Only a receipt that says for certain that the commit passed within the
-// last day stands for a run.
-func TestReceiptStandsForARunForADay(t *testing.T) {
+// Only records that say for certain that the files of the commit passed
+// within the last day stand for a run.
+func TestRecordsStandForARunForADay(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		line string // HEAD stands for the commit
-		kept bool
+		of, at string // FILES stands for the commit's files
+		kept   bool
 	}{
-		"just made":            {fmt.Sprintf("HEAD %d\n", now), true},
-		"a second under a day": {fmt.Sprintf("HEAD %d\n", now-86399), true},
-		"a day old":            {fmt.Sprintf("HEAD %d\n", now-86400), false},
-		"a second ahead":       {fmt.Sprintf("HEAD %d\n", now+1), false},
-		"another commit":       {fmt.Sprintf("%040d %d\n", 1, now), false},
-		"no time":              {"HEAD\n", false},
-		"no number":            {"HEAD 18e8\n", false},
-		"an octal number":      {"HEAD 01800000000\n", false},
-		"empty":                {"", false},
-		"more than two words":  {fmt.Sprintf("HEAD %d %d\n", now, now), false},
+		"just made":            {"FILES", fmt.Sprint(now), true},
+		"a second under a day": {"FILES", fmt.Sprint(now - 86399), true},
+		"a day old":            {"FILES", fmt.Sprint(now - 86400), false},
+		"a second ahead":       {"FILES", fmt.Sprint(now + 1), false},
+		"of other files":       {fmt.Sprintf("%040d", 1), fmt.Sprint(now), false},
+		"no time":              {"FILES", "", false},
+		"no number":            {"FILES", "18e8", false},
+		"an octal number":      {"FILES", "01800000000", false},
+		"more than a time":     {"FILES", fmt.Sprint(now, ".new"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := newDesk(t)
-			d.receipt("check", strings.Replace(test.line, "HEAD", d.head, 1))
-			d.receipt("e2e", fmt.Sprintf("%s %d\n", d.head, now-60))
+			d.passed("check", strings.Replace(test.of, "FILES", d.files, 1), test.at, "")
+			d.passed("e2e", d.files, fmt.Sprint(now-60), "")
 			want := "check"
 			if test.kept {
 				want = ""
@@ -338,14 +342,90 @@ func TestReceiptStandsForARunForADay(t *testing.T) {
 			}
 		})
 	}
-	t.Run("without its records", func(t *testing.T) {
-		t.Parallel()
+	// An interrupted run, or a hand in the folder, can leave one without what
+	// a later reader needs.
+	for run, file := range map[string]string{"check": "build.txt", "e2e": "kiosk.txt"} {
+		t.Run(run+" without its records", func(t *testing.T) {
+			t.Parallel()
+			d := newDesk(t)
+			for _, one := range []string{"check", "e2e"} {
+				d.passed(one, d.files, fmt.Sprint(now), "")
+			}
+			d.write(filepath.Join(d.tree, ".lab/evidence", fmt.Sprintf("%s-%s-%d", run, d.files, now), file), "")
+			if out, ran, ok := d.release(); !ok || ran != run {
+				t.Errorf("released %v after the runs %q, want %q again:\n%s", ok, ran, run, out)
+			}
+		})
+	}
+}
+
+// A run tests files, not a commit: what passed before the commit counts for
+// it, and not for a commit that changes a name or a mode.
+func TestRunBeforeTheCommitCounts(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		change []string
+		ran    string
+	}{
+		"the same files": {[]string{"commit", "--quiet", "--allow-empty", "--message", "Another"}, ""},
+		"one file less":  {[]string{"rm", "--quiet", ".gitignore"}, "check e2e"},
+		"another name":   {[]string{"mv", ".gitignore", "ignored"}, "check e2e"},
+		"another mode":   {[]string{"update-index", "--chmod=-x", ".gitignore"}, "check e2e"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDesk(t)
+			for _, run := range []string{"check", "e2e"} {
+				d.passed(run, d.files, fmt.Sprint(now-60), "")
+			}
+			d.write(filepath.Join(d.tree, ".git/info/exclude"), ".lab\n")
+			d.git(test.change...)
+			if test.ran != "" {
+				d.git("commit", "--quiet", "--message", "Another")
+				d.git("reset", "--quiet", "--hard")
+			}
+			d.git("push", "--quiet", "origin", "main")
+			if out, ran, ok := d.release(); !ok || ran != test.ran {
+				t.Errorf("released %v after the runs %q, want %q:\n%s", ok, ran, test.ran, out)
+			}
+		})
+	}
+}
+
+// An end-to-end run that updated from another release than the newest did not
+// show that the newest one's kiosks can take this release.
+func TestEndToEndRunCountsForTheNewestReleaseOnly(t *testing.T) {
+	t.Parallel()
+	for previous, want := range map[string]string{"v0.9.0": "", "v0.8.0": "e2e", "": "e2e"} {
 		d := newDesk(t)
-		d.write(filepath.Join(d.tree, ".lab/passed-check"), fmt.Sprintf("%s %d\n", d.head, now))
-		if out, ran, ok := d.release(); !ok || ran != "check e2e" {
-			t.Errorf("released %v after the runs %q, want both runs:\n%s", ok, ran, out)
+		d.git("tag", "v0.8.0")
+		d.git("tag", "v0.9.0")
+		d.passed("check", d.files, fmt.Sprint(now-60), "")
+		d.passed("e2e", d.files, fmt.Sprint(now-60), previous)
+		if out, ran, ok := d.release(); !ok || ran != want {
+			t.Errorf("updated from %q: released %v after the runs %q, want %q:\n%s", previous, ok, ran, want, out)
 		}
-	})
+	}
+}
+
+// The release is assessed with what its own end-to-end run listed, whatever
+// a later run of other files left, and says which runs it stands on.
+func TestReleaseIsAssessedWithItsOwnRun(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.write(filepath.Join(d.tree, ".lab/kiosk.txt"), "of other files")
+	d.passed("e2e", fmt.Sprintf("%040d", 1), fmt.Sprint(now-10), "")
+	d.passed("e2e", d.files, fmt.Sprint(now-90), "")
+	d.passed("e2e", d.files, fmt.Sprint(now-60), "")
+	out, ran, ok := d.release()
+	if listed := fmt.Sprint("listed at ", now-60); !ok || ran != "check" || d.left("listed") != listed {
+		t.Errorf("released %v after the runs %q with the list %q, want the check alone and %q:\n%s", ok, ran, d.left("listed"), listed, out)
+	}
+	head := strings.TrimSpace(d.git("rev-parse", "HEAD"))
+	body, err := os.ReadFile(filepath.Join(d.tree, ".lab/evidence", fmt.Sprintf("release-%s-%d", head, now), "release.txt"))
+	if want := fmt.Sprintf("release v1.0.0\ncommit %s\nruns check-%s-%d e2e-%s-%d\n", head, d.files, now, d.files, now-60); err != nil || string(body) != want {
+		t.Errorf("the release's record is %q, error %v, want %q", body, err, want)
+	}
 }
 
 // An advisory, or a scan that could not run, gates nothing.

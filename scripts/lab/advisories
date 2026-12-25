@@ -3,26 +3,32 @@
 # source and build, Caddy, and Alpine's packages. It informs and gates
 # nothing.
 #
-#   scripts/lab/advisories         brings the assessment in SECURITY.md up to
-#                                  date
-#   scripts/lab/advisories TAG     leaves SECURITY.md alone: for the release
-#                                  TAG, whose page scripts/release.sh makes
+#   scripts/lab/advisories             brings the assessment in SECURITY.md up
+#                                      to date
+#   scripts/lab/advisories TAG LIST    leaves SECURITY.md alone: for the release
+#                                      TAG, whose page scripts/release.sh makes
 #
-# What Alpine installs, Caddy included, comes from the list that the last
-# end-to-end run to pass left of one of its kiosks (.lab/kiosk.txt). The page,
-# the files of a release and the scanner's reports are left in .lab/advisories.
+# What Alpine installs, Caddy included, comes from a list that an end-to-end
+# run left of one of its kiosks: LIST, of the run that passed on the release,
+# or that of the last run to pass (.lab/kiosk.txt). The page, the files of a
+# release and the scanner's reports are left in .lab/advisories.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
 # shellcheck source=scripts/lab/builder.sh
 . "$(dirname "$0")/builder.sh"
 
-[ "$#" -le 1 ] || die 'usage: scripts/lab/advisories [TAG]'
+[ "$#" -eq 0 ] || [ "$#" -eq 2 ] || die 'usage: scripts/lab/advisories [TAG LIST]'
 version=${1:-$(cd "$LAB_ROOT" && git describe --tags --always --dirty)}
+listed=${2:-$LAB_STATE/kiosk.txt}
+[ -f "$listed" ] || die "there is no list of what a kiosk runs ($listed): run scripts/lab/e2e"
 
 lab_init
-listed=$LAB_STATE/kiosk.txt
-[ -f "$listed" ] || die 'no end-to-end run left a list of what a kiosk runs: run scripts/lab/e2e'
+# An assessment holds for the web server as the tree sets it up. Whoever looks
+# at the records again writes the day into them, which ends this.
+since=$(cd "$LAB_ROOT" && git log -1 --format=%H -- security/assessments.json)
+changed=$(cd "$LAB_ROOT" && git diff --name-only "$since" -- deploy/caddy internal/system/caddyfile.go)
+[ -z "$changed" ] || say "changed since the last assessment, so look again at what is not affected: $changed"
 
 address=$(lab_builder)
 folder=/var/tmp/advisories
@@ -31,4 +37,4 @@ lab_ssh "$address" "cd /src && sh scripts/lab/advisories-builder.sh $folder $(qu
 rm -rf "$LAB_STATE/advisories"
 mkdir -p "$LAB_STATE/advisories"
 lab_ssh "$address" "tar -cf - -C $folder ." | tar -xf - -C "$LAB_STATE/advisories"
-[ "$#" -eq 1 ] || cp "$LAB_STATE/advisories/SECURITY.md" "$LAB_ROOT/SECURITY.md"
+[ "$#" -eq 2 ] || cp "$LAB_STATE/advisories/SECURITY.md" "$LAB_ROOT/SECURITY.md"
