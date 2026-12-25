@@ -4,22 +4,20 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ## v0.29.0 (2026-12-24)
 
-**Every published security advisory that names a part of a kiosk is now listed and assessed in public, and the Updates page shows which versions a kiosk runs.** One advisory affects a kiosk today, and it needs a step in your firewall. The update adds no migration.
+This release introduces a component inventory, published security assessments, and a software bill of materials (SBOM).
 
-### To do
+**Database migration:** None
 
-- **Firewall:** Let only the networks of the tablets and the staff reach the kiosk's HTTPS port. A flaw in Caddy, the kiosk's web server (CVE-2026-97044), lets anyone who reaches that port keep the processor busy, which slows the kiosk down. No data is exposed. This release does not fix it: the fix comes with Caddy's next release, which a kiosk installs by itself once Alpine has it.
+### What's new
 
-### Added
+- **Component inventory:** The Updates page displays the installed component versions, the Go dependencies, and the application's SHA-256 checksum.
+- **Vulnerability reporting:** Each release includes a security assessment of the application, the web server, and the operating system packages. The [current assessment](https://github.com/agentoranger/belvedere/blob/main/SECURITY.md) is updated between releases.
+- **Software bill of materials:** A CycloneDX SBOM, an OpenVEX document, and the complete assessment in JSON are available under the release assets.
 
-- **Updates:** Components, a folded card at the end of the page, lists the versions of Alpine, Caddy and Go, of every module in the kiosk's service, and the SHA-256 checksum of its build. It links to the list of known advisories.
-- **Advisories:** [SECURITY.md](https://github.com/agentoranger/belvedere/blob/main/SECURITY.md) lists each advisory for the service, Caddy and the Alpine packages, with the reason it does or does not affect a kiosk. It also says how to report a flaw privately.
-- **Release page:** From this release on, each page has the advisories known on the day of the release, and a file in the CycloneDX format that lists every part.
+### Changes
 
-### Changed
-
-- **SQLite:** The C library under the database module is updated to its newest version, 1.83.5.
-- **Development:** Advisories hold no release back. A release stops unless GitHub protects the main branch and the release tags from being overwritten.
+- Updated `modernc.org/libc` to 1.83.5.
+- Added repository and release tag protection checks to the release process.
 
 ## v0.28.6 (2026-12-24)
 
