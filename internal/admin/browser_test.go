@@ -302,7 +302,10 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("the notice has the visibility %v once its 15 seconds have passed, want hidden", seen)
 	}
 	b.Click(`button[name=mode][value=dark]`)
-	b.Wait("the notice shown again by the element that showed it before", `document.querySelector('body > .ok') === window.note && getComputedStyle(window.note).visibility === 'visible'`, patience)
+	// The text too: the element is emptied while the POST is on its way, and
+	// an empty one is not hidden by its visibility.
+	b.Wait("the notice shown again by the element that showed it before", `document.querySelector('body > .ok') === window.note &&
+		window.note.textContent.startsWith('Successfully saved the mode.') && getComputedStyle(window.note).visibility === 'visible'`, patience)
 	// Every theme and mode button says whether it is the selected one.
 	if modes := b.Do(`[...document.querySelectorAll('button[name=mode]')].map((b) => b.value + ' ' + b.getAttribute('aria-pressed')).join(', ')`); modes != "light false, dark true, auto false" {
 		t.Errorf("the mode buttons say %q about which one is pressed, want \"light false, dark true, auto false\"", modes)

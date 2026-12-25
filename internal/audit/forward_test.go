@@ -100,6 +100,16 @@ func (s *sender) idle() {
 	eventually(s.t, "the sender has taken its wake-up", func() bool { return len(s.forward.wake) == 0 })
 }
 
+// sent waits until the collector has its first line and the sender has counted
+// it as sent, which is a moment later: a connection that ends in between sends
+// the line again.
+func (s *sender) sent(collector *syslogtest.Server) {
+	s.t.Helper()
+	eventually(s.t, "the collector has the line, and none is waiting", func() bool {
+		return len(collector.Lines()) == 1 && s.forward.Status().Waiting == 0
+	})
+}
+
 // lines returns the lines of the file, as they were written.
 func (s *sender) lines() []string {
 	return strings.Split(strings.TrimRight(s.file.String(), "\n"), "\n")
@@ -223,7 +233,7 @@ func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 	s := start(t)
 	s.forward.Set(to(server, TCP))
 	s.logger.Info("line 0")
-	eventually(t, "the first line has arrived", func() bool { return len(server.Lines()) == 1 })
+	s.sent(server)
 	if server.Lines()[0].Secure {
 		t.Error("a line received over TCP is marked as secure")
 	}
@@ -343,7 +353,7 @@ func TestForwarderMovesToNewDestination(t *testing.T) {
 	s := start(t)
 	s.forward.Set(to(first, TCP))
 	s.logger.Info("for the first collector")
-	eventually(t, "the first collector has its line", func() bool { return len(first.Lines()) == 1 })
+	s.sent(first)
 	s.forward.Set(to(second, TCP))
 	s.logger.Info("for the second collector")
 	eventually(t, "the second collector has its line", func() bool { return len(second.Lines()) == 1 })

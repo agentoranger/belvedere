@@ -964,14 +964,30 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	b.restless = true
 	b.run(noon)
 	b.ran = nil
+	// Without it, the watch's first run writes the status, which is the last
+	// thing a run does.
+	if err := os.Remove(filepath.Join(b.paths.Answers, system.StatusFile)); err != nil {
+		t.Fatal(err)
+	}
+	until := func(what string, yes func(system.Status) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !yes(b.desk.Status()); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("waited 10 seconds for the status of %s", what)
+			}
+		}
+	}
+	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- watch(context.Background(), b.paths, b.tools(), 600*time.Millisecond, 5*time.Millisecond, time.Minute)
+		done <- watch(ctx, b.paths, b.tools(), time.Minute, 5*time.Millisecond, time.Minute)
 	}()
-	time.Sleep(150 * time.Millisecond)
+	until("the first run", func(s system.Status) bool { return !s.At.IsZero() })
 	if err := b.desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
+	until("the run for the request", func(s system.Status) bool { return s.Serial == b.desk.Request().Serial })
+	stop()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
