@@ -183,7 +183,7 @@ wait_task() {
   # Every waiting loop counts in this one global, so none calls another
   # inside its loop.
   tries=0
-  while [ "$tries" -lt 300 ]; do
+  while [ "$tries" -lt 600 ]; do
     status=$(api GET "/nodes/$LAB_NODE/tasks/$task/status") || die "cannot read task $1"
     case $status in
     *'"status":"stopped"'*)
@@ -196,7 +196,7 @@ wait_task() {
       ;;
     esac
     tries=$((tries + 1))
-    sleep 2
+    sleep 1
   done
   die "task $1 did not finish in ten minutes"
 }
@@ -340,11 +340,11 @@ lab_stop() {
   fi
 }
 
-# lab_destroy VMID: stops and destroys one of the harness's own containers.
+# lab_destroy VMID: destroys one of the harness's own containers. The host
+# stops it first (force).
 lab_destroy() {
   lab_owned "$1" || die "refusing to destroy $1: it is not a harness container, or its configuration cannot be read"
   say "destroying container $1"
-  lab_stop "$1"
   upid=$(api DELETE "/nodes/$LAB_NODE/lxc/$1?purge=1&force=1") || die "cannot destroy $1: $upid"
   wait_task "$(printf '%s' "$upid" | json_field data)"
 }
@@ -354,7 +354,7 @@ lab_destroy() {
 # exists to prevent.
 lab_address() {
   tries=0
-  while [ "$tries" -lt 60 ]; do
+  while [ "$tries" -lt 120 ]; do
     address=$(api GET "/nodes/$LAB_NODE/lxc/$1/interfaces" 2>/dev/null |
       grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -v '^127\.' | head -n 1) || true
     if [ -n "$address" ]; then
@@ -367,7 +367,7 @@ lab_address() {
       return 0
     fi
     tries=$((tries + 1))
-    sleep 2
+    sleep 1
   done
   die "container $1 got no address"
 }
@@ -390,12 +390,12 @@ quote() {
 
 lab_wait_ssh() {
   tries=0
-  while [ "$tries" -lt 60 ]; do
+  while [ "$tries" -lt 120 ]; do
     if lab_ssh "$1" true 2>/dev/null; then
       return 0
     fi
     tries=$((tries + 1))
-    sleep 2
+    sleep 1
   done
   die "cannot sign in over SSH at $1"
 }
