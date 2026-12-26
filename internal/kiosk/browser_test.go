@@ -131,6 +131,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"a check-out that fails":  failedScene,
 		"a check-in sent again":   resentScene,
 		"an entry that is gone":   goneScene,
+		"an update rolled back":   rolledBackScene,
 		"the Done button":         doneScene,
 		"the page reloads itself": reloadScene,
 	} {
@@ -611,6 +612,48 @@ func resentScene(t *testing.T) {
 	if len(sent) != 4 || sent[1] != sent[0] || sent[2] != sent[0] || sent[3] == sent[0] {
 		t.Errorf("the check-ins sent: %q, want three with one id and a fourth with another", sent)
 	}
+	f.intact()
+}
+
+// An update is rolled back while a guest is partway through on the page it
+// brought. The earlier service cannot read what that page sends, and its
+// refusal names no field. The page then loads itself again: if it only said to
+// try again, every further tap on I agree would be refused too. The same
+// refusal by the page's own release costs the guest nothing they typed.
+func rolledBackScene(t *testing.T) {
+	f := setup(t)
+	var refuses, earlier atomic.Bool
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case refuses.Load() && r.Method == http.MethodPut:
+			fail(w, http.StatusBadRequest, errInvalid)
+		case earlier.Load() && r.URL.Path == "/":
+			page := httptest.NewRecorder()
+			f.handler.ServeHTTP(page, r)
+			fmt.Fprint(w, strings.Replace(page.Body.String(), `data-version="`+version+`"`, `data-version="v0.1.0"`, 1))
+		default:
+			f.handler.ServeHTTP(w, r)
+		}
+	}))
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	b.fill("Jane Doe", "Acme", "Sam Host", "Meeting")
+	b.screen("agreement")
+	b.Wait("the I agree button to be enabled (the NDA text fits the screen)", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Do(`window.old = true`)
+
+	refuses.Store(true)
+	b.Click("#agree")
+	b.Wait("the notice to try again after a refusal that names no field", `document.querySelector('#notice').textContent === 'The request could not be completed. Please try again.' && !document.querySelector('#agreement .actions').inert`, 3*time.Second)
+	// Nothing shows when the page has compared its release with the service's.
+	time.Sleep(300 * time.Millisecond)
+	if stays := b.Do(`window.old === true && !document.querySelector('#agreement').hidden && document.querySelector('#who').textContent`); stays != "Jane Doe, Acme" {
+		t.Errorf("after a refusal by the page's own release the agreement screen names the guest as %v, want Jane Doe, Acme on the same page", stays)
+	}
+
+	earlier.Store(true)
+	b.Click("#agree")
+	b.Wait("the page of the earlier release", `window.old === undefined && document.readyState === 'complete' && document.body.dataset.version === 'v0.1.0'`, 5*time.Second)
 	f.intact()
 }
 

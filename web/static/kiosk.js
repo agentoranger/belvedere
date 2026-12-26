@@ -174,6 +174,8 @@ function problem(result, text = TRY_AGAIN) {
   } else if (reason === 'rate_limited') {
     say('Please wait a moment, then try again.');
   } else {
+    // After a rollback, the earlier release cannot read what its successor's page sends.
+    if (reason === 'invalid') renewAgreement();
     say(text);
   }
 }
