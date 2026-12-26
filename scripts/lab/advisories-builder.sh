@@ -80,7 +80,7 @@ valid() {
   # OpenVEX has no document without a statement.
   [ -f "$folder/$file" ] || return 0
   (cd "$folder" && GOFLAGS=-mod=mod go run github.com/santhosh-tekuri/jsonschema/cmd/jv@latest \
-    --assert-format "$1" "$file") >"$folder/$2.log" 2>&1 && return
+    --map "$cyclonedx=$folder/schemas" --assert-format "$1" "$file") >"$folder/$2.log" 2>&1 && return
   grep -v '^go: downloading ' "$folder/$2.log" >&2
   return 1
 }
@@ -102,7 +102,16 @@ done
 go run ./scripts/lab/vulnreport "$folder" "$version"
 
 cp security/assessment.schema.json "$folder/schema.json"
+# CycloneDX's schema refers to two more. All three come from the repository
+# that its website is made from: the website can serve an error page as one.
+cyclonedx=http://cyclonedx.org/schema
+mkdir "$folder/schemas"
+for name in bom-1.6 jsf-0.82 spdx; do
+  curl --fail --silent --show-error --max-time 60 --output "$folder/schemas/$name.schema.json" \
+    "https://raw.githubusercontent.com/CycloneDX/specification/master/schema/$name.schema.json"
+done
 valid schema.json security
-valid http://cyclonedx.org/schema/bom-1.6.schema.json cdx
+valid "$cyclonedx/bom-1.6.schema.json" cdx
 valid https://raw.githubusercontent.com/openvex/spec/main/openvex_json_schema.json openvex
+rm -rf "$folder/schemas"
 echo 'every file matches the schema of its format'
