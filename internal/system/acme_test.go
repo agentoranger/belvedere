@@ -59,6 +59,8 @@ func TestACMEClean(t *testing.T) {
 		{ACME{Name: "kiosk.example.com", Contact: "it-@example.com"}, ""},
 		{ACME{Name: "kiosk.example.com", Contact: "a@example.com, b@example.com"}, "single email address"},
 		{ACME{Name: "kiosk.example.com", Contact: "<it@example.com>"}, "single email address"},
+		// An invisible character, which the address syntax allows.
+		{ACME{Name: "kiosk.example.com", Contact: "it@exam\u200bple.com"}, "single email address"},
 		// 254 characters, the longest address, and one more.
 		{ACME{Name: "kiosk.example.com", Contact: strings.Repeat("a", 242) + "@example.com"}, ""},
 		{ACME{Name: "kiosk.example.com", Contact: strings.Repeat("a", 243) + "@example.com"}, "single email address"},

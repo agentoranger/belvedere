@@ -1,11 +1,11 @@
 package system
 
 import (
-	"net/mail"
 	"strings"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -124,13 +124,10 @@ func (a ACME) Clean() (ACME, error) {
 	} else if why := PublicName(a.Name); why != "" {
 		return a, web.Problem(why)
 	}
-	if a.Contact != "" {
-		// It becomes an argument of the ACME client, which must not read
-		// it as an option.
-		if address, err := mail.ParseAddress(a.Contact); err != nil || address.Address != a.Contact || address.Name != "" || a.Contact[0] == '-' ||
-			len(a.Contact) > 254 || !strings.Contains(a.Contact[strings.LastIndexByte(a.Contact, '@'):], ".") {
-			return a, web.Problem("Contact email must be a single email address, for example it@example.com.")
-		}
+	// The contact becomes an argument of the ACME client, which must not read
+	// it as an option.
+	if contact, ok := visit.Email(a.Contact); a.Contact != "" && (!ok || contact[0] == '-') {
+		return a, web.Problem("Contact email must be a single email address, for example it@example.com.")
 	}
 	if a.Terms != "" && !Agreement(a.Terms) {
 		return a, web.Problem("Unknown subscriber agreement.")
