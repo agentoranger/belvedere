@@ -440,6 +440,14 @@ type Status struct {
 	LogDays int `json:"log_days,omitempty"`
 }
 
+// Alert raises and clears the alerts about the web server as this report has
+// it.
+func (s Status) Alert(alerts *web.Alerts, now time.Time) {
+	alerts.Set(web.ACMEFailed, s.ACME.Failed(now))
+	alerts.Set(web.CertificateExpiring, s.Web.Expiring)
+	alerts.Set(web.TLSFailed, s.Web.Verified != nil && s.Web.Verified.Problem != "")
+}
+
 // WebState is the root job's report on the web server: what the installed
 // program can do, what is in force, and what a connection to it showed.
 type WebState struct {

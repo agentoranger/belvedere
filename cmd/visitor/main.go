@@ -585,17 +585,12 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return nil
 		}},
 		{Name: "read the outcome of the last update run", Run: func(context.Context, time.Time) error {
-			// An unreadable outcome counts as a failed update.
 			outcome, err := desk.Outcome()
-			alerts.Set(web.UpdateFailed, err != nil || outcome.Failed)
+			alerts.Set(web.UpdateFailed, outcome.Failed)
 			return err
 		}},
 		{Name: "read the system service's report on the web server", Run: func(_ context.Context, now time.Time) error {
-			status := desk.Status()
-			report := status.Web
-			alerts.Set(web.ACMEFailed, status.ACME.Failed(now))
-			alerts.Set(web.CertificateExpiring, report.Expiring)
-			alerts.Set(web.TLSFailed, report.Verified != nil && report.Verified.Problem != "")
+			desk.Status().Alert(alerts, now)
 			return desk.Settle()
 		}},
 		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {

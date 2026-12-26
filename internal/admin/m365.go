@@ -107,6 +107,7 @@ func (h *Handler) registrationData(r *http.Request, settings m365.Settings) regi
 	page.Portal, page.TeamsAdmin = portals[settings.Cloud][0], portals[settings.Cloud][1]
 	active, next := h.m365.Certificates()
 	page.Active, page.Next = h.describe(active), h.describe(next)
+	h.alerts.Set(web.M365CertificateExpiring, h.m365.Expiring())
 	grant := h.m365.Grant()
 	checked := !grant.At.IsZero()
 	if checked {

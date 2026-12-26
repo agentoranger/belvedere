@@ -588,7 +588,9 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, user store.User, 
 	if p, ok := page.(interface{ reload() int }); ok {
 		v.Reload = p.reload()
 	}
-	// Only an Administrator can act on the backups and the alerts.
+	// Only an Administrator can act on the backups and the alerts. A page
+	// that shows what an alert is about has just set it, so that no page says
+	// that all is in order under an alert of the last minute.
 	if user.Administrator() && !held {
 		v.Notice = h.unkept()
 		v.Undecided = undecided(now)

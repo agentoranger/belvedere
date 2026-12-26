@@ -57,6 +57,7 @@ type answer struct {
 
 func (h *Handler) answer(r *http.Request, state system.State) answer {
 	status := state.Status
+	status.Alert(h.alerts, h.now())
 	a := answer{Never: status.At.IsZero(), Waiting: state.Waiting(), Caddy: status.Caddy}
 	if !a.Waiting {
 		a.Problem = status.Problem
@@ -560,8 +561,9 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	status := state.Status
 	// The schedule uses the container's time zone.
 	zone := zoneNamed(status.Zone, h.settings.Get().Zone())
-	// An unreadable outcome raises the update alert; the page shows none.
+	// Of an outcome that cannot be read, the page shows only the alert.
 	outcome, _ := h.system.Outcome()
+	h.alerts.Set(web.UpdateFailed, outcome.Failed)
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
 		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended),

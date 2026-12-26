@@ -490,7 +490,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if err := errors.Join(os.Remove(filepath.Join(answers, UpdateFile)), os.Symlink(outside, filepath.Join(answers, UpdateFile))); err != nil {
 		t.Fatal(err)
 	}
-	if outcome, err := desk.Outcome(); err == nil || !reflect.DeepEqual(outcome, Outcome{}) {
+	if outcome, err := desk.Outcome(); err == nil || !reflect.DeepEqual(outcome, Outcome{Failed: true}) {
 		t.Errorf("Outcome for a symbolic link that leads out of the folder: %+v, error %v; want the zero value and an error", outcome, err)
 	}
 }

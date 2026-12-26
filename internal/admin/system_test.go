@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"html/template"
 	"maps"
 	"math/big"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/system"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // rootAnswers writes what the root job would: its status for the current
@@ -619,6 +621,54 @@ func TestUpdatesPageDatesAnOldProblem(t *testing.T) {
 			t.Errorf("a problem since %v is not shown with the time %q", since, when)
 		}
 	}
+}
+
+// A page that shows what an alert is about shows the alert as that stands,
+// not as the last check of the minute left it: the banner goes with the
+// answer that says that all is in order, and is there with a failure.
+func TestPagesSettleTheirAlerts(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	settles := func(when, method, path string, raised bool, codes ...string) {
+		t.Helper()
+		for _, code := range codes {
+			f.alerts.Set(code, !raised)
+		}
+		body := f.request(method, path, session, nil).Body.String()
+		for _, code := range codes {
+			if shown := strings.Contains(body, template.HTMLEscapeString(f.admin.AlertSays(code))); f.alerts.Raised(code) != raised || shown != raised {
+				t.Errorf("%s, %s %s leaves the alert %s raised: %v, and shows it: %v; want %v for both", when, method, path, code, f.alerts.Raised(code), shown, raised)
+			}
+		}
+	}
+	server := []string{web.ACMEFailed, web.CertificateExpiring, web.TLSFailed}
+	for _, path := range []string{"/admin/web", certificatePath, "/admin/updates"} {
+		f.rootStatus(system.Status{})
+		settles("with a web server in order", "GET", path, false, server...)
+		f.rootStatus(system.Status{ACME: system.ACMEState{Uninstalled: "The certificate does not match the key."},
+			Web: system.WebState{Expiring: true, Verified: &system.Verification{Problem: "Port 80 accepts connections, but it is off."}}})
+		settles("with a web server that is not in order", "GET", path, true, server...)
+	}
+	outcome := filepath.Join(f.answers, system.UpdateFile)
+	for _, test := range []struct {
+		when, text string
+		failed     bool
+	}{
+		{"after an update that worked", "v1.2.3 is running.\n", false},
+		{"after one that failed", web.UpdateFailed + "\n", true},
+	} {
+		if err := os.WriteFile(outcome, []byte(test.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		settles(test.when, "GET", "/admin/updates", test.failed, web.UpdateFailed)
+	}
+	// An outcome that cannot be read counts as a failure.
+	if err := errors.Join(os.Remove(outcome), os.Mkdir(outcome, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	settles("with an outcome that cannot be read", "GET", "/admin/updates", true, web.UpdateFailed)
+	settles("with a certificate that is valid for years", "POST", "/admin/m365/check", false, web.M365CertificateExpiring)
 }
 
 // A scheduled run waits for its random delay after its hour. Meanwhile the

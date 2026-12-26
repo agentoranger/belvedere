@@ -75,6 +75,7 @@ func (h *Handler) auditingData(r *http.Request, settings audit.Settings) auditin
 	page.Held = h.when(r, page.Listing.Since)
 	page.Unread = unloaded(h.audit.Fault())
 	client, err := h.audit.Client()
+	h.alerts.Set(web.SyslogCertificateExpiring, h.audit.Expiring())
 	if page.Unusable = unloaded(err); client != nil {
 		info := certs.Describe(client, nil)
 		page.Client = &clientCertificate{Subject: info.Subject, Issuer: info.Issuer, Fingerprint: info.Fingerprint, validity: h.validity(client)}
@@ -117,8 +118,6 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "auditing")
-	// Only forwarding over TLS presents the client certificate.
-	h.alerts.Set(web.SyslogCertificateExpiring, h.audit.Expiring())
 	now := h.audit.Settings()
 	done := "Successfully saved the settings."
 	switch {
@@ -174,9 +173,6 @@ func (h *Handler) setClient(w http.ResponseWriter, r *http.Request, user store.U
 		h.fail(w, r, user, err)
 		return
 	}
-	// The alert is about this certificate, so the answer does not show it as
-	// the last check found it.
-	h.alerts.Set(web.SyslogCertificateExpiring, h.audit.Expiring())
 	what := "syslog client certificate removed"
 	if bundle != nil {
 		what = "syslog client certificate " + certs.Describe(bundle.Leaf, nil).Fingerprint

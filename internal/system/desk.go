@@ -416,7 +416,7 @@ type Outcome struct {
 
 // Outcome returns the outcome of the last update run. No file means that no
 // run has finished yet. An error means the file cannot be read, which a
-// healthy update never leaves behind.
+// healthy update never leaves behind, so the run counts as failed.
 func (d *Desk) Outcome() (Outcome, error) {
 	var outcome Outcome
 	text, err := d.answer(UpdateFile)
@@ -424,6 +424,7 @@ func (d *Desk) Outcome() (Outcome, error) {
 		return outcome, nil
 	}
 	if err != nil {
+		outcome.Failed = true
 		return outcome, err
 	}
 	for line := range strings.Lines(string(text)) {
