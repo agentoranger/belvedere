@@ -448,10 +448,11 @@ offered() {
 }
 
 # The updates: the previous release updated to the working tree, a broken
-# release rolled back after a kill and tried again with its own modules, and
-# its fix. The repository that this kiosk follows gets these releases, and no
-# other kiosk's gets any. Its proxy has a newer release of a module from the
-# start, so that each release has newer modules than its own.
+# release rolled back after a kill and tried again with its own modules, a
+# return to Alpine's web server and to the kiosk's own, and the fix of the
+# broken release. The repository that this kiosk follows gets these releases,
+# and no other kiosk's gets any. Its proxy has a newer release of a module
+# from the start, so that each release has newer modules than its own.
 story_updates() {
   updated_kiosk "http://$builder:8080/changing.git" good
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
@@ -501,10 +502,19 @@ story_updates() {
     fail 'the update run did not roll back to v0.1.0 a second time'
   in_kiosk 'grep -q "^v0\.2\.0 go[^ ]* It failed its health check\.$" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
 
+  # As on a kiosk that comes from a release before v0.31.0. Alpine's program
+  # is replaced as by an upgrade in an earlier run that then failed: this run
+  # must restart Caddy.
+  step "back on Alpine's web server by the operator's guide, the next update run restarts that one and builds the kiosk's own"
+  guide "### Go back to Alpine's web server"
+  in_kiosk 'sh -s' <"$commands" || fail "the guide's commands for Alpine's web server failed"
+  in_kiosk 'cp -p /usr/sbin/caddy /usr/sbin/caddy.new && mv /usr/sbin/caddy.new /usr/sbin/caddy'
+  in_kiosk "$update --now" || fail "the update run that builds the kiosk's own web server failed"
+  in_kiosk 'grep -qx "Web server upgraded and restarted\." /var/lib/visitor-update/status' ||
+    fail 'the update run did not restart Caddy, whose program an earlier upgrade had replaced'
+  serves 'v2[0-9.]*' || fail "the web server is not the kiosk's own build after the update run"
+
   step 'the next update run skips the failed release, and the alert stays raised'
-  # The previous release's script did not note what it had built v0.1.0 from,
-  # so the first run that stays with that release builds it once more.
-  in_kiosk "$update --now" || fail 'the update run that builds the running release again failed'
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
   # The first of the two builds is the killed run's, appended to the log by
   # the daily start.
@@ -545,25 +555,19 @@ story_updates() {
   looked_at
 }
 
-# The web server: the previous release's kiosk builds its own, which then
-# runs in FIPS mode, through one that does not start, a release of Caddy
-# alone and a restart. At the end the kiosk goes back to the previous release.
-# It alone is offered a made-up release of Caddy.
+# The web server: the one that the previous release built runs in FIPS mode,
+# through one that does not start, a release of Caddy alone and a restart. At
+# the end the kiosk goes back to the previous release. It alone is offered a
+# made-up release of Caddy.
 story_caddy() {
   updated_kiosk "$still" server
 
-  # Alpine's program is replaced as by an upgrade in an earlier run that then
-  # failed: this run must restart Caddy.
-  step 'the next update run builds the web server, and FIPS mode is turned on with the same program'
+  step 'FIPS mode is turned on with the web server that the kiosk has'
   caddy=$(lab_ssh "$builder" 'cat /srv/e2e/state/caddy')
-  in_kiosk 'cp -p /usr/sbin/caddy /usr/sbin/caddy.new && mv /usr/sbin/caddy.new /usr/sbin/caddy'
-  in_kiosk "$update --now" || fail 'the first update run of the working tree failed'
-  in_kiosk 'grep -qx "Web server upgraded and restarted\." /var/lib/visitor-update/status' ||
-    fail 'the update run did not restart Caddy, whose program an earlier upgrade had replaced'
   serves "$caddy" || fail "the web server is not a build of Caddy $caddy, which the module proxy lists as the newest"
-  # The root job waited for the update run to end.
-  kiosk_until 20 "grep -q '\"module\": \"v' /var/lib/visitor-update/system.json" ||
-    fail 'the root job has not read what the new web server can do 20 seconds after the update run'
+  # The root job, which reads that, starts with a full minute.
+  kiosk_until 70 "grep -q '\"module\": \"v' /var/lib/visitor-update/system.json" ||
+    fail 'the root job did not read within 70 seconds what the web server can do'
   was="$(program) $(in_kiosk "$find_caddy")"
   play fips required
   now="$(program) $(in_kiosk "$find_caddy")"
@@ -630,8 +634,6 @@ story_caddy() {
   looked_at
 
   step "the kiosk goes back to the previous release by the operator's guide, and that release updates it again"
-  guide "### Go back to Alpine's web server"
-  in_kiosk 'sh -s' <"$commands" || fail "the guide's commands for Alpine's web server failed"
   guide 'To roll back to the previous release by hand:'
   sed "s#<the older folder>#$(in_kiosk "ls $releases" | grep '^v0\.0\.1')#" "$commands" | in_kiosk 'sh -s' ||
     fail "the guide's commands for a rollback failed"
@@ -735,8 +737,8 @@ story_rebuilds() {
     fail "the web server is not built again from github.com/caddyserver/zerossl $server_newer, the newest that the module proxy lists"
 
   # As the first build of an installation is that fails its health check:
-  # there is none before it to go back to. The line is one of the previous
-  # release's, without the cause.
+  # there is none before it to go back to. The line is as a release before
+  # v0.31.0 wrote it, without the cause.
   step 'a running build that is recorded as failed gives way to one with the modules of the release itself'
   in_kiosk "echo v0.1.0 ${name##*-} modules >>/var/lib/visitor-update/failed"
   in_kiosk "$update --now" || fail 'the update run that replaces a build recorded as failed failed'
