@@ -90,7 +90,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 - On SIGTERM the server stops accepting connections, drains in-flight requests, checkpoints the WAL and closes the database.
 - Only startup opens the database. It applies a pending restore or reset, then the migrations, removes sampled index keys from `sqlite_stat4`, and serves. The scheduler's first job verifies the hash chain.
 - Settings saved in the database are read through `internal/settings` and take effect on the next request. No setting is required for startup: with none, the staff pages show what is not yet configured.
-- `/healthz` is the only status route: 200 while the process is up and the database accepts a write transaction, 503 otherwise, and no visitor data. Its JSON body holds `status` (`ok`, or `degraded` in every 503 and in a 200 while an alert is raised), `version` (tag and commit), `nda` (the current NDA text's id), `look` (changes with each build and with any page content an Administrator changes), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `tls_failed`, `acme_failed`, `backup_failed`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`, `syslog_failed`, `syslog_certificate_expiring`, `sharepoint_failed`.
+- `/healthz` is the only status route: 200 while the process is up and the database accepts a write transaction, 503 otherwise, and no visitor data. Its JSON body holds `status` (`ok`, or `degraded` in every 503 and in a 200 while an alert is raised), `version` (tag and commit), `nda` (the current NDA text's id), `look` (changes with each build and with any page content an Administrator changes), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `tls_failed`, `acme_failed`, `backup_failed`, `disk_low`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`, `syslog_failed`, `syslog_certificate_expiring`, `sharepoint_failed`.
 
 ### Frontend rules (**must**)
 
@@ -689,6 +689,8 @@ A broken system package cannot be rolled back automatically, because Alpine keep
 ### Alerts
 
 An alert appears as a code in `/healthz` and as a sentence in a banner on every Administrator page. The service log gets a line for each change, `an alert was raised` as an error and `an alert was cleared` as information, with the code in the field `alert`; where the service knows the cause, a line of its own names it. After a start, each alert that still stands is raised and logged again, and one that ended with the restart gets no line. Each change to the list is emailed to the alerts address while email is on ("Notifications"). A container that is down sends neither a line nor an email, so a monitor can watch `/healthz` without a code change. The alerts of the four destinations (`mail_failed`, `teams_failed`, `syslog_failed`, `sharepoint_failed`) are stored while raised, so a restart does not clear them.
+
+The service raises `disk_low` while less than 500 MB is free on the disk that holds the database. It measures the disk every minute, except during an update run, whose builds take up to 2 GB for some minutes. On a full disk every check-in and every sign-in is refused, while `/healthz`, which writes nothing, still answers with 200.
 
 ## Operations
 

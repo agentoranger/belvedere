@@ -78,6 +78,7 @@ func main() {
 			answers: apply.Production.Answers,
 			log:     apply.Production.Log,
 			open:    store.Open,
+			free:    func() (uint64, error) { return freeSpace(apply.Production.Data) },
 		})
 		if err != nil {
 			logger.Error("the service stopped", slog.String("error", err.Error()))
@@ -142,8 +143,8 @@ The update run starts these as visitor-build, in the folder where it builds Cadd
 }
 
 // wiring is what differs between the service in production and a test of
-// it: file locations, the password work factor and the database driver (a
-// test one fails chosen statements).
+// it: file locations, the password work factor, the database driver (a test
+// one fails chosen statements) and the free disk space.
 type wiring struct {
 	socket  string      // the Unix socket Caddy connects to
 	data    string      // the data directory, which contains the database
@@ -152,6 +153,8 @@ type wiring struct {
 	// passwords' zero value uses the full work factor.
 	passwords auth.Passwords
 	open      func(ctx context.Context, path string) (*store.Store, error)
+	// free returns the disk space left for the data directory, in bytes.
+	free func() (uint64, error)
 }
 
 // run is the whole service. It returns when ctx is done and everything has
@@ -408,7 +411,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	var work sync.WaitGroup
 	work.Go(func() {
-		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, auditing)...)
+		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, auditing, p.free)...)
 	})
 	work.Go(func() { follow(ctx, logger, telling.Follow) })
 	served := make(chan error, 1)
@@ -485,10 +488,21 @@ func follow(ctx context.Context, logger *slog.Logger, deliver func(context.Conte
 	}
 }
 
+// freeSpace returns how many bytes a user other than root can still write to
+// the file system that holds the folder.
+func freeSpace(folder string) (uint64, error) {
+	var disk syscall.Statfs_t
+	if err := syscall.Statfs(folder, &disk); err != nil {
+		return 0, fmt.Errorf("free disk space: %w", err)
+	}
+	return disk.Bavail * uint64(disk.Frsize), nil
+}
+
 // jobs returns the scheduler's jobs. Each is idempotent, so all run at
 // startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
-	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, auditing *audit.Service) []sched.Job {
+	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, auditing *audit.Service,
+	free func() (uint64, error)) []sched.Job {
 	var verified bool       // whether the record was verified since the start
 	var logged time.Time    // when the chain head was last logged
 	var directory time.Time // when the directories are read next
@@ -584,6 +598,19 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 		}},
 		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {
 			return db.ExpireSafetyCopies(now)
+		}},
+		// The builds of an update run take up to 2 GB for some minutes, so the
+		// alert stays as it is until the run has ended.
+		{Name: "check the free disk space", Run: func(_ context.Context, now time.Time) error {
+			if run := desk.Progress(desk.Look(), now); run.Busy && !run.Starting {
+				return nil
+			}
+			left, err := free()
+			// A measurement that failed says nothing about the disk.
+			if err == nil {
+				alerts.Set(web.DiskLow, left < web.LeastSpace)
+			}
+			return err
 		}},
 		// The chain head is logged at startup and daily: a head recorded
 		// where the service cannot rewrite it reveals a rewritten or

@@ -501,6 +501,7 @@ var alertWords = map[string]string{
 	web.SharePointFailed:          "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
 	web.TLSFailed:                 "The web server does not serve its certificate and settings as configured. See the Web Server page.",
 	web.ACMEFailed:                "The certificate from Let's Encrypt could not be renewed or installed. See the TLS Certificate page.",
+	web.DiskLow:                   "The server has less than " + megabytes(web.LeastSpace) + " of free disk space. When the disk is full, check-ins and sign-ins fail. Enlarge the disk or free space on it.",
 }
 
 // AlertSays returns the banner text for an alert, which the alert email

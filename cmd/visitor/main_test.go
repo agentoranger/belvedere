@@ -47,10 +47,11 @@ var seed = map[string]string{
 	"VISITOR_RETENTION_DAYS": "365",
 }
 
-// wired returns a test service's wiring in dir, with a quick password hash.
+// wired returns a test service's wiring in dir, with a quick password hash
+// and just enough free disk space, whatever the disk under the test has.
 func wired(dir string) wiring {
 	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, log: logfile.Log(filepath.Join(dir, "visitor.log")),
-		passwords: auth.Passwords{Rounds: 1000}, open: store.Open}
+		passwords: auth.Passwords{Rounds: 1000}, open: store.Open, free: func() (uint64, error) { return web.LeastSpace, nil }}
 }
 
 // safeBuilder is a log buffer that the service can write while the test
@@ -1042,6 +1043,9 @@ type scheduled struct {
 	found               admin.Directory
 	// held, if set, is called by each backup before its snapshot.
 	held func()
+	// free and unmeasured are what the next measurement of the disk returns.
+	free       uint64
+	unmeasured error
 }
 
 func newScheduled(t *testing.T) *scheduled {
@@ -1095,7 +1099,7 @@ func newScheduled(t *testing.T) *scheduled {
 		t.Fatal(err)
 	}
 	// No test here runs the notify service's job, so it is nil.
-	s.jobs = jobs(logger, s.live, s.db, s.backups, s.alerts, s.desk, registration, read, nil, s.audit)
+	s.jobs = jobs(logger, s.live, s.db, s.backups, s.alerts, s.desk, registration, read, nil, s.audit, func() (uint64, error) { return s.free, s.unmeasured })
 	return s
 }
 

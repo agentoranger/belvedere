@@ -36,7 +36,13 @@ const (
 	// Let's Encrypt renewal has failed for a day, or an issued certificate
 	// could not be installed.
 	ACMEFailed = "acme_failed"
+	// Less than LeastSpace is free on the disk that holds the database.
+	DiskLow = "disk_low"
 )
+
+// LeastSpace is the free disk space, in bytes, below which DiskLow is raised:
+// room for about 65,000 more visits with their seven snapshots.
+const LeastSpace = 500 << 20
 
 // Alerts is the set of currently raised alerts. The zero value is ready to
 // use.

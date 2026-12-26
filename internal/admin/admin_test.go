@@ -1557,3 +1557,15 @@ func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 		}
 	}
 }
+
+// The banner, whose words the alert email uses too, names the limit at which
+// the service raises the alert.
+func TestDiskAlertNamesTheLimit(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.alerts.Set(web.DiskLow, true)
+	page := f.request("GET", "/admin/visits", f.signIn(), nil).Body.String()
+	if words := f.admin.AlertSays(web.DiskLow); words != "The server has less than 500 MB of free disk space. When the disk is full, check-ins and sign-ins fail. Enlarge the disk or free space on it." || !strings.Contains(page, words) {
+		t.Errorf("the text of the disk alert is %q; it differs from the expected text or is not shown on /admin/visits: %s", words, page)
+	}
+}
