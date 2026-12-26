@@ -25,10 +25,12 @@ Requirements: a Proxmox host, and a network from which the container reaches the
 ```sh
 pct create <id> <storage>:vztmpl/<alpine template> --hostname visitor \
   --unprivileged 1 --features nesting=0 --cores 2 --memory 1024 --swap 0 \
-  --rootfs <storage>:4 --net0 name=eth0,bridge=vmbr0,ip=dhcp --onboot 1
+  --rootfs <storage>:8 --net0 name=eth0,bridge=vmbr0,ip=dhcp --onboot 1
 pct start <id>
 pct enter <id>
 ```
+
+The disk of 8 GB leaves room for growth. The tested minimum is 4 GB, and a disk can be enlarged while the kiosk runs: `pct resize <id> rootfs 8G`.
 
 **2. In the container**, run as root:
 

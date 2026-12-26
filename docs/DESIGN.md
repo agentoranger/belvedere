@@ -70,7 +70,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 | Component | Choice | Notes |
 | --- | --- | --- |
 | Tablet | Android, locked to one URL in a kiosk browser | Managed by MDM. No app code on the device. |
-| Container | Unprivileged Alpine LXC on a Proxmox host | 2 vCPU, 1 GB RAM, 4 GB disk, sized for the builds inside it; the service uses about 20 MB. |
+| Container | Unprivileged Alpine LXC on a Proxmox host | 2 vCPU, 1 GB RAM and a disk of 8 GB, of which 4 GB is the tested minimum: sized for the builds inside it; the service uses about 20 MB. |
 | TLS and proxy | Caddy, built on the kiosk from its module | Upstream's standard build without plugins, with the newest modules and a validated cryptographic module. Listens on 443 and redirects 80. |
 | Service | One static Go binary, `CGO_ENABLED=0`, assets embedded | A non-root user under OpenRC's `supervise-daemon`, on a Unix socket only Caddy can access. |
 | Database | SQLite, WAL mode, `STRICT` tables | One file. |
@@ -796,7 +796,7 @@ The end-to-end run provisions each kiosk from an empty template with the script 
 10. **The web server's pages:** settings and certificates from the staff pages applied by root's job; a change to FIPS mode and to a hybrid key exchange alone that nobody confirms, undone, for which an update run waits; a configuration that the previous release generated brought up to date; invalid files that a compromised service could offer refused; a certificate ordered from an ACME authority by DNS-01, and a test order by HTTP-01.
 11. **Backup and rebuild:** a snapshot over SSH and SMB, a new kiosk restored from it, and the chain verified against the head recorded on the first.
 12. **Idempotence and the budgets:** a second provisioning run changes nothing; a reset; idle memory and cold start within their budgets.
-13. **Setup as the README describes:** from a clone alone, with no key, certificate or settings, in the memory and on the disk that the README names, and with the modules that the real proxy gives; Alpine's package of Caddy, installed again, taking nothing over; and the builder making both programs again, bit for bit, from what their folders name.
+13. **Setup as the README describes:** from a clone alone, with no key, certificate or settings, in the memory and on the smallest disk that the README names, and with the modules that the real proxy gives; Alpine's package of Caddy, installed again, taking nothing over; and the builder making both programs again, bit for bit, from what their folders name.
 
 Guardrails (**must**):
 
