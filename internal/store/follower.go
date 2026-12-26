@@ -65,6 +65,16 @@ func (p *Place) Keep(ctx context.Context, seq int64) error {
 	return nil
 }
 
+// Start stores the end of the record as it is now as the position, so that
+// an event which comes before the next run is handled, too.
+func (f *Follower) Start(ctx context.Context) error {
+	head, err := f.store.Head(ctx)
+	if err != nil {
+		return err
+	}
+	return f.store.Keep(ctx, f.key, strconv.FormatInt(head.Seq, 10))
+}
+
 // Resume returns when the destination began failing, as Fail stored it, or
 // zero, so a restart can raise the alert again. Once the follower has read
 // or written the failure, it returns zero.

@@ -490,14 +490,24 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 	if err := f.service.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if place() != "" {
-		t.Errorf("follower position after a restore: %q, want \"\"", place())
-	}
-	// The alert list last emailed is cleared with the position.
-	if all, err := f.store.Settings(ctx); err != nil || len(all) != 0 {
-		t.Errorf("settings stored after a restore: %v, error %v; want none", all, err)
+	// The alert list last emailed is cleared.
+	if all, err := f.store.Settings(ctx); err != nil || len(all) != 1 || place() != head() {
+		t.Errorf("settings stored after a restore: %v, error %v; want only the follower's position, at the end of the record (%s)", all, err, head())
 	}
 	quiet("for an arrival that a restore added", true)
+
+	// A guest can check in before the first run after a restore, and an entry
+	// that the restore brought still owes its message within the hour.
+	f.arrive("NYC", "Restored Two", "Pat Smith", "")
+	f.expect("Kept Entry", people[0])
+	if err := f.service.Skip(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.arrive("NYC", "First After", "Pat Smith", "")
+	f.deliver()
+	if got := f.took(&seen); len(got) != 2 || got[0].subject != "First After has arrived" || !strings.HasPrefix(got[1].subject, "Kept Entry is scheduled to visit you") {
+		t.Errorf("at the first run after a restore: emails sent %+v, want one for the arrival since the restore and one for the entry", got)
+	}
 
 	// A reset leaves a stored position beyond the end of the new record.
 	if err := f.store.Keep(ctx, placeKey, "100000"); err != nil {
@@ -987,8 +997,8 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 	if err := f.service.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if kept := f.kept(); len(kept) != 0 {
-		t.Errorf("stored settings after a restore: %v, want none", kept)
+	if kept := f.kept(); len(kept) != 1 || kept[placeKey] == "" {
+		t.Errorf("stored settings after a restore: %v, want only the follower's position", kept)
 	}
 	// Turning the channel off clears it too, and the alert with it.
 	f.deliver()

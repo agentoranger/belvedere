@@ -36,6 +36,20 @@ func TestFollowStopsAtAVisitThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// A restore reports it: otherwise the list would start at its first run, and
+// a visit from before that would have no item until it ends.
+func TestSkipFailsWhenTheEndOfTheRecordCannotBeRead(t *testing.T) {
+	t.Parallel()
+	db, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), store.OpenWith)
+	f := listedOn(t, true, db)
+	f.on()
+	broken := errors.New("disk I/O error")
+	faults.Fail("SELECT seq, row_hash FROM event", 0, broken)
+	if err := f.audit.Skip(t.Context()); !errors.Is(err, broken) {
+		t.Errorf("Skip while the end of the record cannot be read: error %v, want the error of the failed read", err)
+	}
+}
+
 // A failed write of the alert's state, raised or cleared, is repeated by the
 // next run without a second log line.
 func TestListAlertStateThatWasNotStoredIsStoredByTheNextRun(t *testing.T) {

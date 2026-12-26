@@ -219,15 +219,7 @@ func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	if !to.On || was.On {
 		return nil
 	}
-	head, err := s.store.Head(ctx)
-	if err != nil {
-		return err
-	}
-	place, err := s.listed.Place(ctx, head.Seq)
-	if err != nil {
-		return err
-	}
-	return place.Keep(ctx, head.Seq)
+	return s.listed.Start(ctx)
 }
 
 // Listing is the status of the visitor log.
@@ -246,15 +238,19 @@ func (s *Service) Listing() Listing {
 	return Listing{On: s.settings.SharePoint.On, Since: s.since, Fault: s.why}
 }
 
-// Skip clears the stored state of the list and of log forwarding, so the list
-// restarts at the record's end: visits a restore or reset added are not
+// Skip clears the stored state of the list and of log forwarding and starts
+// the list at the record's end: visits a restore or reset added are not
 // written, and a failure the database brought is not taken for current.
 func (s *Service) Skip(ctx context.Context) error {
 	s.following.Lock()
 	defer s.following.Unlock()
 	// A refused visit is skipped too, so there is no recovery to report.
 	s.raised = false
-	return errors.Join(s.listed.Forget(ctx), s.sent.Forget(ctx))
+	err := errors.Join(s.listed.Forget(ctx), s.sent.Forget(ctx))
+	if err != nil || !s.Settings().SharePoint.On {
+		return err
+	}
+	return s.listed.Start(ctx)
 }
 
 // Follow brings the list up to date with every visit created, ended,

@@ -300,29 +300,40 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 
 	// Visits from while the log is off, or added by a restore, are never
-	// written.
+	// written. One from between the restore and the first run is.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(3, "While Off")
 	f.follow()
-	if kept, err := f.store.Kept(ctx, "audit_sharepoint"); err != nil || kept != "" {
-		t.Errorf("the list's stored position while the visitor log is off: %q, error %v; want \"\"", kept, err)
+	for _, after := range []string{"a run", "a restore"} {
+		if after == "a restore" {
+			if err := f.audit.Skip(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if kept, err := f.store.Kept(ctx, "audit_sharepoint"); err != nil || kept != "" {
+			t.Errorf("the list's stored position after %s while the visitor log is off: %q, error %v; want \"\"", after, kept, err)
+		}
 	}
 	f.on()
-	f.checkIn(4, "After On")
+	f.checkIn(4, "On Site")
+	f.follow()
+	f.checkIn(5, "After On")
 	if err := f.audit.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.checkIn(5, "After Restore")
-	f.follow()
-	if f.item(3) != nil || f.item(4) != nil || f.item(5) != nil {
-		t.Errorf("visits from while the visitor log was off, or from before a restore, were written to the list: %+v", f.provider.Items(f.site, "Visitor Log"))
+	f.checkIn(6, "After Restore")
+	// Nothing would write this end later: a visit's last change is its purge.
+	if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(4), t0.Add(-time.Hour), f.now); err != nil {
+		t.Fatal(err)
 	}
-	f.checkIn(6, "Later")
 	f.follow()
-	if f.item(6) == nil {
-		t.Error("the visit checked in after the restore has no item")
+	if f.item(3) != nil || f.item(5) != nil || f.item(6) == nil {
+		t.Errorf("the list after a restore: %+v, want an item for the visit checked in since, and none for those from while the visitor log was off or from before the restore", f.provider.Items(f.site, "Visitor Log"))
+	}
+	if got := f.item(4); got["VisitState"] != "Checked out" || got["VisitEnded"] == nil {
+		t.Errorf("the item of a visit that ended between the restore and the first run: %+v, want VisitState \"Checked out\" and VisitEnded set", got)
 	}
 	// Skip reports an unreadable record, so the caller does not take the
 	// position as cleared.
@@ -593,8 +604,8 @@ func TestSharePointAlertSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	away, err := f.store.Follower("audit_syslog").Resume(t.Context())
-	if kept, _ := f.store.Kept(t.Context(), "audit_sharepoint"); err != nil || !away.IsZero() || !f.stored().IsZero() || kept != "" {
-		t.Errorf("after Skip: the list's position %q, its stored failure %v, the collector's stored failure %v, error %v; want nothing stored", kept, f.stored(), away, err)
+	if err != nil || !away.IsZero() || !f.stored().IsZero() {
+		t.Errorf("after Skip: the list's stored failure %v, the collector's stored failure %v, error %v; want none stored", f.stored(), away, err)
 	}
 	f.follow()
 	if f.failing || f.item(2) != nil || f.lines() != 3 {

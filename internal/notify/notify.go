@@ -282,9 +282,9 @@ func (s *Service) Deliver(ctx context.Context, now time.Time) error {
 	return s.deliver(ctx, now, true)
 }
 
-// Skip clears each channel's state so it restarts at the end of the record:
-// events a restore or reset added are not notified, and a restored failure
-// is not taken for a current one.
+// Skip clears each channel's state and starts those that are on at the end
+// of the record: events a restore or reset added are not notified, and a
+// restored failure is not taken for a current one.
 func (s *Service) Skip(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,6 +292,9 @@ func (s *Service) Skip(ctx context.Context) error {
 	for _, w := range s.ways {
 		// An alert that is raised now is stored again by the next delivery.
 		errs = append(errs, w.state.Forget(ctx))
+		if w.on() {
+			errs = append(errs, w.state.Start(ctx))
+		}
 	}
 	return errors.Join(errs...)
 }

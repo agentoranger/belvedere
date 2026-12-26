@@ -50,7 +50,7 @@ func TestTeamsRejectionChangesNothingWhenTheListCannotBeRead(t *testing.T) {
 }
 
 // The scheduler logs a delivery's error, and a restore reports that of
-// clearing the positions. A record that cannot be read is such an error:
+// setting the positions. A record that cannot be read is such an error:
 // taken for one that holds nothing, a message would stay unsent, or a
 // restored alert list would stand as the current one, and nobody would know.
 func TestRecordThatCannotBeReadFailsTheDeliveryAndTheSkip(t *testing.T) {
@@ -66,6 +66,7 @@ func TestRecordThatCannotBeReadFailsTheDeliveryAndTheSkip(t *testing.T) {
 	}
 	const stored = "SELECT value FROM setting WHERE key = ?"
 	deliver := func() error { return service.Deliver(ctx, f.now) }
+	skip := func() error { return service.Skip(ctx) }
 	broken := errors.New("disk I/O error")
 	for name, read := range map[string]struct {
 		statement string
@@ -74,7 +75,8 @@ func TestRecordThatCannotBeReadFailsTheDeliveryAndTheSkip(t *testing.T) {
 		"the end of the record, for a delivery":     {"SELECT seq, row_hash FROM event", deliver},
 		"the expected guests, for a delivery":       {"FROM expected_guest", deliver},
 		"the stored alert list, for an alert email": {stored, func() error { return service.tell(ctx, service.byMail, true, it) }},
-		"the stored alert list, for Skip":           {stored, func() error { return service.Skip(ctx) }},
+		"the stored alert list, for Skip":           {stored, skip},
+		"the end of the record, for Skip":           {"SELECT seq, row_hash FROM event", skip},
 	} {
 		faults.Fail(read.statement, 0, broken)
 		if err := read.by(); !errors.Is(err, broken) {
