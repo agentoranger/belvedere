@@ -98,14 +98,18 @@ func (f *fixture) snapshot(_ context.Context, path string) error {
 	return err
 }
 
-// run fakes the programs. The fake ssh-keygen creates its two files; the
-// fake copies only return the configured output and error.
+// run fakes the programs. The fake ssh-keygen creates its two files and, like
+// the real one without a terminal, fails if there is a private key already;
+// the fake copies only return the configured output and error.
 func (f *fixture) run(_ context.Context, dir, program string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call{dir: dir, program: program, args: args})
 	if program == sshKeygen {
 		key := args[len(args)-1]
+		if _, err := os.Stat(key); err == nil {
+			return []byte(key + " already exists.\nOverwrite (y/n)? "), errors.New("exit status 1")
+		}
 		if err := os.WriteFile(key, []byte("the private half\n"), 0o600); err != nil {
 			return nil, err
 		}
@@ -301,17 +305,38 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	}
 }
 
+// An ssh-keygen that was cut off leaves half a key pair, and a power failure
+// leaves files without their content. Kept, such a pair would show no public
+// key, or one that no private key answers, and every copy would fail.
+func TestIncompleteKeyPairIsReplaced(t *testing.T) {
+	t.Parallel()
+	const private, public = "an older private half\n", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld belvedere\n"
+	for name, left := range map[string]map[string]string{
+		"no private key":        {"id_ed25519.pub": public},
+		"no public key":         {"id_ed25519": private},
+		"an empty public key":   {"id_ed25519": private, "id_ed25519.pub": ""},
+		"an empty private key":  {"id_ed25519": "", "id_ed25519.pub": public},
+		"nothing in both files": {"id_ed25519": "", "id_ed25519.pub": ""},
+	} {
+		f := setup(t)
+		for file, body := range left {
+			if err := os.WriteFile(filepath.Join(f.dir, "backup", file), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.save(overSSH, "")
+		if len(f.calls) != 1 || f.file("backup/id_ed25519") != "the private half\n" || f.PublicKey() != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere" {
+			t.Errorf("a save after a pair with %s: programs run %+v, private key %q, public key %q; want one new pair", name, f.calls, f.file("backup/id_ed25519"), f.PublicKey())
+		}
+	}
+}
+
 func TestRunCommandArgumentsPerDestination(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	home := filepath.Join(f.dir, "backup")
 	folder := filepath.Join(f.dir, "snapshots")
 
-	// Half a key pair, left behind by an interrupted ssh-keygen, is deleted
-	// before the program runs: it would ask before replacing the file.
-	if err := os.WriteFile(filepath.Join(home, "id_ed25519.pub"), []byte("half a key pair\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	f.save(overSSH, "")
 	wantKey := call{dir: home, program: "/usr/bin/ssh-keygen", args: []string{
 		"-q", "-t", "ed25519", "-N", "", "-C", "belvedere", "-f", filepath.Join(home, "id_ed25519"),

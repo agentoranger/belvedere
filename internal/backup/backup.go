@@ -406,10 +406,11 @@ func (s *Service) HasPassword() bool {
 // makeKey generates the SSH key pair once. The page shows the public key
 // to install on the target, so no secret is ever typed or shown.
 func (s *Service) makeKey(ctx context.Context) error {
-	if _, err := s.root.Stat(keyFile); err == nil {
+	if info, err := s.root.Stat(keyFile); err == nil && info.Size() > 0 && s.PublicKey() != "" {
 		return nil
 	}
-	// ssh-keygen would prompt about a partly created pair.
+	// A pair cut off by a stop or a power failure lacks a file or its
+	// content. No target knows its public key yet, and ssh-keygen would prompt.
 	for _, name := range []string{keyFile, keyFile + ".pub"} {
 		if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("backup: make the key pair: %w", err)
