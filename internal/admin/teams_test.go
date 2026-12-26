@@ -89,8 +89,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 	// A local account has no identity in Teams.
 	f.local("boss", store.RoleAdministrator)
-	if code, body := post(test, f.as("boss"), nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">This account has no Entra ID or Active Directory identity`) {
-		t.Errorf("sending a test notification as a local account: status %d, body %s; want 400 and the alert that the account has no Entra ID or Active Directory identity", code, body)
+	if code, body := post(test, f.as("boss"), nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: this account has no Entra ID identity or user principal name. Sign in with an account that has one.`) {
+		t.Errorf("sending a test notification as a local account: status %d, body %s; want 400 and the alert that the account has no Entra ID identity or user principal name", code, body)
 	}
 
 	// A rejected registration is not an answer of Microsoft Graph's. Another
@@ -245,16 +245,14 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 }
 
 // Teams identifies a person by Entra ID object ID; an AD-only person by the
-// UPN the directory returned, whatever their sign-in name, or failing that
-// by a sign-in name containing "@".
+// UPN the directory returned, whatever their sign-in name.
 func TestInTeamsIdentity(t *testing.T) {
 	t.Parallel()
 	directory := store.Identity{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat", UPN: "pat@example.com"}
 	for want, identities := range map[string][]store.Identity{
-		"object-pat":       {directory, {Source: store.SourceOIDC, Subject: "object-pat", SignIn: "pat@example.com", UPN: "pat@example.com"}},
-		"pat@example.com":  {directory},
-		"pat@corp.example": {{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat@corp.example"}},
-		"":                 {{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat"}},
+		"object-pat":      {directory, {Source: store.SourceOIDC, Subject: "object-pat", SignIn: "pat@example.com", UPN: "pat@example.com"}},
+		"pat@example.com": {directory},
+		"":                {{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat"}},
 	} {
 		if got := inTeams(store.User{Identities: identities}); got != want {
 			t.Errorf("inTeams for the identities %+v returned %q, want %q", identities, got, want)

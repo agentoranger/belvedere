@@ -762,7 +762,7 @@ func delivered(admin *browser, kiosk string) {
 	p = admin.get("/admin/m365/teams.zip")
 	want(p.StatusCode == http.StatusOK && strings.HasPrefix(p.body, "PK"), "download of the Teams app package: status %d, want 200 and a ZIP file", p.StatusCode)
 	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}, "teams": {"on"}})
-	admin.post("/admin/notifications/teams", url.Values{}).shows("Teams test notification requested by a local account", http.StatusBadRequest, "This account has no Entra ID or Active Directory identity")
+	admin.post("/admin/notifications/teams", url.Values{}).shows("Teams test notification requested by a local account", http.StatusBadRequest, "this account has no Entra ID identity or user principal name")
 	entra := newBrowser(kiosk, true)
 	entra.signInWithMicrosoft()
 	entra.post("/admin/notifications/teams", url.Values{}).shows("Teams test notification requested by an Administrator signed in through Microsoft", http.StatusOK)

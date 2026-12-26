@@ -1,11 +1,11 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -109,26 +109,18 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-// inTeams returns the identifier by which Teams knows a user: the Entra ID
-// object ID, else a directory's UPN, else a sign-in name shaped like a UPN.
-// A local account has none.
+// inTeams returns the identifier by which Teams knows a user, as the notifier
+// chooses it for one of a site's people: the Entra ID object ID, else the UPN
+// from Active Directory. A local account has none.
 func inTeams(user store.User) string {
+	upn := ""
 	for _, id := range user.Identities {
 		if id.Source == store.SourceOIDC {
 			return id.Subject
 		}
+		upn = cmp.Or(upn, id.UPN)
 	}
-	for _, id := range user.Identities {
-		if id.UPN != "" {
-			return id.UPN
-		}
-	}
-	for _, id := range user.Identities {
-		if strings.Contains(id.SignIn, "@") {
-			return id.SignIn
-		}
-	}
-	return ""
+	return upn
 }
 
 // testTeams sends the requesting user a test notification, which tests
@@ -144,7 +136,7 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 		return
 	case person == "":
 		h.reject(w, r, user, page,
-			"This account has no Entra ID or Active Directory identity and cannot receive Teams notifications. Sign in with a directory account to send a test notification.")
+			"Failed to send the test notification: this account has no Entra ID identity or user principal name. Sign in with an account that has one.")
 		return
 	}
 	organization := h.settings.Get().Headline()
