@@ -323,11 +323,18 @@ func (s *Service) Test(ctx context.Context, by string) error {
 // collector has been unreachable, while its alert is raised.
 const sentKey = "audit_syslog"
 
-// Watch updates the forwarding alert: raised while the collector has been
-// unreachable for Patience, or while settings that turned forwarding on did
-// not load. It also stores how far the log was forwarded, so a power cut
-// makes the next start repeat at most a minute of it. The scheduler runs it
-// one at a time. The log records the failure and the recovery once each.
+// Failing reports whether the forwarding alert is due: the collector has been
+// unreachable for Patience, or settings that turned forwarding on did not
+// load.
+func (s *Service) Failing() bool {
+	unsent, _ := s.unread()
+	return unsent || s.forward.failing()
+}
+
+// Watch updates the forwarding alert. It also stores how far the log was
+// forwarded, so a power cut makes the next start repeat at most a minute of
+// it. The scheduler runs it one at a time. The log records the failure and
+// the recovery once each.
 func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 	// The first run resumes an outage stored at the last stop; see
 	// forwarder.resume.
@@ -340,8 +347,7 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 		s.late = true
 	}
 	status, failing := s.forward.status(), s.forward.failing()
-	unsent, _ := s.unread()
-	s.away(failing || unsent)
+	s.away(s.Failing())
 	switch {
 	case failing && !s.late:
 		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and they wait in the log",

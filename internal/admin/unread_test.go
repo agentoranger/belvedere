@@ -78,13 +78,14 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 			t.Errorf("%s after a start that could not load its settings does not contain %q: %s", path, wants[path], page)
 		}
 	}
-	// A rejected save leaves the line; a stored save removes it.
-	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), line) {
-		t.Errorf("a rejected save of the Auditing page: status %d, body %s; want 400 and the line about the stored settings", w.Code, w.Body)
+	// A rejected save leaves the line and the alert that no log is forwarded;
+	// a stored save removes them.
+	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), line) || !f.alerts.Raised(web.SyslogFailed) {
+		t.Errorf("a rejected save of the Auditing page: status %d, alerts %v, body %s; want 400, the line about the stored settings and the alert web.SyslogFailed", w.Code, f.alerts.List(), w.Body)
 	}
 	// Forwarding did not end while its settings could not be read.
-	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tcp"}, "syslog_host": {"logs.example.com"}}); !strings.Contains(w.Body.String(), "Successfully saved the settings. Forwarding continues with the first line not sent yet.") {
-		t.Errorf("saving where the log is forwarded after its settings did not load: status %d, body %s; want the notice that forwarding continues with the first line not sent yet", w.Code, w.Body)
+	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tcp"}, "syslog_host": {"logs.example.com"}}); !strings.Contains(w.Body.String(), "Successfully saved the settings. Forwarding continues with the first line not sent yet.") || f.alerts.Raised(web.SyslogFailed) {
+		t.Errorf("saving where the log is forwarded after its settings did not load: status %d, alerts %v, body %s; want the notice that forwarding continues with the first line not sent yet, and no alert web.SyslogFailed", w.Code, f.alerts.List(), w.Body)
 	}
 	for _, path := range pages {
 		// The cloud is the one field the Microsoft 365 save needs.

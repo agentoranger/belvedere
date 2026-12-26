@@ -27,6 +27,7 @@ import (
 
 	"software.sslmate.com/src/go-pkcs12"
 
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
@@ -669,6 +670,35 @@ func TestPagesSettleTheirAlerts(t *testing.T) {
 	}
 	settles("with an outcome that cannot be read", "GET", "/admin/updates", true, web.UpdateFailed)
 	settles("with a certificate that is valid for years", "POST", "/admin/m365/check", false, web.M365CertificateExpiring)
+
+	settles("before the first backup", "GET", "/admin/backup", false, web.BackupFailed)
+	f.save(session, sshForm)
+	for _, test := range []struct {
+		when  string
+		fails error
+	}{
+		{"after a scheduled backup that failed", errors.New("exit status 255")},
+		{"after one that worked", nil},
+	} {
+		f.copyFails = test.fails
+		if err := f.backups.Run(t.Context(), f.now); (err != nil) != (test.fails != nil) {
+			t.Fatalf("a backup whose copy ends with the error %v: error %v", test.fails, err)
+		}
+		settles(test.when, "GET", "/admin/backup", test.fails != nil, web.BackupFailed)
+	}
+
+	// Nothing listens on port 1. Stopped before it starts, the sender makes
+	// one attempt, for the last lines.
+	if err := f.audit.Save(t.Context(), audit.Settings{Syslog: audit.Syslog{Way: audit.TCP, Host: "127.0.0.1", Port: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	f.audit.Forward(stopped)
+	settles("with a syslog server that was unreachable a moment ago", "GET", "/admin/auditing", false, web.SyslogFailed)
+	f.now = f.now.Add(audit.Patience)
+	settles("with a syslog server that has been unreachable for five minutes", "GET", "/admin/auditing", true, web.SyslogFailed)
+	settles("with forwarding turned off by this save", "POST", "/admin/auditing", false, web.SyslogFailed)
 }
 
 // A scheduled run waits for its random delay after its hour. Meanwhile the

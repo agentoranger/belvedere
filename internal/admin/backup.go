@@ -79,6 +79,7 @@ func (h *Handler) backupData(r *http.Request) backupPage {
 		Host:        h.hostName(r),
 		HostPattern: regexp.QuoteMeta(h.hostName(r)),
 	}
+	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	if last := h.backup.Last(); !last.At.IsZero() {
 		page.Last = &lastBackup{
 			When: h.when(r, last.At), OK: last.OK, Error: last.Error,
@@ -125,7 +126,6 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	err := h.backup.Run(context.WithoutCancel(r.Context()), h.now())
-	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
 		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "Failed to start the backup: a backup is already in progress.")

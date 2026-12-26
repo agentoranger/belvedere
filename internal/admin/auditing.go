@@ -75,6 +75,7 @@ func (h *Handler) auditingData(r *http.Request, settings audit.Settings) auditin
 	page.Held = h.when(r, page.Listing.Since)
 	page.Unread = unloaded(h.audit.Fault())
 	client, err := h.audit.Client()
+	h.alerts.Set(web.SyslogFailed, h.audit.Failing())
 	h.alerts.Set(web.SyslogCertificateExpiring, h.audit.Expiring())
 	if page.Unusable = unloaded(err); client != nil {
 		info := certs.Describe(client, nil)
