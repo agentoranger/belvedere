@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/logfile"
+	frontend "github.com/agentoranger/belvedere/web"
 )
 
 // logLine is a line as the service's logger writes it. more holds further
@@ -241,8 +243,8 @@ func TestServiceLogDownload(t *testing.T) {
 }
 
 // The page and its download leave out the pages' own refreshes until All is
-// chosen, and nothing else: not a page that a person opened, an action, a
-// download or an error, nor a text that reads like the mark.
+// chosen, and nothing else: not a page that a person opened or saved, an
+// action, a download or an error, nor a text that reads like the mark.
 func TestServiceLogLeavesOutPageRefreshes(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -259,6 +261,7 @@ func TestServiceLogLeavesOutPageRefreshes(t *testing.T) {
 		{"GET", "/admin/", "", http.StatusOK, false},
 		{"POST", "/admin/setup/dismiss", "empty", http.StatusOK, false},
 		{"GET", "/admin/export.csv", "empty", http.StatusOK, false},
+		{"GET", "/admin/visits", "empty", http.StatusOK, false},
 		{"GET", "/admin/log?level=LOUD", "empty", http.StatusBadRequest, false},
 		{"GET", "/admin/visits/3f2b8c1e-5d4a-4f6b-9a7c-000000000009", "empty", http.StatusNotFound, false},
 	} {
@@ -288,6 +291,20 @@ func TestServiceLogLeavesOutPageRefreshes(t *testing.T) {
 		saved := f.request("GET", html.UnescapeString(link[1]), session, nil).Body.String()
 		if listed := len(messages(page)); listed != want || strings.Count(saved, "\n") != want {
 			t.Errorf("with the level %q, the page lists %d lines and its download has %d, want %d", level, listed, strings.Count(saved, "\n"), want)
+		}
+	}
+}
+
+// The pages marked as live are those whose template has a live element.
+func TestLivePagesAreThoseWithALiveElement(t *testing.T) {
+	t.Parallel()
+	for _, p := range pages {
+		text, err := fs.ReadFile(frontend.Templates, "admin_"+p.name+".html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(text), "data-live"); has != p.live {
+			t.Errorf("admin_%s.html has a live element: %v, and the page is marked as live: %v", p.name, has, p.live)
 		}
 	}
 }

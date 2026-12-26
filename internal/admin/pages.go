@@ -28,16 +28,19 @@ type page struct {
 	group string
 	// under is the entry highlighted for this page, when not its own.
 	under string
+	// live marks a page with a data-live element, which its script asks for
+	// again.
+	live bool
 }
 
 // pages lists the pages in navigation order.
 var pages = []page{
-	{name: "home", title: "Dashboard", path: "/admin/", icon: "home"},
+	{name: "home", title: "Dashboard", path: "/admin/", icon: "home", live: true},
 	{name: "visits", title: "Visits", path: "/admin/visits", icon: "visitor-log"},
 	{name: "record", title: "Visit Record", under: "visits"},
 	{name: "expected", title: "Expected Guests", path: "/admin/expected", icon: "expected", label: "Expected"},
 	{name: "sites", title: "Sites", path: "/admin/sites", icon: "location", group: "Check-in"},
-	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Check-in"},
+	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Check-in", live: true},
 	{name: "nda", title: "Agreements", path: "/admin/nda", icon: "agreement", group: "Check-in"},
 	{name: "verify", title: "Visit Log Integrity", path: "/admin/verify", icon: "verified", label: "Integrity", group: "Data"},
 	{name: "backup", title: "Backups", path: "/admin/backup", icon: "backup", group: "Data"},
@@ -48,9 +51,9 @@ var pages = []page{
 	{name: "auditing", title: "Auditing", path: "/admin/auditing", icon: "audit-log", group: "Integrations"},
 	{name: "settings", title: "Settings", path: "/admin/settings", icon: "settings", group: "General"},
 	{name: "appearance", title: "Appearance", path: "/admin/appearance", icon: "branding", group: "General"},
-	{name: "web", title: "Web Server", path: "/admin/web", icon: "api", group: "System"},
-	{name: "certificate", title: "TLS Certificate", path: "/admin/certificate", icon: "lock", group: "System"},
-	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System"},
+	{name: "web", title: "Web Server", path: "/admin/web", icon: "api", group: "System", live: true},
+	{name: "certificate", title: "TLS Certificate", path: "/admin/certificate", icon: "lock", group: "System", live: true},
+	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System", live: true},
 	{name: "database", title: "Database", path: "/admin/database", icon: "storage", group: "System"},
 	{name: "log", title: "Service Log", path: "/admin/log", icon: "history", group: "System"},
 	{name: "account", title: "Account"},

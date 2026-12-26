@@ -598,10 +598,11 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, user store.User, 
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
 		http.Error(w, "The page could not be displayed.", http.StatusInternalServerError)
-	case code < http.StatusBadRequest && refreshes(r):
-		// The Service Log page leaves out a line with this field. An error
-		// has none, and neither has a download, for which a browser can send
-		// the same header.
+	case h.info[name].live && refreshes(r):
+		// The Service Log page leaves out a line with this field. An error,
+		// which is a page of its own, has none, and neither has a download or
+		// a page that does not refresh itself, such as a visit's record: a
+		// browser sends the same header for a link that a person saves.
 		web.Note(r.Context(), slog.Bool("refresh", true))
 	}
 }
