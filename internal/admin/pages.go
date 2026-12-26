@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"cmp"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -242,7 +241,7 @@ func (h *Handler) authorities(ca string) trust {
 	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {
 		problem, _ := problemOf(err)
-		return trust{Untrusted: cmp.Or(problem, "The CA certificate cannot be read.")}
+		return trust{Untrusted: problem}
 	}
 	var all []trusted
 	for _, authority := range list {

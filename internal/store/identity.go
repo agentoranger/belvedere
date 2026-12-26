@@ -309,8 +309,8 @@ type names struct{ upn, mail, sid string }
 // nobody if more than one row has it or if this directory gives it to a
 // second account (so an admin account whose address is the everyday
 // mailbox is not taken for it). The other row must have no identity from
-// this directory and share none with own: one directory's two identities
-// are two people.
+// this directory: one directory's two identities are two people. Own has
+// none from another directory (see place).
 func samePerson(ctx context.Context, tx *compiled, source, subject string, own int64, by names) (int64, error) {
 	// alone reports that no second account here has the value in columns.
 	// It is asked only about a value that found someone.
@@ -373,16 +373,7 @@ func samePerson(ctx context.Context, tx *compiled, source, subject string, own i
 				}
 			}
 		}
-		if len(found) != 1 {
-			continue
-		}
-		var shared int
-		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_identity a JOIN user_identity b ON b.source = a.source
-			WHERE a.user_id = ? AND b.user_id = ?`, own, found[0]).Scan(&shared)
-		if err != nil {
-			return 0, err
-		}
-		if shared == 0 {
+		if len(found) == 1 {
 			return found[0], nil
 		}
 	}

@@ -123,7 +123,7 @@ func (h *Handler) expectedData(r *http.Request, user store.User, sent *expectedF
 			page.People = append(page.People, p.Listed())
 		}
 	}
-	list, err := h.store.ExpectedGuests(r.Context(), codesOf(page.Sites))
+	list, err := h.store.ExpectedGuests(r.Context(), reach(user))
 	for _, e := range list {
 		row := expectedRow{Expected: e, Date: date(e.Day)}
 		if e.USPerson != nil {
@@ -132,14 +132,6 @@ func (h *Handler) expectedData(r *http.Request, user store.User, sent *expectedF
 		page.Rows = append(page.Rows, row)
 	}
 	return page, err
-}
-
-func codesOf(sites []Site) []string {
-	codes := make([]string, len(sites))
-	for i, site := range sites {
-		codes[i] = site.Code
-	}
-	return codes
 }
 
 // showExpected shows sent again, or a new form when it is nil.

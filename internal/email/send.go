@@ -15,7 +15,6 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/pace"
-	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // maxReplies caps what one session reads from the SMTP server, TLS handshake
@@ -83,10 +82,7 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 		var err error
 		if secure, err = certs.ClientTLS(settings.Host, settings.CA, s.now()); err != nil {
 			// It was valid when saved, so it has usually expired since.
-			if problem, ok := errors.AsType[web.Problem](err); ok {
-				return &Failure{Words: "the stored CA certificate is invalid. " + string(problem)}
-			}
-			return &Failure{Words: "the stored CA certificate is invalid. Save the Notifications page again.", cause: err}
+			return &Failure{Words: "the stored CA certificate is invalid. " + err.Error()}
 		}
 	}
 	// The same limit as a follower's delivery, also for the page's test

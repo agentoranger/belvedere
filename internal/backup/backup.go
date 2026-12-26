@@ -2,10 +2,11 @@
 // container only, an SSH account or an SMB share. Backups are off until an
 // Administrator turns them on.
 //
-// It is the only package that starts external programs: scp or smbclient,
-// by fixed path with fixed arguments, an empty environment and a timeout,
-// never through a shell. Every entered value passes an allow-list before it
-// is stored, so no input can become an option or a command.
+// It is the only package of the service that starts external programs:
+// ssh-keygen, scp or smbclient, by fixed path with fixed arguments, an empty
+// environment and a timeout, never through a shell. Every entered value passes
+// an allow-list before it is stored, so no input can become an option or a
+// command.
 //
 // The settings, SSH key pair, recorded host key and SMB credentials are
 // files in the backup folder, not the database, so snapshots exclude them

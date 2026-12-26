@@ -174,7 +174,7 @@ func (p *prober) run(v *system.Verification) string {
 	if cs.Version != tls.VersionTLS13 {
 		return "A client that offers TLS 1.3 negotiated " + v.Version + "."
 	}
-	if e.Mode != system.PQCOff && slices.ContainsFunc(e.Groups, func(g string) bool { return strings.Contains(g, "mlkem") }) && !strings.Contains(v.Group, "mlkem") {
+	if slices.ContainsFunc(e.Groups, system.Hybrid) && !system.Hybrid(v.Group) {
 		return "A client that supports a hybrid group negotiated " + v.Group + "."
 	}
 	for _, name := range slices.Sorted(maps.Keys(goGroups)) {

@@ -143,7 +143,7 @@ func begin(p Paths, st *state, serial int64, choices system.Web, files []kept) (
 	}
 	j.Serial, j.Deadline, j.Tried = serial, time.Time{}, digest(choices)
 	for _, file := range files {
-		if j.holds(file.Path) {
+		if slices.ContainsFunc(j.Files, func(had kept) bool { return had.Path == file.Path }) {
 			continue
 		}
 		if info, err := os.Stat(file.Path); err == nil {
@@ -160,15 +160,6 @@ func begin(p Paths, st *state, serial int64, choices system.Web, files []kept) (
 	}
 	// The record is written last: a folder without it holds nothing yet.
 	return j, waiting, j.write(p)
-}
-
-func (j *journal) holds(path string) bool {
-	for _, file := range j.Files {
-		if file.Path == path {
-			return true
-		}
-	}
-	return false
 }
 
 // restore puts the file back as it was before the change, with its content
