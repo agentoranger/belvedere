@@ -187,14 +187,20 @@ func (p *Provider) columns(w http.ResponseWriter, r *http.Request, list *SiteLis
 	answer(w, http.StatusOK, page(all, r, size, p.Graph()+r.URL.EscapedPath()[len("/graph"):]))
 }
 
-// find lists the items of a list that have a given title. A query on a
-// column without an index is rejected unless the request accepts the
-// warning that such a query may fail on a large list.
+// find lists the items of a list that have a given title, each with its
+// value in the one column that the request expands. A query on a column
+// without an index is rejected unless the request accepts the warning that
+// such a query may fail on a large list.
 func (p *Provider) find(w http.ResponseWriter, r *http.Request, list *SiteList) {
 	q := r.URL.Query()
 	title, quoted := strings.CutPrefix(q.Get("$filter"), "fields/Title eq '")
 	title, closed := strings.CutSuffix(title, "'")
+	column, expands := strings.CutPrefix(q.Get("$expand"), "fields($select=")
+	column, ends := strings.CutSuffix(column, ")")
 	switch {
+	case !expands || !ends || list.Columns[column] == "":
+		refuseGraph(w, http.StatusBadRequest, "invalidRequest", "The stand-in returns one column of the items it finds.")
+		return
 	case !quoted || !closed || strings.Contains(strings.ReplaceAll(title, "''", ""), "'"):
 		refuseGraph(w, http.StatusBadRequest, "invalidRequest", "The stand-in finds items by their title and by nothing else.")
 		return
@@ -211,7 +217,11 @@ func (p *Provider) find(w http.ResponseWriter, r *http.Request, list *SiteList) 
 	p.mu.Lock()
 	for i, item := range list.items {
 		if item["Title"] == title && len(found) < most {
-			found = append(found, map[string]any{"id": strconv.Itoa(i + 1)})
+			fields := map[string]any{}
+			if value, has := item[column]; has {
+				fields[column] = value
+			}
+			found = append(found, map[string]any{"id": strconv.Itoa(i + 1), "fields": fields})
 		}
 	}
 	p.mu.Unlock()

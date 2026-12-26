@@ -207,7 +207,8 @@ Disconnect-MgGraph
 Notes:
 
 - Column headings, list views and read permissions belong to SharePoint and can be changed there. The internal column names in the script above are the names Belvedere writes to, and must not change.
-- Belvedere rewrites an item's state, end time and details-purged flag whenever the visit changes, overwriting manual changes to these three columns. It writes the other columns once.
+- Belvedere rewrites an item's state, end time and details-purged flag whenever the visit changes, overwriting manual changes to these three columns. Only the midnight close and the purge of a guest's details leave the state and end time of an item that has an end time. Belvedere writes the other columns once.
+- After a restore or reset, the item of a guest who was on site and is not in the new record remains On site. Correct it in SharePoint.
 - Belvedere never deletes items. A retention policy or retention label of the tenant decides how long an item is kept.
 - Visits from before the visitor log was enabled are not written. The CSV export on the Visits page includes them, but its column headings are not the list's internal column names, and importing it into the list is untested.
 - While SharePoint rejects visits, a banner on every Administrator's page reports the failure, the Auditing page shows since when no visit was written and Microsoft's last error, and visits wait in order. **Verify list** on the Auditing page checks the list again, for example after a column was added or the list was recreated under the same name.

@@ -81,7 +81,7 @@ func TestChangesFailsOnARowItCannotRead(t *testing.T) {
 	s, faults := breakable(t)
 	f := fit(t, s)
 	f.checkIn(t, 1, "Jane Doe", t0)
-	faults.Spoil("SELECT seq, visit_id, type = 'purge' FROM event")
+	faults.Spoil("SELECT seq, visit_id, type FROM event")
 	changes, err := f.Changes(t.Context(), 0, 10)
 	if err == nil || len(changes) != 0 {
 		t.Errorf("Changes over a row that cannot be read: %+v, error %v, want no change and an error", changes, err)

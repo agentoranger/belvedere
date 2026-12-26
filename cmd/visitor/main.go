@@ -299,7 +299,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	// The alert of each destination that was on stays raised until the
 	// Auditing page is saved.
 	faulty(auditing.Fault(), "the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint")
-	// Visits that came with a restore or reset are not written to SharePoint.
+	// What came with a restore or reset is not written to SharePoint.
 	if replaced != nil {
 		if err := auditing.Skip(ctx); err != nil {
 			return err

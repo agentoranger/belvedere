@@ -42,7 +42,7 @@ func TestFindListAndWriteListItems(t *testing.T) {
 
 	// An item is looked up by its title, which may contain a quote.
 	const title = "01JD's-visit"
-	if item, err := f.service.ListItem(ctx, list, title); err != nil || item != "" {
+	if item, _, err := f.service.ListItem(ctx, list, title, "CheckedIn"); err != nil || item != "" {
 		t.Fatalf("ListItem for a title that has no item: ID %q, error %v; want \"\" and no error", item, err)
 	}
 	made := map[string]any{"Title": title, "VisitState": "open", "CheckedIn": "2026-12-10T17:00:00Z", "KioskID": 7, "DetailsPurged": false}
@@ -52,12 +52,15 @@ func TestFindListAndWriteListItems(t *testing.T) {
 	if err := f.service.AddListItem(ctx, list, map[string]any{"Title": "another"}); err != nil {
 		t.Fatal(err)
 	}
-	item, err := f.service.ListItem(ctx, list, title)
-	if err != nil || item != "1" {
-		t.Fatalf("ListItem for the created item: ID %q, error %v; want \"1\"", item, err)
+	item, set, err := f.service.ListItem(ctx, list, title, "CheckedIn")
+	if err != nil || item != "1" || !set {
+		t.Fatalf("ListItem for the created item: ID %q, a value in the column CheckedIn: %v, error %v; want \"1\" and a value", item, set, err)
 	}
 	if err := f.service.SetListItem(ctx, list, item, map[string]any{"VisitState": "checked out", "CheckedIn": nil, "DetailsPurged": true}); err != nil {
 		t.Fatal(err)
+	}
+	if again, set, err := f.service.ListItem(ctx, list, title, "CheckedIn"); err != nil || again != item || set {
+		t.Errorf("ListItem after the column CheckedIn was cleared: ID %q, a value: %v, error %v; want the same ID and no value", again, set, err)
 	}
 	items := f.provider.Items(desk, "Visitor Log")
 	if len(items) != 2 || len(items[0]) != 4 || items[0]["Title"] != title || items[0]["VisitState"] != "checked out" || items[0]["KioskID"] != float64(7) || items[0]["DetailsPurged"] != true {
@@ -123,7 +126,7 @@ func TestFindListAndWriteListItems(t *testing.T) {
 			t.Errorf("FindList for the invalid list name %q: error %v, want not_a_list", name, err)
 		}
 	}
-	if _, err := f.service.ListItem(ctx, List{Site: list.Site}, title); refused(err) != "not_a_list" {
+	if _, _, err := f.service.ListItem(ctx, List{Site: list.Site}, title, "CheckedIn"); refused(err) != "not_a_list" {
 		t.Errorf("ListItem for a list without a list ID: error %v, want not_a_list", err)
 	}
 	if err := f.service.SetListItem(ctx, list, "1/fields", nil); refused(err) != "not_an_item" {
@@ -135,7 +138,7 @@ func TestFindListAndWriteListItems(t *testing.T) {
 
 	// An unreachable SharePoint is unavailable, not a rejection.
 	f.provider.Down = true
-	if _, err := f.service.ListItem(ctx, list, title); !errors.Is(err, ErrUnavailable) || refused(err) != "" {
+	if _, _, err := f.service.ListItem(ctx, list, title, "CheckedIn"); !errors.Is(err, ErrUnavailable) || refused(err) != "" {
 		t.Errorf("ListItem while SharePoint is unreachable: error %v, want ErrUnavailable and not a rejection", err)
 	}
 }

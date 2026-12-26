@@ -299,7 +299,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 		t.Errorf("with a working list: failing %v, status %+v, log %s; want no alert, the visitor log on, no outage and an empty log", f.failing, f.audit.Listing(), f.logs)
 	}
 
-	// Visits from while the log is off, or added by a restore, are never
+	// A check-in from while the log is off, or from before a restore, is not
 	// written. One from between the restore and the first run is.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
 		t.Fatal(err)
@@ -341,6 +341,58 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	cancel()
 	if err := f.audit.Skip(gone); err == nil {
 		t.Error("Skip with a cancelled context returned no error")
+	}
+}
+
+// A snapshot holds visits open that ended since. The midnight close after the
+// restore, and in time the purge, leave the end an item already has, and give
+// one to the item that has none.
+func TestRestoreLeavesTheEndsInTheList(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := listed(t, true)
+	f.on()
+	f.checkIn(1, "Grace Hopper")
+	f.checkIn(2, "Ada Lovelace")
+	snapshot := filepath.Join(t.TempDir(), "visitor.db")
+	if err := f.store.Snapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	out := f.now.Add(time.Hour)
+	if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(1), t0.Add(-time.Hour), out); err != nil {
+		t.Fatal(err)
+	}
+	f.follow()
+
+	restored, err := store.Open(ctx, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	f.store = restored
+	f.audit = f.open()
+	if err := f.audit.Skip(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(48 * time.Hour)
+	closing := f.now
+	if closed, err := f.store.AutoClose(ctx, "NYC", closing, closing); err != nil || closed != 2 {
+		t.Fatalf("AutoClose closed %d visits, error %v; want 2", closed, err)
+	}
+	for _, change := range []string{"the automatic close", "the purge"} {
+		purged := change == "the purge"
+		if purged {
+			if n, err := f.store.Purge(ctx, f.now, f.now); err != nil || n != 2 {
+				t.Fatalf("Purge purged %d visits, error %v; want 2", n, err)
+			}
+		}
+		f.follow()
+		if got := f.item(1); got["VisitState"] != "Checked out" || got["VisitEnded"] != out.Format(time.RFC3339) || got["DetailsPurged"] != purged {
+			t.Errorf("after a restore and %s, the item of a guest who had checked out: %+v, want VisitState \"Checked out\", VisitEnded %s and DetailsPurged %v", change, got, out.Format(time.RFC3339), purged)
+		}
+		if got := f.item(2); got["VisitState"] != "Closed by system" || got["VisitEnded"] != closing.Format(time.RFC3339) || got["DetailsPurged"] != purged {
+			t.Errorf("after a restore and %s, the item of a guest still on site: %+v, want VisitState \"Closed by system\", VisitEnded %s and DetailsPurged %v", change, got, closing.Format(time.RFC3339), purged)
+		}
 	}
 }
 

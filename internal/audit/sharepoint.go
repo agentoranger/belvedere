@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -239,7 +240,7 @@ func (s *Service) Listing() Listing {
 }
 
 // Skip clears the stored state of the list and of log forwarding and starts
-// the list at the record's end: visits a restore or reset added are not
+// the list at the record's end: what a restore or reset brought is not
 // written, and a failure the database brought is not taken for current.
 func (s *Service) Skip(ctx context.Context) error {
 	s.following.Lock()
@@ -314,7 +315,7 @@ rounds:
 					return errors.Join(err, place.Keep(ctx, seq))
 				}
 				if err == nil {
-					write := func(ctx context.Context) error { return s.list(ctx, to.Found, v, !c.Purge) }
+					write := func(ctx context.Context) error { return s.list(ctx, to.Found, v, c.Type) }
 					if err := s.gate.Deliver(ctx, write); err != nil {
 						// A cancelled run says nothing about SharePoint.
 						var kept error
@@ -346,12 +347,11 @@ rounds:
 	return errors.Join(s.works(ctx), place.Keep(ctx, seq))
 }
 
-// list creates a visit's item, or updates it to the visit's current state.
-// A visit whose details are purged gets a new item only if it changed while
-// the list was followed (changed): one whose purge alone is followed began
-// and ended before, and is owed nothing.
-func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, changed bool) error {
-	item, err := s.m365.ListItem(ctx, to, v.ID)
+// list creates a visit's item, or updates it to the visit's current state,
+// after the given change. A purge alone creates none: the visit began and
+// ended before the list was followed, and is owed nothing.
+func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, change visit.EventType) error {
+	item, ended, err := s.m365.ListItem(ctx, to, v.ID, colEnded)
 	if err != nil {
 		return err
 	}
@@ -360,10 +360,17 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, changed
 		stands[colEnded] = stamp(v.Ended)
 	}
 	if item != "" {
+		// The midnight close finds a visit open. If its item has an end all
+		// the same, a restore took that end from the record, and the item
+		// keeps it, at the purge too.
+		if ended && (change == visit.AutoClose || change == visit.Purge) {
+			delete(stands, colState)
+			delete(stands, colEnded)
+		}
 		// The item keeps the details it was created with.
 		return s.m365.SetListItem(ctx, to, item, stands)
 	}
-	if v.Purged && !changed {
+	if change == visit.Purge {
 		return nil
 	}
 	stands[colTitle] = v.ID
