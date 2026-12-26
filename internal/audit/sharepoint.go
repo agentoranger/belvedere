@@ -274,7 +274,7 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 		return s.listed.Forget(ctx)
 	}
 	// An alert raised at the last stop is raised again until a run
-	// succeeds, so a restart neither clears nor re-reports it.
+	// succeeds, so a restart neither clears it nor logs its cause again.
 	since, err := s.listed.Resume(ctx)
 	if err != nil {
 		return err

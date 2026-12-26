@@ -336,7 +336,7 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	case s.byMail.works:
 		err = s.tell(ctx, s.byMail, minute, s.mail.Settings().Alerts)
 	}
-	// Stored, so a restart neither clears an alert nor reports it twice.
+	// Stored, so a restart neither clears an alert nor emails it twice.
 	errs := []error{err}
 	for _, w := range s.ways {
 		// A run that did not try neither ends the streak nor adds to it.
