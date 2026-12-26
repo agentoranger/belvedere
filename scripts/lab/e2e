@@ -148,6 +148,21 @@ kiosk_until() {
   in_kiosk "for try in \$(seq $1); do if $2; then exit 0; fi; sleep 1; done; exit 1"
 }
 
+# kiosk_restart: restarts the kiosk's container. With it begins a new count
+# of the processes that the kernel ended for lack of memory, which looked_at
+# checks, so the old one is checked here.
+kiosk_restart() {
+  in_kiosk 'grep -qx "oom_kill 0" /sys/fs/cgroup/memory.events' || fail 'the kernel ended a process for lack of memory'
+  in_kiosk 'touch /run/before' || fail 'the kiosk could not be marked before its restart'
+  in_kiosk reboot || true
+  waited=0
+  until lab_ssh "$kiosk" 'test ! -e /run/before' 2>/dev/null; do
+    [ "$waited" -lt 60 ] || fail 'the kiosk did not restart within a minute'
+    waited=$((waited + 1))
+    sleep 1
+  done
+}
+
 # play SCENE [ARGUMENTS]: runs the driver, which acts as an Administrator's
 # browser and as a tablet.
 play() {
@@ -466,8 +481,8 @@ story_updates() {
   in_kiosk 'touch /var/lib/visitor-update/repo.git/refs/heads/main.lock'
   # Kill the run in the broken release's health check, which lasts its full
   # minute, so ten seconds after the switch. The per-minute job, the same
-  # program, cannot start either, so only the daily start can finish the
-  # check and roll back.
+  # program, cannot start either, so only a repair can finish the check and
+  # roll back.
   in_kiosk "$update --now </dev/null >/dev/null 2>&1 & echo \$! >/root/update.pid"
   kiosk_until 900 "readlink $releases/current | grep -q '^v0\.2\.0' ||
     ! kill -0 \"\$(cat /root/update.pid)\" 2>/dev/null" ||
@@ -479,11 +494,11 @@ story_updates() {
     { pkill -9 -x -f '/usr/local/bin/visitor system watch' || true; } && pkill -9 -f 'visitor-updat[e] --now'" ||
     fail 'the update run ended before it had checked v0.2.0 for ten seconds'
   if in_kiosk "$update"; then
-    fail 'the daily start after the killed run reports success for a release that cannot start'
+    fail 'the repair after the killed run reports success for a release that cannot start'
   fi
-  in_kiosk 'test ! -e /var/lib/visitor-update/pending' || fail 'the daily start left the file that names the release to verify'
+  in_kiosk 'test ! -e /var/lib/visitor-update/pending' || fail 'the repair left the file that names the release to verify'
   in_kiosk 'grep -qx "Rolled back to v0\.1\.0\." /var/lib/visitor-update/status' ||
-    fail 'the daily start after the killed run did not roll back to v0.1.0'
+    fail 'the repair after the killed run did not roll back to v0.1.0'
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
   # The killed run had built it with the newest modules, which the file
@@ -517,7 +532,7 @@ story_updates() {
   step 'the next update run skips the failed release, and the alert stays raised'
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
   # The first of the two builds is the killed run's, appended to the log by
-  # the daily start.
+  # the repair.
   [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 2 ] ||
     fail 'v0.2.0 was built a third time, or the output of the killed run that built it is not in the log'
   in_kiosk 'grep -qx "v0\.2\.0 failed previously and is skipped\. It failed its health check\." /var/lib/visitor-update/status' ||
@@ -609,15 +624,12 @@ story_caddy() {
   [ "$(programs)" = "$before" ] || fail 'an update run with nothing to install built or restarted a program'
 
   step 'the server restarts with FIPS mode in force, which ends with the settings file and on the page'
-  # The restart begins a new count (looked_at).
-  in_kiosk 'grep -qx "oom_kill 0" /sys/fs/cgroup/memory.events' || fail 'the kernel ended a process for lack of memory'
-  in_kiosk 'touch /run/before && reboot' || true
-  waited=0
-  until lab_ssh "$kiosk" 'test ! -e /run/before' 2>/dev/null; do
-    [ "$waited" -lt 60 ] || fail 'the kiosk did not restart within a minute'
-    waited=$((waited + 1))
-    sleep 1
-  done
+  # The repair with the container's start, which an update run added to the
+  # crontab of this kiosk, has nothing to do here and leaves no trace.
+  [ "$(in_kiosk 'crontab -l' | grep -c '^@reboot')" = 1 ] ||
+    fail "root's crontab does not have one line that starts a repair with the container"
+  ran=$(in_kiosk 'stat -c %Y /var/lib/visitor-update/log')
+  kiosk_restart
   play health v0.1.0 none
   play fips held
   # The root job, which applies the change, starts with a full minute.
@@ -629,6 +641,8 @@ story_caddy() {
   # It starts by finding the mode off.
   play fips required
   play fips off
+  [ "$(in_kiosk 'stat -c %Y /var/lib/visitor-update/log')" = "$ran" ] ||
+    fail 'the start of the container began an update run although both programs start'
 
   step 'inspect the kiosk from inside after its web server was replaced'
   looked_at
@@ -694,7 +708,7 @@ story_rebuilds() {
   v0.1.0-*_"$(in_kiosk "sha256sum <$releases/current/inputs | cut -c1-8")") ;;
   *) fail "the release folder's name does not end with the digest of its file inputs" ;;
   esac
-  # What the daily start would build it from again.
+  # What a repair would build it from again.
   in_kiosk "test -f $modules/visitor/$name/rsc.io/qr/@v/$newer.zip" ||
     fail "the module folder does not hold rsc.io/qr $newer, which the running release was built from"
   in_kiosk "test ! -e $modules/visitor/stale" || fail 'the update run kept the modules of a build that is gone'
@@ -796,11 +810,11 @@ story_rebuilds() {
     fail 'the output of the run contains the user name of the module proxy address'
   [ "$(in_kiosk "readlink $releases/current")" = "$was" ] || fail 'a run that could not fetch the newest modules changed the running release'
   play health v0.1.0 update_failed
-  # The daily start looks for nothing newer, so it cannot end this alert. A
-  # file that names no build makes it due.
-  in_kiosk ": >/var/lib/visitor-update/pending && $update" || fail 'the daily start with nothing to verify failed'
+  # A repair looks for nothing newer, so it cannot end this alert. A file that
+  # names no build makes it due.
+  in_kiosk ": >/var/lib/visitor-update/pending && $update" || fail 'the repair with nothing to verify failed'
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
-    fail 'the daily start ended the alert of a run that could not fetch the newest modules'
+    fail 'the repair ended the alert of a run that could not fetch the newest modules'
 
   step 'inspect the kiosk from inside after rollbacks, updates and rebuilds'
   looked_at
@@ -1098,10 +1112,11 @@ story_restore() {
   # flags.
   play health v0.1.0 certificate_expiring,default_password
 
-  step 'the daily start builds both programs again for an older processor, with their modules and no proxy'
+  step 'the start of the container on an older processor builds both programs again, with their modules and no proxy'
   # The kiosk is shown a processor one level below the one its programs were
-  # built for, as after a move to an older host: one flag of that level is
-  # missing, and neither program starts any more. No module proxy answers.
+  # built for, as after a move to an older host: from the container's start
+  # on, one flag of that level is missing, and neither program starts. No
+  # module proxy answers.
   in_kiosk 'mv /etc/visitor/goproxy /root/goproxy && echo http://127.0.0.1:9 >/etc/visitor/goproxy'
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
   case $built_for in
@@ -1113,25 +1128,32 @@ story_restore() {
   lower=v$((${built_for#v} - 1))
   was="$(modules_of $releases) $(modules_of $servers)"
   before=$(programs)
-  in_kiosk "sed -e 's/ $lacking / /' -e 's/ $lacking\$//' /proc/cpuinfo >/run/cpuinfo && mount --bind /run/cpuinfo /proc/cpuinfo" ||
+  # Init runs every line of this kind before the one that starts cron and
+  # both programs.
+  in_kiosk "sed -e 's/ $lacking / /' -e 's/ $lacking\$//' /proc/cpuinfo >/root/cpuinfo &&
+    echo '::sysinit:/bin/mount --bind /root/cpuinfo /proc/cpuinfo' >>/etc/inittab" ||
     fail 'the kiosk cannot be shown an older processor'
   in_kiosk "for program in $releases/current/visitor $servers/current/caddy; do
       printf '#!/bin/sh\nkill -ILL \$\$\n' >\$program.new && chmod 0755 \$program.new && mv \$program.new \$program || exit 1
-    done
-    kill \$($find_service) \$($find_caddy)" || fail 'the programs of the kiosk could not be replaced by ones that do not start'
-  in_kiosk "$update" || fail 'the daily start that builds both programs again for an older processor failed'
+    done" || fail 'the programs of the kiosk could not be replaced by ones that do not start'
+  kiosk_restart
+  kiosk_until 900 'head -n 1 /var/lib/visitor-update/log | grep -q "processor level changed" &&
+    tail -n 1 /var/lib/visitor-update/log | grep -q " Update [a-z]*$"' ||
+    fail 'the start of the container on an older processor led to no update run that ended within 15 minutes'
+  in_kiosk 'tail -n 1 /var/lib/visitor-update/log | grep -q " Update completed$"' ||
+    fail 'the update run that builds both programs again for an older processor failed'
   # The same version, commit, Go version and modules; only the level, and
   # with it the digest, differs.
   [ "$(programs | sed -n '1,2s/_.*//p')" = "$(printf '%s\n' "$before" | sed -n "1,2s/+${built_for}_.*/+$lower/p")" ] ||
-    fail "the builds of the daily start are not those before it, built again for $lower: $(programs | paste -sd' ' -)"
-  [ "$(modules_of $releases) $(modules_of $servers)" = "$was" ] || fail 'the builds of the daily start have other modules than those before it'
+    fail "the builds of the repair are not those before it, built again for $lower: $(programs | paste -sd' ' -)"
+  [ "$(modules_of $releases) $(modules_of $servers)" = "$was" ] || fail 'the builds of the repair have other modules than those before it'
   for program in $releases/current/visitor $servers/current/caddy; do
     [ "$(in_kiosk "go version -m $program | sed -n 's/.*GOAMD64=//p'")" = "$lower" ] || fail "$program is not built for $lower"
   done
   in_kiosk 'grep -q "Fetching the newest modules\|Upgrading system packages" /var/lib/visitor-update/log' &&
-    fail 'the daily start searched for newer modules or upgraded packages'
+    fail 'the repair searched for newer modules or upgraded packages'
   in_kiosk "test -d $releases/$(printf '%s\n' "$before" | sed -n 1p) && test -d $servers/$(printf '%s\n' "$before" | sed -n 2p)" ||
-    fail 'the daily start removed a build that ran before its own'
+    fail 'the repair removed a build that ran before its own'
   in_kiosk 'mv /root/goproxy /etc/visitor/goproxy'
 
   step 'the kiosk is restored from the snapshot at the backup target'
@@ -1142,9 +1164,9 @@ story_restore() {
 
   step 'a second provisioning changes nothing'
   # The root job writes a file that this comparison covers once it has looked
-  # at the web server of the daily start.
+  # at the web server that was built again.
   kiosk_until 90 "grep -qF \"\$(readlink $servers/current)\" /var/lib/visitor-update/system.json" ||
-    fail 'the root job did not report the web server of the daily start in 90 seconds'
+    fail 'the root job did not report the web server that was built again in 90 seconds'
   before=$(state)
   again=$(provision)
   after=$(state)
@@ -1182,7 +1204,7 @@ story_restore() {
   in_kiosk 'rm -r /root/replaced-*'
 
   step 'back on the newer processor, an update check offers both programs built again for it'
-  in_kiosk 'umount /proc/cpuinfo && rm /run/cpuinfo'
+  in_kiosk "umount /proc/cpuinfo && rm /root/cpuinfo && sed -i '/cpuinfo/d' /etc/inittab"
   in_kiosk "$update --check" || fail 'the update check on the newer processor failed'
   in_kiosk "grep -q ' Rebuild available: Caddy ' /var/lib/visitor-update/log &&
     grep -q ' Rebuild available: v0\.1\.0 with go[^ ]*+${built_for}_' /var/lib/visitor-update/log" ||

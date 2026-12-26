@@ -730,3 +730,48 @@ v2.12.0 1.27_a
 		t.Errorf("a build of the same release and a new one leave\n%swant\n%s", got, want)
 	}
 }
+
+// Root's crontab gets each of the script's two lines that it lacks, once,
+// and keeps its other lines, an operator's own start of the script among
+// them, and one without a line break at the end. A line that an operator
+// turned off stays off. crond is told of a change only.
+func TestUpdateScriptAddsWhatRootsCrontabLacks(t *testing.T) {
+	t.Parallel()
+	const (
+		alpine = "0\t2\t*\t*\t*\trun-parts /etc/periodic/daily\n"
+		minute = "*\t*\t*\t*\t*\t/usr/local/bin/visitor system\n"
+		start  = "@reboot\t/etc/periodic/daily/visitor-update\n"
+		weekly = "0\t4\t*\t*\t0\t/etc/periodic/daily/visitor-update --now\n"
+	)
+	for before, want := range map[string]string{
+		"":                      minute + start,
+		alpine:                  alpine + minute + start,
+		alpine + minute:         alpine + minute + start,
+		start + alpine + minute: start + alpine + minute,
+		minute + "#" + start:    minute + "#" + start,
+		weekly + minute:         weekly + minute + start,
+
+		strings.TrimSuffix(minute, "\n"): minute + start,
+	} {
+		folder := t.TempDir()
+		if before != "" {
+			if err := os.WriteFile(filepath.Join(folder, "root"), []byte(before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want != before {
+			want += "crond reads the file of root\n"
+		}
+		// Two runs, of which the second finds nothing to add.
+		got, err := shell(t, []string{"tasks"}, "cd "+folder+`
+begin() { :; }
+note() { :; }
+tasks
+tasks
+cat root
+[ ! -e cron.update ] || echo "crond reads the file of $(uniq cron.update)"`, "/etc/crontabs", folder)
+		if got != want || err != nil {
+			t.Errorf("two runs over the crontab %q leave %q, error %v; want %q", before, got, err, want)
+		}
+	}
+}

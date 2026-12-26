@@ -3,7 +3,7 @@
 # --scheduled [MINUTES] when the Updates page's schedule is due, or --now
 # when an Administrator asks; provisioning runs it once with --now to build
 # the first release. --check performs every step, reports what it would
-# install and changes nothing.
+# install and changes nothing. Without an argument it is a repair (see due).
 #
 # It keeps two programs at their newest release, each in a part of the run
 # that does not stop the other: the service, from this repository, and
@@ -111,12 +111,13 @@ above() {
   esac
 }
 
-# The daily start: root's daily periodic jobs run a symlink to this script
-# with no argument, and so does the per-minute job for a run that was cut
-# short. It acts only on a build that may not start: one that such a run
-# never verified (see start), or one for a higher level than this
-# processor's, after a move to another host. It upgrades no package and
-# looks for nothing newer.
+# A repair is a start without an argument. Root's crontab starts one with
+# the container, which gets another processor only that way, on another
+# host. Root's daily periodic jobs, which run a symlink to this script, try
+# again what that one could not do, and the per-minute job starts one for a
+# run that was cut short. It acts only on a build that may not start: one
+# that such a run never verified (see start), or one for a higher level than
+# this processor's. It upgrades no package and looks for nothing newer.
 due() {
   headline="$kind started (build not verified)"
   ! ls "$state"/pending* >/dev/null 2>&1 || return 0
@@ -179,7 +180,7 @@ until flock -n 9 && { [ "$waited" -ge 600 ] || ! unsettled; }; do
   waited=$((waited + 2))
   sleep 2
 done
-# The run that a daily start waited for may have done all of it.
+# The run that a repair waited for may have done all of it.
 [ -n "$mode" ] || due || exit 0
 
 # From here on output goes to the file the Updates page shows. A run that a
@@ -1240,6 +1241,28 @@ caddy.initd $(sha256sum <"$script" | cut -d' ' -f1)"
   renew
 }
 
+# tasks: adds to root's crontab each of two lines that is missing, since
+# provisioning is not run again on a kiosk in use: the per-minute job, which
+# applies the web server settings and starts this run on its schedule, and
+# the repair, which crond starts once whenever the container starts. It adds
+# to the file itself, since BusyBox's crontab puts a new one in its place,
+# which is empty when the disk is full. cron.update tells crond whose file to
+# read again.
+tasks() {
+  tabs=/etc/crontabs
+  for task in '*	*	*	*	*	/usr/local/bin/visitor system' \
+    '@reboot	/etc/periodic/daily/visitor-update'; do
+    if ! grep -qsF "$task" "$tabs/root"; then
+      begin 'Installing a system task'
+      # A last line that has no end would run on into the new one.
+      [ -z "$(tail -c 1 "$tabs/root" 2>/dev/null)" ] || echo >>"$tabs/root"
+      echo "$task" >>"$tabs/root"
+      echo root >>"$tabs/cron.update"
+      note "Added to root's crontab: ${task##*	}."
+    fi
+  done
+}
+
 # The health check's host name: the one root's per-minute job writes when
 # an Administrator restricts the web server to host names, else localhost.
 host=
@@ -1248,16 +1271,7 @@ if [ -f /etc/visitor/web/host ]; then
 fi
 [ -n "$host" ] || host=localhost
 
-# The first run adds root's per-minute job, which applies the web server
-# settings and starts this run on its schedule.
-if [ -z "$check" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor system'; then
-  begin 'Installing the system task'
-  {
-    crontab -l 2>/dev/null || true
-    echo '*	*	*	*	*	/usr/local/bin/visitor system'
-  } | crontab -
-  note 'System task added to the root crontab.'
-fi
+[ -n "$check" ] || tasks
 
 # A run cut short between a switch and its verdict is finished first, and
 # this one goes on only if that build passes. A check leaves it to the next
@@ -1295,7 +1309,7 @@ if [ -z "$check" ]; then
   offline=
 fi
 
-# A check only simulates the upgrade; the daily start upgrades nothing.
+# A check only simulates the upgrade; a repair upgrades nothing.
 if [ -n "$mode" ]; then
   begin "$([ -n "$check" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
   apk update --quiet
@@ -1325,8 +1339,8 @@ fi
 
 # A build that failed and is skipped keeps the run failed, and so its alert
 # raised, until a newer one runs; so do newest modules that could not be
-# fetched. The daily start looked for nothing newer, so an alert that an
-# earlier run raised stands. A check raises no alert.
+# fetched. A repair looked for nothing newer, so an alert that an earlier
+# run raised stands. A check raises no alert.
 if [ -z "$mode" ] && grep -qx update_failed "$state/status" 2>/dev/null; then
   alert=1
 fi
