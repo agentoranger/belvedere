@@ -943,8 +943,10 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 	}
 }
 
-// The log records the failure once, across a restart. The stored state is
-// cleared by a sent message, a restore, or turning the channel off.
+// The log records the failure once, and once more after a restart: the stored
+// alert may stand for emails that were not confirmed, and nobody would learn the
+// reason. The stored state is cleared by a sent message, a restore, or turning
+// the channel off.
 func TestChannelAlertSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -978,8 +980,8 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 		f.now = f.now.Add(time.Minute)
 		f.deliver()
 	}
-	if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] == "" || f.failures() != 1 || len(f.took(&seen)) != 0 {
-		t.Errorf("after a restart while the mail server still refuses: alerts %v, stored settings %v, failures logged %d; want the MailFailed alert raised again, still stored, no second log line and no email", f.alerts.List(), kept, f.failures())
+	if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] == "" || f.failures() != 2 || len(f.took(&seen)) != 0 {
+		t.Errorf("after two runs since a restart while the mail server still refuses: alerts %v, stored settings %v, failures logged %d; want the MailFailed alert raised again, still stored, one more log line and no email", f.alerts.List(), kept, f.failures())
 	}
 
 	// The first run after the asked-for wait gets through.

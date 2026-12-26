@@ -146,7 +146,12 @@ func TestFailureAfterUnconfirmedEmailsIsLoggedOnce(t *testing.T) {
 	if !f.alerts.Raised(web.MailFailed) || f.doubtful() != 1 || f.failures() != 0 {
 		t.Fatalf("after two emails that the server did not confirm: alerts %v, log %s; want the MailFailed alert, one line that no email is confirmed and no failure", f.alerts.List(), f.logs)
 	}
-	for i, code := range []string{"554", "550"} {
+	for i, code := range []string{"554", "553", "550"} {
+		if code == "550" {
+			// The service starts again and raises the alert, whose reason is
+			// not stored.
+			f.restart()
+		}
 		f.server.RefuseAll(code + " 5.7.1 Relaying denied")
 		f.arrive("NYC", "Guest "+code, "Somebody Typed", "")
 		for range 3 {

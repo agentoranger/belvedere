@@ -132,8 +132,8 @@ type way struct {
 	// only: a check-in or a save also starts a run, and two can fall within
 	// one timeout or throttling answer. missed: failed in this run; held:
 	// the gate was closed; unsure: a message of this run was not confirmed,
-	// and none follows it; doubt: one was not confirmed since a failure was
-	// last logged, so the alert may stand for that; works: what this run's
+	// and none follows it; doubt: the alert may stand for messages that were
+	// not confirmed, so the next failure is logged; works: what this run's
 	// walk reported; last: the message last sent, until it is recorded as
 	// sent.
 	minute bool
@@ -383,6 +383,8 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	}
 	if !since.IsZero() {
 		s.alerts.Set(w.failed, true)
+		// Which of its two reasons raised the email alert is not stored.
+		w.doubt = w == s.byMail
 	}
 	// While the server asks to wait, nothing is sent, even on a check-in,
 	// and the channel does not count as working, so no alert email either.
@@ -483,8 +485,8 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 	return mail.recorded(s.store.Keep(context.WithoutCancel(ctx), alertsKey, now))
 }
 
-// unconfirmed reports whether a mail server took a whole message and gave
-// no answer, so that it may have delivered it.
+// unconfirmed reports whether a mail server took a whole message and did not
+// confirm it, so that it may have delivered it.
 func unconfirmed(err error) bool {
 	failed, is := errors.AsType[*email.Failure](err)
 	return is && failed.Unconfirmed
@@ -498,7 +500,7 @@ func (s *Service) raised() []string {
 // send sends one notice and reports whether to go on: true if sent or
 // rejected alone, false while the channel fails or is off. The log never
 // names the recipient, and logs a channel's failure once, when its alert is
-// raised or, if that stands already, after messages that were not confirmed.
+// raised or, if that stands already, while its reason is in doubt (see way).
 func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
 	// Sent already, and not recorded as sent, as on a full disk, where every
 	// run would send it again.

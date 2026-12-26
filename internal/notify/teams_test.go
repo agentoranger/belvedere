@@ -321,9 +321,13 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Errorf("the log after Teams failed in three runs in a row: %s, want one entry for the failing Teams delivery, with Microsoft's status code", logs)
 	}
 
-	// A new process raises it again, with no second log line or email.
+	// A new process raises it again, with no second log line or email, also
+	// after as many failing runs as raise it.
 	f.restart()
-	f.deliver()
+	for range 2 {
+		f.deliver()
+		f.now = f.now.Add(pace.Unstated)
+	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || f.failures() != 1 || len(f.took(&mails)) != 0 {
 		t.Errorf("after a restart while Teams is failing: alerts %v, failures logged %d; want only TeamsFailed, raised again, no second log line and no email", list, f.failures())
 	}
