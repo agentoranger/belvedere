@@ -2,6 +2,49 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.31.0 (2026-12-26)
+
+With this release, each kiosk builds its web server, Caddy, from source instead of using Alpine Linux's package, and the web server can run in FIPS 140-3 mode.
+
+**Database migration:** None
+
+### What's new
+
+- **Web server built from source:** An update run now also builds the newest stable release of Caddy 2, with the newest compatible version of each of its Go modules, whether or not Belvedere has a new release. Corrections in Caddy and its modules no longer wait for Alpine Linux's next Caddy package. The change takes two update runs: the first installs this release, and the next one, by default on the following night, builds and starts the web server. After the first run, the Updates page displays the note `From Alpine's package. An update builds the newest one.` until the new web server runs. The certificate, the web server settings, and the network addresses that a kiosk must reach do not change.
+- **FIPS 140-3 mode:** In this mode, the web server runs its validated cryptographic module (Go Cryptographic Module v1.26.0, CMVP certificate #5581) in approved mode and accepts approved algorithms only. The mode is off by default and can be turned on after the second update run: on the Web Server page, select Required under FIPS 140-3 Mode, clear each choice that the page then marks as not allowed, by default X25519 (Curve25519) under Key Exchange, and select Save. After the restart, select Confirm within three minutes, or the previous settings are restored. The mode covers connections to the web server, not those that Belvedere itself makes. Whether the CMVP certificate covers the kiosk's Alpine Linux release, host, and processor is for the organization to determine.
+
+### Changes
+
+- Update runs now restart the web server on most nights, because one or more of its about 150 modules have a new version on most days. Previously, they did so only for a new Alpine Linux package or a changed configuration. A restart interrupts connections for up to three seconds and can end a download in progress.
+- The first build of the web server takes about five minutes on two cores, and longer over a slow connection. Later builds take about half as long. The kiosk continues to operate meanwhile. A build starts only with enough free disk space: 2,200 MB for the web server and 800 MB for Belvedere.
+- The alert `update_failed` now also covers the web server. It is raised, for example, when the modules cannot be downloaded in time. The next update run then continues the download. A line `Held back` in the update output names a module whose newest version Caddy cannot be built with, and requires no action.
+- A new web server that does not serve the installed certificate and the TLS settings in force is rolled back. To return to the previous one by hand, or to hold a version back, see [Recover from a failed release](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#recover-from-a-failed-release).
+- The web server uses the validated cryptographic module with FIPS 140-3 mode off, too. The module is older than Go's own cryptography: a correction that Go has made there since the validation reaches the web server only with a later validated module.
+- The web server is now `/usr/local/bin/caddy`. The update run removes Alpine's package `caddy` once the kiosk has made two builds of its own.
+- Before a manual rollback to v0.30.0 or earlier, a kiosk that runs its own web server must return to Alpine's, with FIPS 140-3 mode off ([Go back to Alpine's web server](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#go-back-to-alpines-web-server)). Recovery from a web server lockout turns the mode off, as it resets every other web server setting ([Recover from a web server lockout](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#recover-from-a-web-server-lockout)).
+- The private key of a CSR now stays on the server until the issued certificate is in force, so a certificate that was rejected or not confirmed in time can be imported again.
+- On the Expected Guests page, a user principal name or an email address in the Host field now selects the person it belongs to. Previously, it was saved as the host's name, and the person was not notified. Other text with an @ sign is refused.
+- If the session has ended, an action on a staff page is now answered with a message that it was not completed. The service log records it with status 401 instead of 303.
+- On the Microsoft 365 page, Test connection reports when Microsoft rejects the pending certificate. Previously, it reported success because the active one was accepted. While a certificate is pending, the page no longer offers to generate another.
+- Staff pages that refresh themselves keep unsaved changes in a form. The Visits page displays the company under the guest's name. On the tablet, Next on the on-screen keyboard leads to the next field, and a guest finds a name without typing its accents.
+- When `/healthz` responds with status 503, the service log now names the cause.
+- The operator reference now covers [a full disk](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#the-kiosk-does-not-answer) and [a visit log that fails verification](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#the-visit-log-fails-verification). Replace any copy of its steps to [put a database file in place by hand](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#put-a-database-file-in-place-by-hand): if repeated, the previous steps overwrote the database that was set aside first.
+
+### Required actions
+
+None for an installation set up as described in the README. An action is required in the following cases:
+
+- **Less than 2,200 MB of disk space is free in the container (`df -m /`):** Free space, or enlarge the disk on the Proxmox host, for example with `pct resize <id> rootfs +2G`. Until then, the kiosk keeps its current web server, and update runs raise the alert `update_failed`.
+- **Automatic updates are disabled, or the new web server is needed at once:** On the Updates page, select Update now, and select it again when the first run has ended.
+- **Change control does not allow unattended installation of new versions of Caddy and its modules:** Before the second update run, disable automatic updates on the Updates page. Then start each update with Update now.
+- **The organization's own Go module proxy (`/etc/visitor/goproxy`) offers only selected modules:** Add Caddy (`github.com/caddyserver/caddy/v2`) and its modules. Until then, update runs build no web server and raise the alert `update_failed`.
+- **`/etc/init.d/caddy` was changed by hand:** The second update run replaces it. Use `/etc/conf.d/caddy` instead, where a change on the staff pages now keeps other lines.
+- **A monitoring, inventory, or scanning tool looks for Alpine's package `caddy` or for `/usr/sbin/caddy`:** Change it to `/usr/local/bin/caddy`. The Updates page lists the version and the SHA-256 checksum under Components, and `/usr/local/lib/caddy/current/inputs` lists the modules.
+- **Monitoring raises an alarm after a few seconds without a response:** Allow for the nightly restart, or change the schedule on the Updates page.
+- **A monitoring rule counts status 401 in the service log as failed sign-ins:** Limit it to the route `POST /admin/login`. An action after the end of a session now has this status, too.
+- **An email filter or a monitoring rule matches the text of an alert:** Three texts have changed. `default_password` now reads `An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.` (previously `An Administrator account still has its initial password. It must be changed at the next sign-in.`). The second sentence is now `Select Verify visit log on the Visit Log Integrity page for details.` in `chain_broken`, and `Replace it on the Microsoft 365 page.` in `m365_certificate_expiring`. The alert codes in `/healthz` are unchanged.
+- **The installation runs v0.27.1 or earlier:** Its update runs fail, and it continues to run its current release. Update through v0.29.0 ([Update from v0.27.1 or earlier](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#update-from-v0271-or-earlier)).
+
 ## v0.30.0 (2026-12-25)
 
 This release adds reliable forwarding of the service log to a syslog server, a Service Log page, and a configurable retention period for logs.

@@ -49,14 +49,14 @@ Assessments reflect the standard Belvedere deployment configuration as of the sc
 
 | Target | Scanner | Platform | Inventory | Advisories | Database last modified |
 | --- | --- | --- | --- | --- | --- |
-| Application source | govulncheck 1.11.0 | Go 1.27.5 | 19 modules | 0 | December 16, 2026 (9 days before the scan) |
-| Application binary | govulncheck 1.11.0 | Go 1.27.5 | 19 modules | 0 | December 16, 2026 (9 days before the scan) |
-| Caddy | govulncheck 1.11.0 | Go 1.27.5 | 150 modules | 0 | December 16, 2026 (9 days before the scan) |
+| Application source | govulncheck 1.11.0 | Go 1.27.5 | 19 modules | 0 | December 16, 2026 (10 days before the scan) |
+| Application binary | govulncheck 1.11.0 | Go 1.27.5 | 19 modules | 0 | December 16, 2026 (10 days before the scan) |
+| Caddy | govulncheck 1.11.0 | Go 1.27.5 | 150 modules | 0 | December 16, 2026 (10 days before the scan) |
 | Alpine Linux packages | OSV | Alpine Linux 3.25.1 | 108 packages | 0 | Queried at the time of the scan |
 
-Scan date: December 25, 2026 (UTC)
+Scan date: December 26, 2026 (UTC)
 
-Package inventory: December 25, 2026 (0 days before the scan)
+Package inventory: December 26, 2026 (0 days before the scan)
 
 Not covered: golang.org/fips140 v1.26.0-cd900eea, the validated cryptographic module of Caddy. The scanner assesses Go's cryptography by the Go version, so a vulnerability that Go has corrected since the validation and that remains in the module is not reported.
 
