@@ -1054,7 +1054,7 @@ func updates(admin *browser, version string) {
 		return strings.Contains(p.body, "Checking for package upgrades")
 	})
 	appears(2*time.Minute, "the Updates page did not show the available release as the result of the update check within 2 minutes", func() bool {
-		return strings.Contains(p.body, "Update available: "+version+".") && !busy()
+		return strings.Contains(p.body, "Update available: Belvedere "+version+".") && !busy()
 	})
 	p = admin.post("/admin/updates/run", url.Values{}).shows("starting an update run", http.StatusOK)
 	want(busy(), "the Updates page does not show the update run in progress after it was started:\n%s", p.body)
@@ -1066,7 +1066,7 @@ func updates(admin *browser, version string) {
 	h := admin.until(10*time.Minute, "a version of release "+version, func(h health) bool { return strings.HasPrefix(h.Version, version+"-") })
 	// The run writes its notes after the new release responds.
 	appears(2*time.Minute, "the Updates page did not show within 2 minutes that the new version is running", func() bool {
-		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, "<li>"+version+" is running.</li>")
+		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, "<li>Belvedere "+version+" is running.</li>")
 	})
 	// The console shows only one run: the output of the earlier update
 	// check is gone.

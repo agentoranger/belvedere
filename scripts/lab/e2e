@@ -497,7 +497,7 @@ story_updates() {
     fail 'the repair after the killed run reports success for a release that cannot start'
   fi
   in_kiosk 'test ! -e /var/lib/visitor-update/pending' || fail 'the repair left the file that names the release to verify'
-  in_kiosk 'grep -qx "Rolled back to v0\.1\.0\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "Rolled back to Belvedere v0\.1\.0\." /var/lib/visitor-update/status' ||
     fail 'the repair after the killed run did not roll back to v0.1.0'
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
@@ -511,9 +511,9 @@ story_updates() {
   if in_kiosk "$update --now"; then
     fail 'the update run reports success for a release that cannot start with its own modules either'
   fi
-  in_kiosk 'grep -q "^v0\.2\.0 (.*) failed before: skipped\. It failed its health check\.$" /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -q "^Belvedere v0\.2\.0 (.*) failed before: skipped\. It failed its health check\.$" /var/lib/visitor-update/status' ||
     fail 'the update run does not say that it skipped the newer modules that had failed, or why'
-  in_kiosk 'grep -qx "Rolled back to v0\.1\.0\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "Rolled back to Belvedere v0\.1\.0\." /var/lib/visitor-update/status' ||
     fail 'the update run did not roll back to v0.1.0 a second time'
   in_kiosk 'grep -q "^v0\.2\.0 go[^ ]* It failed its health check\.$" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
 
@@ -533,9 +533,9 @@ story_updates() {
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
   # The first of the two builds is the killed run's, appended to the log by
   # the repair.
-  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 2 ] ||
+  [ "$(in_kiosk 'grep -c "Built Belvedere v0\.2\.0" /var/log/visitor-update.log')" = 2 ] ||
     fail 'v0.2.0 was built a third time, or the output of the killed run that built it is not in the log'
-  in_kiosk 'grep -qx "v0\.2\.0 failed previously and is skipped\. It failed its health check\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "Belvedere v0\.2\.0 failed previously and is skipped\. It failed its health check\." /var/lib/visitor-update/status' ||
     fail 'the update run does not say that v0.2.0 was skipped, or why'
   # A check logs what that run logged, line for line, except the upgrade
   # step's name and the last line (the run failed over the skipped release).
@@ -741,7 +741,7 @@ story_rebuilds() {
   *) fail "the release folder's name does not name the microarchitecture level its binary was built for ($built_for)" ;;
   esac
   measure built_for "$built_for"
-  in_kiosk 'grep -qx "v0\.1\.0 with newer modules failed its health check\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "Belvedere v0\.1\.0 with newer modules failed its health check\." /var/lib/visitor-update/status' ||
     fail 'the update run did not start v0.1.0 with the newest modules first'
   # The word after the build says that the newer modules failed, not the
   # release.
@@ -749,6 +749,8 @@ story_rebuilds() {
     fail 'v0.1.0 with the newer module is not recorded as a build that failed'
   in_kiosk "go version -m $servers/current/caddy" | grep -q "github\.com/caddyserver/zerossl[[:space:]]*${server_newer}[[:space:]]" ||
     fail "the web server is not built again from github.com/caddyserver/zerossl $server_newer, the newest that the module proxy lists"
+  in_kiosk "grep -q '^Built Caddy v[0-9.]* in [0-9]* seconds (module caddyserver/zerossl v[^ ]* -> $server_newer)\.$' /var/lib/visitor-update/status" ||
+    fail 'the update run does not name the module for which it built the web server again'
 
   # As the first build of an installation is that fails its health check:
   # there is none before it to go back to. The line is as a release before
@@ -756,7 +758,7 @@ story_rebuilds() {
   step 'a running build that is recorded as failed gives way to one with the modules of the release itself'
   in_kiosk "echo v0.1.0 ${name##*-} modules >>/var/lib/visitor-update/failed"
   in_kiosk "$update --now" || fail 'the update run that replaces a build recorded as failed failed'
-  in_kiosk 'grep -q "^v0\.1\.0 (.*) failed before: skipped\. It failed its health check\.$" /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -q "^Belvedere v0\.1\.0 (.*) failed before: skipped\. It failed its health check\.$" /var/lib/visitor-update/status' ||
     fail 'the update run does not say that it skipped the newest modules, which had failed, or why'
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
     fail 'the alert update_failed is not raised while the newest modules are not the ones running'
@@ -770,14 +772,14 @@ story_rebuilds() {
   if in_kiosk "$update --now"; then
     fail 'the update run reports success for newest modules that do not compile'
   fi
-  in_kiosk 'grep -qx "v0\.1\.0 does not build with the newest modules\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "Belvedere v0\.1\.0 does not build with the newest modules\." /var/lib/visitor-update/status' ||
     fail 'the update run does not say that v0.1.0 does not build with the newest modules'
   # The compiler named a line of the source, so the same modules never
   # compile.
   in_kiosk 'grep -q "^v0\.1\.0 go[^ ]* source It does not compile\.$" /var/lib/visitor-update/failed' ||
     fail 'a build that did not compile is not recorded'
   in_kiosk "$update --now" || fail 'the update run after a build that did not compile failed'
-  in_kiosk 'grep -q "^v0\.1\.0 (.*) failed before: skipped\. It does not compile\.$" /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -q "^Belvedere v0\.1\.0 (.*) failed before: skipped\. It does not compile\.$" /var/lib/visitor-update/status' ||
     fail 'the next update run does not say that it skipped the build that did not compile, or why'
   [ "$(in_kiosk "readlink $releases/current")" = "$name" ] || fail 'a build that did not compile changed the running release'
 
@@ -785,7 +787,7 @@ story_rebuilds() {
   was=$(in_kiosk "readlink $releases/current")
   in_builder newer unknown >/dev/null
   in_kiosk "$update --now" || fail 'the update run that was offered a module unknown to the checksum database failed'
-  in_kiosk 'grep -qx "The newest modules could not be fetched\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "The newest modules of Belvedere could not be fetched\." /var/lib/visitor-update/status' ||
     fail 'the update run took a module that Go'"'"'s checksum database does not know'
   in_kiosk 'grep -q "verifying module" /var/lib/visitor-update/log' ||
     fail 'the run does not show that the checksum database refused the module'
@@ -799,7 +801,7 @@ story_rebuilds() {
   fi
   in_kiosk 'grep -qx "Failed step: Fetching the releases of Caddy\." /var/lib/visitor-update/status' ||
     fail 'the update run does not name the step of the web server that failed'
-  in_kiosk 'grep -qx "The newest modules could not be fetched\." /var/lib/visitor-update/status' ||
+  in_kiosk 'grep -qx "The newest modules of Belvedere could not be fetched\." /var/lib/visitor-update/status' ||
     fail 'the update run does not say that the newest modules could not be fetched'
   in_kiosk 'grep -q "127\.0\.0\.1:9" /var/lib/visitor-update/log' ||
     fail "the output of the run does not name the module proxy, so the password's absence proves nothing"
@@ -1206,8 +1208,9 @@ story_restore() {
   step 'back on the newer processor, an update check offers both programs built again for it'
   in_kiosk "umount /proc/cpuinfo && rm /root/cpuinfo && sed -i '/cpuinfo/d' /etc/inittab"
   in_kiosk "$update --check" || fail 'the update check on the newer processor failed'
-  in_kiosk "grep -q ' Rebuild available: Caddy ' /var/lib/visitor-update/log &&
-    grep -q ' Rebuild available: v0\.1\.0 with go[^ ]*+${built_for}_' /var/lib/visitor-update/log" ||
+  # Without the line breaks at the console's width.
+  in_kiosk "sed 's/^[0-9-]* [0-9:]* //' /var/lib/visitor-update/log" | tr -s '\n ' ' ' |
+    grep -q "Rebuild available: Belvedere v0\.1\.0 (processor level v[1-3] -> $built_for.*Rebuild available: Caddy v[0-9.]* (processor level v[1-3] -> $built_for" ||
     fail "the update check does not offer both programs built again for $built_for"
 
   step 'inspect the kiosk from inside after its restore and its rebuild without network'
@@ -1241,7 +1244,7 @@ EOF
   in_kiosk 'pkill -f /root/sampl[e]'
   measure provision_memory "$(most 1)"
   measure provision_disk "$(most 2)"
-  measure build_seconds "$(in_kiosk "sed -n 's/.*Built v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")"
+  measure build_seconds "$(in_kiosk "sed -n 's/.*Built Belvedere v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")"
   measure caddy_seconds "$(in_kiosk "sed -n 's/.*Built Caddy v[0-9.]* in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")"
   [ "$(in_kiosk 'cat /etc/visitor/repository')" = "$still" ] ||
     fail 'the bare kiosk is not configured to update from the repository it was cloned from'

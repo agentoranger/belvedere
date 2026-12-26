@@ -146,7 +146,8 @@ func onKiosk(t *testing.T, names []string, commands string) string {
 }
 
 // The service's version is the highest release on main that has not failed
-// here: a tag of another form is none, and v0.10 is higher than v0.9.
+// here: a tag of another form is none, and v0.10 is higher than v0.9. The
+// Updates page also learns of the one that failed.
 func TestUpdateScriptSelectsTheRelease(t *testing.T) {
 	t.Parallel()
 	got := onKiosk(t, []string{"part", "about", "failed_before", "service"}, `
@@ -157,7 +158,7 @@ clean() { :; }
 prepare() { compiler=go settings=; }
 fetch_repository() { :; }
 git() { case $3 in tag) printf '%s\n' $on_main ;; *) echo 0123456789ab ;; esac; }
-renew() { echo "renew $title for ${running:-none}"; }
+renew() { echo "renew $title for ${running:-none}, newest $newest"; }
 run() { alert= broken=; part visitor service; echo "alert: ${alert:-none}"; }
 echo 'v0.11.0 go1.27.5+v3_aa It does not start.' >failed
 on_main='v0.9.0 v0.10.0 v0.10.0-rc.1 v1 nightly'
@@ -172,14 +173,14 @@ rm lib/visitor/current
 run
 `)
 	if want := `Installed: none
-renew v0.10.0 for none
+renew Belvedere v0.10.0 for none, newest v0.10.0
 alert: none
 Installed: v0.10.0-0a1b
-v0.11.0 failed previously and is skipped. It does not start.
-renew v0.10.0 for v0.10.0-0a1b
+Belvedere v0.11.0 failed previously and is skipped. It does not start.
+renew Belvedere v0.10.0 for v0.10.0-0a1b, newest v0.11.0
 alert: 1
 Installed: v0.10.0-0a1b
-renew v0.10.0 for v0.10.0-0a1b
+renew Belvedere v0.10.0 for v0.10.0-0a1b, newest v0.10.0
 alert: none
 Installed: none
 No release found in the repository.
@@ -463,6 +464,8 @@ inputs
 // night is a run's part for the web server, on a kiosk whose web server is
 // Caddy v2.11.9. The name of a build ends in one word for its modules: the
 // choice that found them, or `old`, which are those of the build in use.
+// Every build has the module example.com/m, the one in use v1 of it. That one
+// also has example.com/held, whose newest release Caddy does not compile with.
 const night = `
 # fails WHAT: whether the night's failures name it: a choice and the step at
 # which it fails, or a build and its health.
@@ -480,18 +483,25 @@ served() { :; }
 release_alpine() { :; }
 rc_service() { ! fails 'in use:config'; }
 unsettled() { fails unconfirmed; }
-unchanged() { ! fails newer; }
+asked() {
+  ! fails unanswered || { echo 'go: no answer from http://reader:Quillfeather@127.0.0.1:9' >"$scratch/fetched"; return 1; }
+  if fails newer; then newest=v3; else newest=-; fi
+  printf '%s\n' "example.com/m v1 $newest - - -" 'example.com/held v1 v2 held - -' >"$scratch/modules"
+  ! fails newer
+}
+unchanged() { asked; }
 works() { reason='No answer.'; ! fails "$1:health"; }
 resolve() {
   step="Modules: $1"
   case $1 in
-  kept) made=old ;;
-  own) made=$own ;;
-  *) made=$1 ;;
+  kept) made=old at=v1 ;;
+  own) made=$own at=v0 ;;
+  compatible) if fails "$1:none"; then made=old at=v1; else made=$1 at=v2; fi ;;
+  *) made=$1 at=v3 ;;
   esac
-  with=$(echo "$recipe" | awk 'NR == 1 { print $2 }')_$made
+  with=$(echo "$recipe" | sed -n '1s/^go-//p')_$made
   name=$version-$with
-  printf '%s\n' "$recipe" "example.com/m v1 h1:$made" >"$scratch/inputs"
+  printf '%s\n' "$recipe" "example.com/m $at h1:$made" >"$scratch/inputs"
   ! fails "$1:fetch" || return 1
   ! fails "$1:search" || return 3
 }
@@ -514,13 +524,13 @@ night() {
   echo "in use: $(readlink lib/caddy/current)${alert:+, alert}"
   cat failed.caddy 2>/dev/null || true
 }
-space=2200 recipe='go 1.27' own=own does=renewal whole=1
+space=2200 recipe='go-1.27' own=own does=renewal whole=1
 mkdir lib/visitor/v1.2.0
 ln -s v1.2.0 lib/visitor/current
 : >log
 echo : >lib/visitor/current/caddy.initd
 mkdir lib/caddy/v2.11.9-1.27_old
-printf '%s\n' "$recipe" 'example.com/m v1 h1:old' >lib/caddy/v2.11.9-1.27_old/inputs
+printf '%s\n' "$recipe" 'example.com/m v1 h1:old' 'example.com/held v1 h1:old' >lib/caddy/v2.11.9-1.27_old/inputs
 ln -s v2.11.9-1.27_old lib/caddy/current
 `
 
@@ -575,7 +585,7 @@ in use: v2.11.9-1.27_old, alert
 v2.12.0 1.27_newest No answer.
 `},
 		{"newer modules stop the release in use", `night v2.11.9 newer v2.11.9-1.27_newest:health
-night v2.11.9 newer`, `Built Caddy v2.11.9 in 0 seconds.
+night v2.11.9 newer`, `Built Caddy v2.11.9 in 0 seconds (module example.com/m v1 -> v3).
 Caddy v2.11.9 with newer modules failed its health check.
 Rolled back to Caddy v2.11.9.
 Caddy v2.11.9 (1.27_newest) is marked as failed.
@@ -587,9 +597,9 @@ No newer web server. Caddy v2.11.9 is running.
 in use: v2.11.9-1.27_old, alert
 v2.11.9 1.27_newest modules No answer.
 `},
-		{"another Go, and newer modules that cannot be fetched", `recipe='go 1.28'
+		{"another Go, and newer modules that cannot be fetched", `recipe='go-1.28'
 night v2.11.9 newest:fetch`, `The newest modules of Caddy could not be fetched.
-Built Caddy v2.11.9 in 0 seconds.
+Built Caddy v2.11.9 in 0 seconds (Go 1.27 -> 1.28).
 Caddy v2.11.9 is running.
 in use: v2.11.9-1.28_old, alert
 `},
@@ -657,10 +667,355 @@ in use: v2.11.9-1.27_old, alert
 `},
 	} {
 		got := onKiosk(t, []string{"part", "about", "title_of", "give_up", "failed_before", "switch", "start",
-			"passed_over", "renew", "held_back", "web_server", "prepare"}, night+c.nights)
+			"passed_over", "renew", "look_again", "differs", "announce", "held_back", "web_server", "prepare"}, night+c.nights)
 		if got != c.want {
 			t.Errorf("%s: the runs report\n%swant\n%s", c.when, got, c.want)
 		}
+	}
+}
+
+// The output names what an update builds and why, once that is certain and
+// before the minutes that it takes: a newer Caddy, or the same one again for a
+// newer module, for example. When a search then finds another module than the
+// newest, the output says that, too. A check says what an update would build,
+// but promises nothing of Caddy's newer modules, which it does not try. The
+// Updates page gets its list again when a build has started, and when a
+// search found out what is held back.
+func TestUpdateScriptSaysWhatItBuildsAndWhy(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ when, nights, want string }{
+		{"a run without anything newer", "night v2.11.9", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Checking the web server
+No newer web server. Caddy v2.11.9 is running.
+`},
+		{"a check without anything newer", "check=1\nnight v2.11.9", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Checking the web server
+No newer web server. Caddy v2.11.9 is running.
+`},
+		{"a run with a newer module", "night v2.11.9 newer", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Preparing the build
+Rebuild: Caddy v2.11.9 (module example.com/m v1 -> v3).
+Building Caddy v2.11.9
+Build: v2.11.9-1.27_newest
+Built Caddy v2.11.9 in 0 seconds (module example.com/m v1 -> v3).
+Installing Caddy v2.11.9
+Starting Caddy v2.11.9
+Caddy v2.11.9 is running.
+The list of v2.11.9-1.27_newest.
+`},
+		{"a check with a newer module", "check=1\nnight v2.11.9 newer", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Newer modules available: Caddy v2.11.9 (module example.com/m v1 -> v3).
+`},
+		{"a run and a check after newer modules failed", "night v2.11.9 newer v2.11.9-1.27_newest:health >/dev/null\nnight v2.11.9 newer\ncheck=1\nnight v2.11.9 newer", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Preparing the build
+Caddy v2.11.9 (1.27_newest) failed before: skipped. No answer.
+Checking the web server
+No newer web server. Caddy v2.11.9 is running.
+Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Newer modules available: Caddy v2.11.9 (module example.com/m v1 -> v3).
+`},
+		{"a run with a newer release", "night v2.12.0 newer", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Preparing the build
+Update: Caddy v2.12.0.
+Building Caddy v2.12.0
+Build: v2.12.0-1.27_newest
+Built Caddy v2.12.0 in 0 seconds.
+Installing Caddy v2.12.0
+Starting Caddy v2.12.0
+Caddy v2.12.0 is running.
+The list of v2.12.0-1.27_newest.
+`},
+		{"a check of a newer release", "check=1\nnight v2.12.0 newer", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Update available: Caddy v2.12.0.
+Select Update now to install it.
+`},
+		{"a check for another Go and level", "check=1 recipe='go-1.28\nCGO_ENABLED=0 GOAMD64=v4'\nnight v2.11.9", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Rebuild available: Caddy v2.11.9 (Go 1.27 -> 1.28, processor level v3 -> v4).
+Select Update now to install it.
+`},
+		{"a check whose question gets no answer", "check=1\nnight v2.11.9 unanswered", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+go: no answer from http://127.0.0.1:9
+Failed step: Checking for newer modules of Caddy.
+`},
+		{"a check of a newer release whose question gets no answer", "check=1\nnight v2.12.0 unanswered", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Update available: Caddy v2.12.0.
+Select Update now to install it.
+`},
+		{"a run whose question gets no answer", "night v2.11.9 unanswered newest:fetch", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Preparing the build
+The newest modules of Caddy could not be fetched.
+Checking the web server
+No newer web server. Caddy v2.11.9 is running.
+`},
+		{"a search that finds an older module than the newest", "night v2.11.9 newer newest:compile", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Preparing the build
+Rebuild: Caddy v2.11.9 (module example.com/m v1 -> v3).
+Building Caddy v2.11.9
+Build: v2.11.9-1.27_newest
+Caddy v2.11.9 does not build with the newest modules.
+Module: example.com/m v1 -> v2
+Rebuild: Caddy v2.11.9 (module example.com/m v1 -> v2).
+Building Caddy v2.11.9
+Build: v2.11.9-1.27_compatible
+Built Caddy v2.11.9 in 0 seconds (module example.com/m v1 -> v2).
+Installing Caddy v2.11.9
+Starting Caddy v2.11.9
+Caddy v2.11.9 is running.
+The list of v2.11.9-1.27_compatible.
+`},
+		{"a search that ends at the modules in use", "night v2.11.9 newer newest:compile compatible:none", `Checking for newer modules of Caddy
+The list of v2.11.9-1.27_old.
+Module: example.com/m v1 -> v3
+Preparing the build
+Rebuild: Caddy v2.11.9 (module example.com/m v1 -> v3).
+Building Caddy v2.11.9
+Build: v2.11.9-1.27_newest
+Caddy v2.11.9 does not build with the newest modules.
+What is held back is kept.
+The list of v2.11.9-1.27_old.
+Checking the web server
+No newer web server. Caddy v2.11.9 is running.
+`},
+		{"the first build", "rm lib/caddy/current\nadopt() { :; }\nnight v2.11.9", `Preparing the build
+Building Caddy v2.11.9
+Build: v2.11.9-1.27_newest
+Built Caddy v2.11.9 in 0 seconds.
+Installing Caddy v2.11.9
+Starting Caddy v2.11.9
+Caddy v2.11.9 is running.
+The list of v2.11.9-1.27_newest.
+`},
+		{"a repair for an older processor", "offline=1 recipe='go-1.28\nCGO_ENABLED=0 GOAMD64=v1'\nnight v2.11.9 newer", `Preparing the build
+Rebuild: Caddy v2.11.9 (Go 1.27 -> 1.28, processor level v3 -> v1).
+Building Caddy v2.11.9
+Build: v2.11.9-1.28_old
+Built Caddy v2.11.9 in 0 seconds (Go 1.27 -> 1.28, processor level v3 -> v1).
+Installing Caddy v2.11.9
+Starting Caddy v2.11.9
+Caddy v2.11.9 is running.
+`},
+		{"a check of a newer release of Belvedere, and a run", "check=1\nevening v1.3.0 newer\ncheck=\nevening v1.3.0 newer", `Checking for newer modules of Belvedere
+The list of v1.2.0.
+Preparing the build
+Module: example.com/m v1 -> v3
+Update available: Belvedere v1.3.0.
+Select Update now to install it.
+Checking for newer modules of Belvedere
+The list of v1.2.0.
+Preparing the build
+Module: example.com/m v1 -> v3
+Update: Belvedere v1.3.0.
+Building Belvedere v1.3.0
+Build: v1.3.0-1.27_newest
+Built Belvedere v1.3.0 in 0 seconds.
+Installing Belvedere v1.3.0
+Starting Belvedere v1.3.0
+Belvedere v1.3.0 is running.
+The list of v1.3.0-1.27_newest.
+`},
+		{"a rebuild of Belvedere for another Go", "recipe='go-1.28\nCGO_ENABLED=0 GOAMD64=v3'\nevening v1.2.0", `Checking for newer modules of Belvedere
+The list of v1.2.0.
+Preparing the build
+Module: example.com/m v1 -> v3
+Rebuild: Belvedere v1.2.0 (Go 1.27 -> 1.28, module example.com/m v1 -> v3).
+Building Belvedere v1.2.0
+Build: v1.2.0-1.28_newest
+Built Belvedere v1.2.0 in 0 seconds (Go 1.27 -> 1.28, module example.com/m v1 -> v3).
+Installing Belvedere v1.2.0
+Starting Belvedere v1.2.0
+Belvedere v1.2.0 is running.
+The list of v1.2.0-1.28_newest.
+`},
+	} {
+		got := onKiosk(t, []string{"part", "about", "title_of", "give_up", "failed_before", "switch", "start",
+			"passed_over", "renew", "complaint", "look_again", "differs", "announce", "held_back"}, night+`
+begin() { step=$1; echo "$1"; }
+say() { echo "$*"; }
+take() { [ "$1" != src/held ] || echo 'What is held back is kept.'; }
+unchanged() {
+  case $step in 'Checking for newer modules of '*) ;; *) echo "The step is $step." ;; esac
+  echo "The list of $(readlink "$builds/current")."
+  asked
+}
+# What the service's build has besides.
+repo=repo
+git() { : >"$scratch/source.tar"; }
+unprivileged() { :; }
+install_visitor() { :; }
+renewal() { title="$called $version"; renew; }
+recipe='go-1.27
+CGO_ENABLED=0 GOAMD64=v3'
+for current in lib/visitor/current lib/caddy/current; do
+  printf '%s\n' "$recipe" 'example.com/m v1 h1:old' 'example.com/held v1 h1:old' >$current/inputs
+done
+# night, evening VERSION [FAILURE...]: the web server's part of a run or
+# check, and the service's, with the last line that a check can have.
+night() { called=Caddy; one caddy "$@"; }
+evening() { called=Belvedere; one visitor "$@"; }
+one() {
+  program=$1 version=$2
+  shift 2
+  failing=$*
+  part "$program" renewal
+  [ ! -e available ] || { rm available; echo 'Select Update now to install it.'; }
+}
+`+c.nights)
+		if got != c.want {
+			t.Errorf("%s: the output is\n%swant\n%s", c.when, got, c.want)
+		}
+	}
+}
+
+// What a build is made of is compared with the build in use: each module by
+// its version, and the rest by names that an administrator knows. A module
+// that is gone, or another checksum of the same version, is no news, and a
+// newer Caddy no module of its own.
+func TestUpdateScriptComparesWhatBuildsAreMadeOf(t *testing.T) {
+	t.Parallel()
+	const inputs = `go-1.27.5-r0 x86_64
+CGO_ENABLED=0 GOAMD64=v4 GOFIPS140=v1.26.0-cd900eea go build -tags=a,b -trimpath -o ../out/caddy .
+caddy.initd 5e5e
+example.com/one v1.0.0 h1:a=
+github.com/caddyserver/caddy/v2 v2.11.9 h1:c=
+github.com/example/two v1.0.0 h1:b=
+`
+	for _, c := range []struct{ old, new, want string }{
+		{"example.com/one", "example.com/one", "\n"},
+		{"go-1.27.5-r0", "go-1.27.5-r1", "Go 1.27.5-r0 -> 1.27.5-r1\n"},
+		{"GOAMD64=v4", "GOAMD64=v3", "processor level v4 -> v3\n"},
+		{"GOFIPS140=v1.26.0-cd900eea", "GOFIPS140=v1.27.0-0a0a0a0a", "FIPS module v1.26.0-cd900eea -> v1.27.0-0a0a0a0a\n"},
+		{"-tags=a,b", "-tags=a", "build settings\n"},
+		{"5e5e", "7f7f", "service script\n"},
+		{"two v1.0.0 h1:b=", "two v1.1.0 h1:c=", "Module: example/two v1.0.0 -> v1.1.0\nmodule example/two v1.0.0 -> v1.1.0\n"},
+		{"example.com/one", "example.com/new v1.0.0 h1:d=\nexample.com/one", "Module: example.com/new v1.0.0\nmodule example.com/new v1.0.0\n"},
+		{" v1.0.0", " v1.0.1", "Module: example.com/one v1.0.0 -> v1.0.1\nModule: example/two v1.0.0 -> v1.0.1\n2 modules\n"},
+		{"example.com/one v1.0.0 h1:a=\n", "", "\n"},
+		{"h1:a=", "h1:d=", "\n"},
+		{"two v1.0.0 h1:b=", "two retracted h1:", "Module: example/two v1.0.0 withdrawn by its author\nmodule example/two v1.0.0 withdrawn by its author\n"},
+		{"caddy/v2 v2.11.9", "caddy/v2 v2.12.0", "\n"},
+	} {
+		got := onKiosk(t, []string{"about", "differs"}, `
+ln -s v2.11.9-go lib/caddy/current
+mkdir lib/caddy/v2.11.9-go
+printf '%s' '`+inputs+`' >lib/caddy/v2.11.9-go/inputs
+printf '%s' '`+strings.ReplaceAll(inputs, c.old, c.new)+`' >offered
+: >named
+about caddy
+version=v2.11.9
+differs offered
+echo "$because"
+first=$because
+differs offered
+[ "$because" = "$first" ] || echo "The second time: $because"
+version=v2.12.0
+differs offered
+[ -z "$because" ] || echo "For a newer Caddy: $because"
+`)
+		if got != c.want {
+			t.Errorf("%q in place of %q: the output is\n%swant\n%s", c.new, c.old, got, c.want)
+		}
+	}
+}
+
+// The Updates page reads what is newer than a build's modules in a list that
+// each question to the module proxy replaces, unless it got no answer. What
+// is in it cannot reach a terminal as a control character. The service's has
+// a line for Belvedere itself, which no module proxy is asked for.
+func TestUpdateScriptListsWhatIsNewer(t *testing.T) {
+	t.Parallel()
+	got := onKiosk(t, []string{"about", "plain", "unchanged"}, `
+scratch=$PWD/scratch newest=v0.34.0
+mkdir scratch
+ln -s v0.33.0-0a1b-go lib/visitor/current
+ln -s v2.11.9-go lib/caddy/current
+builder() { echo "$1" >>asked; printf "$answer"; return "$ended"; }
+ask() {
+  about "$1"
+  answer=$2 ended=$3
+  if unchanged; then echo 'Nothing is newer.'; else echo 'In doubt.'; fi
+}
+ask visitor 'example.com/one v1.0.0 v1.1.0 - https://example.com/one -\n' 1
+ask caddy 'example.com/two v1.0.0 - - - \033[31m-\n' 0
+ask caddy '' 1
+sed 's/ *$/./' asked modules modules.caddy
+ls -l modules modules.caddy | cut -c1-10
+`)
+	if want := `In doubt.
+Nothing is newer.
+In doubt.
+root_job caddy unchanged visitor.
+root_job caddy unchanged.
+root_job caddy unchanged.
+github.com/agentoranger/belvedere v0.33.0 v0.34.0 program - -.
+example.com/one v1.0.0 v1.1.0 - https://example.com/one -.
+example.com/two v1.0.0 - - - [31m-.
+-rw-r--r--
+-rw-r--r--
+`; got != want {
+		t.Errorf("the answers and the lists are\n%swant\n%s", got, want)
+	}
+}
+
+// The Updates page also reads which versions of Alpine and of Go the last
+// upgrade replaced, and which newer ones the last check found: what apk said
+// of these two packages in this run.
+func TestUpdateScriptKeepsWhatThePackageToolSaid(t *testing.T) {
+	t.Parallel()
+	got := onKiosk(t, []string{"packages"}, `
+echo '(1/1) Upgrading go (1.0.0-r0 -> 1.1.0-r0)' >log
+apk_says() {
+  check=$1
+  shift
+  began=$(wc -c <log)
+  printf '%s\n' "$@" 'OK: 512.0 MiB in 98 packages' >>log
+  packages
+  cat packages
+  echo "--"
+}
+apk_says '' '( 1/12) Upgrading alpine-release (3.25.1-r0 -> 3.26.0_alpha20261225-r0)' '( 2/12) Upgrading go (1.27.4-r1 -> 1.27.5-r0)' \
+  '( 3/12) Upgrading go-doc (1.27.4-r1 -> 1.27.5-r0)' '( 4/12) Installing go (1.27.4-r1)'
+apk_says 1 '(1/1) Upgrading go (1.27.5-r0 -> 1.27.6-r0)'
+apk_says 1 '(1/2) Upgrading curl (8.17.0-r0 -> 8.17.1-r0)' '(2/2) Downgrading go (1.27.5-r0 -> 1.27.4-r1)'
+apk_says '' '(1/1) Upgrading curl (8.17.0-r0 -> 8.17.1-r0)'
+apk_says '' '(1/1) Upgrading go (1.27.5-r0 -> 1.27.6-r0)'
+ls -l packages | cut -c1-10
+`)
+	if want := `updated alpine-release 3.25.1 3.26.0
+updated go 1.27.4 1.27.5
+--
+updated alpine-release 3.25.1 3.26.0
+updated go 1.27.4 1.27.5
+available go 1.27.5 1.27.6
+--
+updated alpine-release 3.25.1 3.26.0
+updated go 1.27.4 1.27.5
+--
+--
+updated go 1.27.5 1.27.6
+--
+-rw-r--r--
+`; got != want {
+		t.Errorf("the file says in turn\n%swant\n%s", got, want)
 	}
 }
 
