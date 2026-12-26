@@ -63,10 +63,14 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupOn(t, storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open))
+}
+
+// setupOn is setup over a record that the test opened.
+func setupOn(t *testing.T, record *store.Store) *fixture {
+	t.Helper()
 	ctx := t.Context()
-	f := &fixture{t: t, alerts: &web.Alerts{}, logs: &bytes.Buffer{}, kiosks: map[string]store.Kiosk{}, now: start}
-	var err error
-	f.store = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
+	f := &fixture{t: t, store: record, alerts: &web.Alerts{}, logs: &bytes.Buffer{}, kiosks: map[string]store.Kiosk{}, now: start}
 	pictures, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

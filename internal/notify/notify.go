@@ -15,6 +15,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,12 +128,15 @@ type way struct {
 	// Delivery state. misses counts consecutive failing per-minute runs
 	// only: a check-in or a save also starts a run, and two can fall within
 	// one timeout or throttling answer. missed: failed in this run; held:
-	// the gate was closed; works: what this run's walk reported.
+	// the gate was closed; works: what this run's walk reported; last: the
+	// message last sent, to lastTo.
 	minute bool
 	misses int
 	missed bool
 	held   bool
 	works  bool
+	lastTo string
+	last   notice
 }
 
 // notice is one notification, in the form for each channel.
@@ -476,10 +480,16 @@ func (s *Service) raised() []string {
 // names the recipient, and logs a channel's failure once, when its alert is
 // raised.
 func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
+	// On a full disk, what was sent cannot be recorded as sent, and every run
+	// would send it again.
+	if to == w.lastTo && reflect.DeepEqual(n, w.last) {
+		return true
+	}
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
 	err := w.gate.Deliver(ctx, func(ctx context.Context) error { return w.send(ctx, to, n) })
 	switch {
 	case err == nil:
+		w.lastTo, w.last = to, n
 		w.misses = 0
 		s.alerts.Set(w.failed, false)
 		s.logger.InfoContext(ctx, "a notification was sent", about...)

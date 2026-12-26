@@ -4,9 +4,11 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // Otherwise the list would be replaced by one holding only the person
@@ -71,5 +73,59 @@ func TestRecordThatCannotBeReadFailsTheSkipAndTheAlertEmail(t *testing.T) {
 		if err := run(); !errors.Is(err, broken) {
 			t.Errorf("%s while the stored alert list cannot be read: error %v, want the error of the failed read", name, err)
 		}
+	}
+}
+
+// On a full disk, what was sent cannot be recorded as sent. The message goes
+// out once all the same, and the next one that differs is sent, as is the same
+// one to somebody else.
+func TestMessageThatCannotBeRecordedAsSentIsNotRepeated(t *testing.T) {
+	t.Parallel()
+	for what, test := range map[string]struct {
+		// recorded is the statement that records the message as sent.
+		recorded string
+		happen   func(f *fixture)
+	}{
+		"an alert":          {"INSERT INTO setting", func(f *fixture) { f.alerts.Set(web.BackupFailed, true) }},
+		"an arrival":        {"INSERT INTO setting", func(f *fixture) { f.arrive("NYC", "Ada One", "Nobody Known", "") }},
+		"a scheduled guest": {"UPDATE expected_guest", func(f *fixture) { f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat}) }},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			db, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), store.OpenWith)
+			f := setupOn(t, db)
+			f.deliver()
+			seen := len(f.server.Messages())
+			test.happen(f)
+			full := errors.New("database or disk is full")
+			for minute := range 3 {
+				faults.Fail(test.recorded, 0, full)
+				if err := f.service.Deliver(t.Context(), f.now); !errors.Is(err, full) {
+					t.Errorf("minute %d on a full disk: error %v, want that of the message that cannot be recorded", minute+1, err)
+				}
+				f.now = f.now.Add(time.Minute)
+			}
+			// There is room again.
+			f.deliver()
+			f.deliver()
+			if got := f.took(&seen); len(got) != 1 {
+				t.Errorf("messages sent in three minutes on a full disk and two after them: %+v, want one", got)
+			}
+			// One that differs from the last is sent, also if it went out before.
+			for _, raised := range []bool{true, false, true} {
+				f.alerts.Set(web.UpdateFailed, raised)
+				f.deliver()
+			}
+			if got := f.took(&seen); len(got) != 3 {
+				t.Errorf("messages after an alert was raised, cleared and raised again: %+v, want three", got)
+			}
+			for _, person := range []store.Person{{Name: "Pat Smith", Mail: pat}, {Name: "Sam Host", Mail: "sam@example.com"}} {
+				f.expect("Ada One", person)
+			}
+			f.deliver()
+			if got := f.took(&seen); len(got) != 2 {
+				t.Errorf("messages about a guest whom two people will meet: %+v, want one to each", got)
+			}
+		})
 	}
 }
