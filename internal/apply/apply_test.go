@@ -824,12 +824,32 @@ func TestProblemKeepsTheTimeItArose(t *testing.T) {
 	if status := b.desk.Status(); status.Serial != 2 || !status.At.Equal(monday) {
 		t.Errorf("the answer to that schedule: %+v, want serial 2 and its own time", status)
 	}
+
+	// What a run could not do itself is reported beside it, and first: the
+	// time after the two is that of the older one.
+	old := b.desk.Status().Problem
+	if err := b.desk.UpdateNow(); err != nil {
+		t.Fatal(err)
+	}
+	tools := b.tools()
+	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
+	if err := run(context.Background(), b.paths, tools, monday.Add(time.Minute)); err == nil {
+		t.Error("the run returned no error although the update run could not be started")
+	}
+	if status := b.desk.Status(); status.Problem != "Failed to start the update: exec format error. "+old || !status.Since.Equal(failed) {
+		t.Errorf("a start that fails beside it: %+v, want both problems, the older one last, and its time", status)
+	}
+	since("once the update has started", monday.Add(2*time.Minute), failed)
+	if problem := b.desk.Status().Problem; problem != old {
+		t.Errorf("once the update has started, the problem is %q, want %q alone", problem, old)
+	}
+
 	b.save(web)
-	again := monday.Add(time.Minute)
+	again := monday.Add(3 * time.Minute)
 	since("the same choices saved again, and rejected again", again, again)
 
 	b.write(filepath.Join(b.paths.Data, system.Folder, system.RequestFile), "not a request\n")
-	unread := monday.Add(2 * time.Minute)
+	unread := again.Add(time.Minute)
 	since("a request that cannot be read", unread, unread)
 	since("that request in the next minute", unread.Add(time.Minute), unread)
 	b.refuse = false
@@ -1322,8 +1342,8 @@ func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 	if err := run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
 		t.Error("Run returned no error although the update run could not be started")
 	}
-	if status := b.desk.Status(); status.Problem != "Failed to start the update: exec format error." {
-		t.Errorf("status after the update run could not be started: %+v, want the problem \"Failed to start the update: exec format error.\"", status)
+	if status := b.desk.Status(); status.Problem != "Failed to start the update: exec format error." || !status.Since.IsZero() {
+		t.Errorf("status after the update run could not be started: %+v, want the problem \"Failed to start the update: exec format error.\" and no time but the status's own", status)
 	}
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
 		t.Errorf("the next run ran %q, status %+v; want \"started visitor-update --now\" and no problem", ran, b.desk.Status())

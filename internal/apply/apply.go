@@ -691,9 +691,8 @@ func (st *state) answer(p Paths, request system.Request, failed string, now time
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
 	}
-	if status.Problem == "" {
-		status.Problem = failed
-	}
+	// The web server's problem goes last: the page shows Since after the text.
+	status.Problem = strings.TrimSpace(failed + " " + status.Problem)
 	text, err := json.MarshalIndent(status, "", "\t")
 	if err != nil {
 		return err

@@ -411,9 +411,10 @@ type Status struct {
 	// At is when the root job first wrote this status. A run with nothing new
 	// to report leaves the file unchanged.
 	At time.Time `json:"at"`
-	// Problem explains why the requested change is not in place. Root
-	// restored the previous state. It stays until another change is made,
-	// and Since is when it arose; one without that time is this answer's own.
+	// Problem is what this run could not do, and then why the last web server
+	// change is not in place; root restored the previous state. The second
+	// part stays until another change is made, and Since is when it arose: zero
+	// if there is none, or if it is from before that time was kept.
 	Problem string    `json:"problem,omitempty"`
 	Since   time.Time `json:"since,omitzero"`
 	// Caddy is the web server's version.
