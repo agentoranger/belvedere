@@ -33,7 +33,6 @@
 # screen: no line exceeds 60 characters after its timestamp, a step is one
 # line, a failed step is prefixed ERROR, and the last line is one of Update
 # completed, Update failed, Update check completed, Update check failed.
-# Only the names and versions of modules can make a line longer.
 #
 # Exit status: 0 done, 1 a step stopped a part or the run, 2 unknown
 # argument, 75 it waited ten minutes for another run and did nothing.

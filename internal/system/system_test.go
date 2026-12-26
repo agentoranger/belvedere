@@ -753,7 +753,7 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 		}
 	}
 	// A line the script words itself fits an 80-column console behind its
-	// timestamp. One with a variable is as long as the value makes it.
+	// timestamp. One with a variable can take more lines.
 	for _, said := range regexp.MustCompile(`(?m)\b(?:say|note) (?:'([^'$]*)'|"([^"$]*)")$`).FindAllStringSubmatch(string(script), -1) {
 		if line := said[1] + said[2]; len(line) > 60 {
 			t.Errorf("deploy/update/visitor-update writes a line of %d characters, more than 60: %s", len(line), line)

@@ -437,7 +437,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	patience, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := server.Shutdown(patience); err != nil {
-		// Cut off the rest, so that nothing reads a closed database.
+		// Cut off the rest. A backup or a directory sync that a page started
+		// goes on, and ends with the process.
 		logger.Warn("requests were still in progress at shutdown", slog.String("error", err.Error()))
 		server.Close()
 	}
