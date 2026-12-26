@@ -2,10 +2,9 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,23 +59,14 @@ func (t Tuning) Valid() error {
 // another machine's record but not its settings.
 const tuningFile = "database.json"
 
-// readTuning returns the stored tuning, or the defaults if it is missing or
-// invalid: a bad file never keeps the database from opening.
-func readTuning(dir fs.FS) Tuning {
-	tuning, _ := storedTuning(dir)
-	return tuning
-}
-
-// storedTuning returns the defaults and the reason for an unusable file; a
-// missing file is not a fault.
-func storedTuning(dir fs.FS) (Tuning, error) {
-	text, err := fs.ReadFile(dir, tuningFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return DefaultTuning(), nil
-	}
+// readTuning returns the stored tuning, or the defaults if there is none. An
+// unusable file gives the defaults and the reason: it never keeps the
+// database from opening.
+func readTuning(dir *os.Root) (Tuning, error) {
 	var tuning Tuning
-	if err == nil {
-		err = json.Unmarshal(text, &tuning)
+	found, err := atomicfile.ReadJSON(dir, tuningFile, &tuning)
+	if err == nil && !found {
+		return DefaultTuning(), nil
 	}
 	if err == nil {
 		err = tuning.Valid()
@@ -89,13 +79,14 @@ func storedTuning(dir fs.FS) (Tuning, error) {
 
 // Tuning returns the tuning in effect and the one stored for the next start.
 func (s *Store) Tuning() (open, next Tuning) {
-	return s.tuning, readTuning(s.dir.FS())
+	next, _ = readTuning(s.dir)
+	return s.tuning, next
 }
 
 // TuningFault returns why the stored tuning cannot be used (the defaults are
 // then in effect), or nil. The start logs it, as nothing else would show it.
 func (s *Store) TuningFault() error {
-	_, err := storedTuning(s.dir.FS())
+	_, err := readTuning(s.dir)
 	return err
 }
 
@@ -104,13 +95,9 @@ func (s *Store) SaveTuning(tuning Tuning) error {
 	if err := tuning.Valid(); err != nil {
 		return err
 	}
-	text, err := json.MarshalIndent(tuning, "", "\t")
-	if err != nil {
-		return err
-	}
 	s.staging.Lock()
 	defer s.staging.Unlock()
-	return atomicfile.Write(s.dir, tuningFile, append(text, '\n'))
+	return atomicfile.WriteJSON(s.dir, tuningFile, tuning)
 }
 
 // Facts describes the database as it is currently open.

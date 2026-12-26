@@ -87,7 +87,7 @@ func openWith(ctx context.Context, driver, path string, keepCopy bool) (*Store, 
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	tuning := readTuning(dir.FS())
+	tuning, _ := readTuning(dir)
 	write, err := sql.Open(driver, dsn(path, false, tuning))
 	if err != nil {
 		dir.Close()

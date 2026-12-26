@@ -45,8 +45,7 @@ func (d *Desk) read(name string) ([]byte, error) {
 	return d.root.ReadFile(filepath.Join(Folder, name))
 }
 
-// write replaces a file in the folder atomically. A file truncated by a
-// power failure would be read as no request.
+// write replaces a file in the folder atomically.
 func (d *Desk) write(name string, body []byte) error {
 	return atomicfile.Write(d.root, filepath.Join(Folder, name), body)
 }
@@ -122,11 +121,7 @@ func (d *Desk) change(edit func(*Request) error) error {
 	if request, err = request.Clean(); err != nil {
 		return err
 	}
-	text, err := json.MarshalIndent(request, "", "\t")
-	if err != nil {
-		return err
-	}
-	return d.write(RequestFile, append(text, '\n'))
+	return atomicfile.WriteJSON(d.root, filepath.Join(Folder, RequestFile), request)
 }
 
 // SaveWeb requests the given web server settings. The root job tries choices

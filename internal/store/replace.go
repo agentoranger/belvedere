@@ -130,11 +130,7 @@ func (s *Store) ExpireSafetyCopies(now time.Time) error {
 // stage writes the note, last and atomically: a staged file without its
 // note was never accepted.
 func (s *Store) stage(kind visit.EventType, by string) error {
-	body, err := json.Marshal(pending{Kind: kind, By: by})
-	if err != nil {
-		return err
-	}
-	return atomicfile.Write(s.dir, pendingNote, body)
+	return atomicfile.WriteJSON(s.dir, pendingNote, pending{Kind: kind, By: by})
 }
 
 func (s *Store) notPending() error {
