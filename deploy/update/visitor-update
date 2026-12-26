@@ -306,6 +306,8 @@ about() {
   builds=/usr/local/lib/$program
   modules=$home/modules/$program
   running=$(readlink "$builds/current") || running=
+  # An operator's shell can have put a slash at the end of the folder's name.
+  running=${running%/}
   running=${running##*/}
   commit=
   behind=0

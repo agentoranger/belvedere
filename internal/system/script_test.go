@@ -597,6 +597,13 @@ No newer web server. Caddy v2.11.9 is running.
 in use: v2.11.9-1.27_old, alert
 v2.11.9 1.27_newest modules No answer.
 `},
+		{"an operator went back to the build before, and holds back the newer one", `ln -sfn v2.11.9-1.27_old/ lib/caddy/current.new && mv -Tf lib/caddy/current.new lib/caddy/current
+echo 'v2.11.9 1.27_newest' >failed.caddy
+night v2.11.9 newer`, `Caddy v2.11.9 (1.27_newest) failed before: skipped.
+No newer web server. Caddy v2.11.9 is running.
+in use: v2.11.9-1.27_old/, alert
+v2.11.9 1.27_newest
+`},
 		{"another Go, and newer modules that cannot be fetched", `recipe='go-1.28'
 night v2.11.9 newest:fetch`, `The newest modules of Caddy could not be fetched.
 Built Caddy v2.11.9 in 0 seconds (Go 1.27 -> 1.28).
