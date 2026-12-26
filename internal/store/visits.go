@@ -208,8 +208,10 @@ func latestIn(ctx context.Context, tx runner, id string) (checkIn, latest visit.
 	return checkIn, latest, err
 }
 
-// CheckOut closes a visit open at the kiosk's site since its midnight.
-// Anything else is ErrNotOpen, so a kiosk learns nothing of other visits.
+// CheckOut closes a visit open at the kiosk's site since its midnight. Sent
+// again within UndoWindow, as by a browser whose connection broke before the
+// answer, it changes nothing, and the guest can still undo it. Anything else
+// is ErrNotOpen, so a kiosk learns nothing of other visits.
 func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now time.Time) error {
 	return s.compiledTx(ctx, func(tx *compiled) error {
 		checkIn, latest, err := latestIn(ctx, tx, id)
@@ -218,6 +220,9 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 		}
 		if err != nil {
 			return err
+		}
+		if latest.Type == visit.CheckOut && latest.KioskID == k.ID && now.Sub(latest.At) <= UndoWindow {
+			return nil
 		}
 		if checkIn.Site != k.Site || checkIn.At.Before(since.Truncate(time.Second)) || !latest.Type.Opens() {
 			return ErrNotOpen
@@ -230,8 +235,7 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 }
 
 // UndoCheckOut reopens a visit after a mistaken tap, from the same kiosk
-// within UndoWindow. Sent again within it, as by a browser whose connection
-// broke before the answer, it changes nothing.
+// within UndoWindow. Sent again within it, it changes nothing either.
 func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.Time) error {
 	return s.compiledTx(ctx, func(tx *compiled) error {
 		_, latest, err := latestIn(ctx, tx, id)

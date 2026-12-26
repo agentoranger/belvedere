@@ -260,10 +260,9 @@ func BenchmarkKiosk(b *testing.B) {
 			b.Fatalf("the repeated check-ins changed the record: head %+v, error %v, want %+v", head, err, f.top)
 		}
 	})
-	// Eight tablets send the same request at once: one check-out of an open
-	// visit, and one check-in of a new visit under one id. One attempt
-	// succeeds, and the others are refused (ErrNotOpen) or find the visit
-	// already stored.
+	// Eight tablets check out one open visit at once: one succeeds, and the
+	// others are refused (ErrNotOpen). Then one tablet sends a check-in of a
+	// new visit eight times: one stores it, and the others find it stored.
 	const attempts = 8
 	b.Run("simultaneous check-outs of one visit", func(b *testing.B) {
 		f := openScaled(b, size)
@@ -271,7 +270,11 @@ func BenchmarkKiosk(b *testing.B) {
 		var succeeded, refused int
 		for b.Loop() {
 			id, now := w.nextOpen(), w.tick()
-			errs := together(attempts, func(int) error { return f.CheckOut(b.Context(), w.k, id, midnight, now) })
+			errs := together(attempts, func(i int) error {
+				k := w.k
+				k.ID += int64(i)
+				return f.CheckOut(b.Context(), k, id, midnight, now)
+			})
 			ok := 0
 			// An if chain, not a switch: Go 1.27.5's compiler fails with an
 			// internal error on a tagless switch in this loop.

@@ -57,8 +57,8 @@ func TestSameCheckInAtOnceIsStoredOnce(t *testing.T) {
 	intact(t, f.Store, 2, "after the check-ins")
 }
 
-// A visit closed from tablets and staff pages at once is closed once; the
-// others get ErrNotOpen.
+// A visit closed from a tablet and staff pages at once is closed once. The
+// others get ErrNotOpen, but the tablet's own count as the tap that closed it.
 func TestSameCheckOutAtOnceClosesOnce(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -70,23 +70,18 @@ func TestSameCheckOutAtOnceClosesOnce(t *testing.T) {
 			func() error { return f.CheckOut(t.Context(), f.kiosk, id, midnight, out) },
 			func() error { return f.StaffCheckOut(t.Context(), id, User{Role: RoleAdministrator}, out) })
 	}
-	closed := -1
+	var accepted [2]int // of the tablet, and of the staff pages
 	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
-		switch {
-		case err == nil && closed >= 0:
-			t.Errorf("requests %d and %d both closed the visit", closed, i)
-		case err == nil:
-			closed = i
-		case !errors.Is(err, ErrNotOpen):
+		if err == nil {
+			accepted[i%2]++
+		} else if !errors.Is(err, ErrNotOpen) {
 			t.Errorf("request %d: error %v, want ErrNotOpen", i, err)
 		}
 	}
-	want := StateCheckedOut
-	if closed%2 == 1 {
-		want = StateClosedByStaff
-	}
-	if v, err := f.Visit(t.Context(), id); closed < 0 || err != nil || v.State != want {
-		t.Errorf("the visit after request %d closed it: %+v, error %v, want state %q", closed, v, err, want)
+	v, err := f.Visit(t.Context(), id)
+	want, closed := map[State][2]int{StateCheckedOut: {4, 0}, StateClosedByStaff: {0, 1}}[v.State]
+	if err != nil || !closed || accepted != want {
+		t.Errorf("the visit after the requests: %+v, error %v, accepted from the tablet and from the staff pages %v, want %v", v, err, accepted, want)
 	}
 	intact(t, f.Store, 3, "after the check-outs")
 }
@@ -111,7 +106,8 @@ func TestSameUndoAtOnceReopensOnce(t *testing.T) {
 
 // Simultaneous undos and check-outs of one visit leave a sequence serial
 // requests could have made: each check-out follows an open state, each undo a
-// check-out from the same tablet, and each check-out that succeeded is there.
+// check-out. All are from the tablet that closed the visit a second ago, so
+// each is accepted: it changes the visit, or finds it changed already.
 func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -127,35 +123,21 @@ func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 			func() error { return f.UndoCheckOut(t.Context(), f.kiosk, id, out.Add(time.Second)) },
 			func() error { return f.CheckOut(t.Context(), f.kiosk, id, midnight, out.Add(time.Second)) })
 	}
-	closed := 1
 	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
-		undo := i%2 == 0
-		switch {
-		case err == nil && !undo:
-			closed++
-		case err == nil:
-		case undo && !errors.Is(err, ErrUndo):
-			t.Errorf("undo %d: error %v, want ErrUndo", i, err)
-		case !undo && !errors.Is(err, ErrNotOpen):
-			t.Errorf("check-out %d: error %v, want ErrNotOpen", i, err)
+		if err != nil {
+			t.Errorf("request %d, an undo if even: error %v, want none", i, err)
 		}
 	}
 	record, err := f.Record(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, open := 0, true
+	open := true
 	for _, ev := range record.Events[1:] {
-		switch {
-		case ev.Type == visit.CheckOut && open:
-			stored++
-		case ev.Type != visit.CheckOutUndone || open:
-			t.Errorf("event %d of type %s with the visit open %v: no request one after another could have appended it", ev.Seq, ev.Type, open)
+		if want := map[bool]visit.EventType{true: visit.CheckOut, false: visit.CheckOutUndone}[open]; ev.Type != want {
+			t.Errorf("event %d has the type %s, want %s: no request one after another could have appended it", ev.Seq, ev.Type, want)
 		}
 		open = !open
-	}
-	if stored != closed {
-		t.Errorf("check-outs in the record: %d, want %d, one for each that succeeded", stored, closed)
 	}
 	intact(t, f.Store, int64(1+len(record.Events)), "after the race")
 }

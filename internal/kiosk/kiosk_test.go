@@ -504,21 +504,23 @@ func TestCheckOutAndUndo(t *testing.T) {
 	if w := f.send("POST", "/api/visits/nonsense/checkout", f.token, ""); w.Code != http.StatusBadRequest {
 		t.Errorf("check-out with an invalid id: status %d, body %s, want 400", w.Code, w.Body)
 	}
-	if w := f.send("POST", out, f.token, ""); w.Code != http.StatusNoContent {
-		t.Fatalf("check-out: status %d, body %s, want 204", w.Code, w.Body)
+	// A browser whose connection broke before the answer sends it again.
+	for range 2 {
+		if w := f.send("POST", out, f.token, ""); w.Code != http.StatusNoContent {
+			t.Fatalf("check-out: status %d, body %s, want 204", w.Code, w.Body)
+		}
 	}
 	if len(f.open(f.token)) != 0 {
 		t.Error("the visit is still in the open list after check-out")
 	}
-	if w := f.send("POST", out, f.token, ""); w.Code != http.StatusConflict {
-		t.Errorf("second check-out of the same visit: status %d, want 409", w.Code)
+	if w := f.send("POST", out, second, ""); w.Code != http.StatusConflict {
+		t.Errorf("check-out of a visit that another kiosk closed: status %d, want 409", w.Code)
 	}
 
 	f.now = f.now.Add(5 * time.Second)
 	if w := f.send("POST", out+"/undo", second, ""); w.Code != http.StatusConflict || reason(t, w).Error != "undo_expired" {
 		t.Errorf("undo from another kiosk: status %d, body %s, want 409 with the error \"undo_expired\"", w.Code, w.Body)
 	}
-	// A browser whose connection broke before the answer sends it again.
 	for range 2 {
 		if w := f.send("POST", out+"/undo", f.token, ""); w.Code != http.StatusNoContent {
 			t.Fatalf("undo: status %d, body %s, want 204", w.Code, w.Body)

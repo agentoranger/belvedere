@@ -317,12 +317,20 @@ func TestCheckOutAndUndo(t *testing.T) {
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 0 {
 		t.Errorf("open visits after the check-out: %+v, want none", list)
 	}
-	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("second check-out of the same visit: error %v, want ErrNotOpen", err)
-	}
-
 	other := f.kiosk
 	other.ID = 99
+	// The same check-out again, whose first answer was lost, even if a day
+	// began in between.
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(time.Second), out.Add(UndoWindow)); err != nil {
+		t.Errorf("the same check-out again: error %v, want none", err)
+	}
+	if err := f.CheckOut(ctx, other, storetest.VisitID(1), midnight, out); !errors.Is(err, ErrNotOpen) {
+		t.Errorf("check-out of a visit that another kiosk closed: error %v, want ErrNotOpen", err)
+	}
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrNotOpen) {
+		t.Errorf("the same check-out after the undo window: error %v, want ErrNotOpen", err)
+	}
+
 	if err := f.UndoCheckOut(ctx, other, storetest.VisitID(1), out.Add(time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo from another kiosk: error %v, want ErrUndo", err)
 	}
