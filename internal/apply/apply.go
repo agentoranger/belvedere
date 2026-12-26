@@ -239,17 +239,15 @@ const (
 
 // The timings of the root job. span is how long one start watches for
 // requests, tick is the polling interval, and patience is the timeout of one
-// run.
+// run. rollback is the timeout under which a run that failed restarts the web
+// server with the restored files: a separate one, because the run's may be
+// what expired.
 const (
 	span     = 57 * time.Second
 	tick     = time.Second
 	patience = 4 * time.Minute
+	rollback = time.Minute
 )
-
-// rollback is the timeout under which a run that failed restarts the web
-// server with the restored files. It is separate from the run's, which may
-// be what expired, and a variable only because a test shortens it.
-var rollback = time.Minute
 
 // limit returns when a watching process ends itself, since a hung run would
 // keep holding the update run's lock. It falls after the latest moment a run

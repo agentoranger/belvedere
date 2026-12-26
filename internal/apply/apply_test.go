@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
@@ -1736,44 +1737,44 @@ func TestZoneNameReadsLocaltimeLink(t *testing.T) {
 }
 
 // A limit that fell into a run's rollback would end the process with the web
-// server's files partly restored. Here the watch's first run is its last,
-// and each restart of Caddy hangs until its timeout: the first until the
-// run's, the second, with the restored files, until the rollback's.
-//
-// Not parallel: it shortens the rollback's timeout, which every run reads.
+// server's files partly restored. Here a change is requested before the last
+// tick of the watch, and each restart of Caddy hangs until its timeout: the
+// first until the run's, the second, with the restored files, until the
+// rollback's.
 func TestWatchReturnsBeforeLimitWhenEveryRestartHangs(t *testing.T) {
-	was := rollback
-	t.Cleanup(func() { rollback = was })
-	rollback = 400 * time.Millisecond
-	const tick, patience = 10 * time.Millisecond, 200 * time.Millisecond
-
-	b := newBox(t)
-	web := system.Defaults().Web
-	web.TLS12 = true
-	if err := b.desk.SaveWeb(web); err != nil {
-		t.Fatal(err)
-	}
-	tools, restarts := b.tools(), 0
-	other := tools.Run
-	tools.Run = func(ctx context.Context, name string, args ...string) (string, error) {
-		if name != "rc-service" {
-			return other(ctx, name, args...)
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBox(t)
+		tools, restarts := b.tools(), 0
+		other := tools.Run
+		tools.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+			if name != "rc-service" {
+				return other(ctx, name, args...)
+			}
+			restarts++
+			<-ctx.Done()
+			return "", ctx.Err()
 		}
-		restarts++
-		<-ctx.Done()
-		return "", ctx.Err()
-	}
-	start := time.Now()
-	if err := watch(context.Background(), b.paths, tools, tick, tick, patience); err != nil {
-		t.Fatal(err)
-	}
-	took := time.Since(start)
-	if problem := b.desk.Status().Problem; restarts != 2 || took < patience+rollback || !strings.Contains(problem, "still did not start") || b.config() != "" {
-		t.Fatalf("the watch took %v, restarted Caddy %d times and reported %q; want two restarts that hang for %v together, the problem that the web server still did not start, and no Caddyfile left", took, restarts, problem, patience+rollback)
-	}
-	if end := limit(tick, patience); took >= end {
-		t.Errorf("a watch whose restarts of Caddy hang took %v, want less than its limit of %v", took, end)
-	}
+		const last = span - tick
+		time.AfterFunc(last-tick/2, func() {
+			web := system.Defaults().Web
+			web.TLS12 = true
+			if err := b.desk.SaveWeb(web); err != nil {
+				t.Error(err)
+			}
+		})
+		start := time.Now()
+		if err := watch(t.Context(), b.paths, tools, span, tick, patience); err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(start)
+		if problem := b.desk.Status().Problem; restarts != 2 || took != last+patience+rollback || !strings.Contains(problem, "still did not start") || b.config() != "" {
+			t.Fatalf("the watch took %v, restarted Caddy %d times and reported %q; want %v, two restarts, the problem that the web server still did not start, and no Caddyfile left", took, restarts, problem, last+patience+rollback)
+		}
+		if end := limit(span, patience); took >= end {
+			t.Errorf("a watch whose restarts of Caddy hang took %v, want less than its limit of %v", took, end)
+		}
+	})
 }
 
 // A data directory copied from an old container brings a request this job
