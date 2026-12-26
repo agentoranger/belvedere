@@ -15,7 +15,6 @@ or undone: no run starts before that. */ -}}
   {{if and .Next .Later}}<dt>Random delay</dt><dd>Up to {{.Later}}</dd>{{end}}
   <dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd>
 </dl>
-<p class="note">Upgrades system packages, the release and the web server.</p>
 <p class="note">A build that fails its health check is rolled back.</p>
 <p class="note">Check for updates makes no changes.</p>
 <div class="actions">

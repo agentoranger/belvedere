@@ -870,6 +870,24 @@ func TestRequestReadAgainAfterARollbackIsNew(t *testing.T) {
 	}
 }
 
+// A check for updates is not an update, also before the first one: the page
+// would show the check's time as the last update's.
+func TestCheckIsNotCountedAsAnUpdate(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.run(noon)
+	if err := b.desk.CheckNow(); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(time.Minute)); ran != "started visitor-update --check" {
+		t.Fatalf("the run after an update check request ran %q, want \"started visitor-update --check\"", ran)
+	}
+	b.run(noon.Add(2 * time.Minute))
+	if status := b.desk.Status(); !status.Updated.IsZero() || !status.Started.Equal(noon.Add(time.Minute)) {
+		t.Errorf("a minute after a check, the last update started at %v and the last run at %v; want no update, and the check's time", status.Updated, status.Started)
+	}
+}
+
 // An unreadable request was not answered, so whatever replaces it is new,
 // including no request at all once the file is deleted.
 func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {

@@ -462,11 +462,6 @@ func remembered(p Paths) (st *state, first bool) {
 			st.LogDays = newLogDays
 		}
 	}
-	// A state from before Updated was kept knows only the last start of
-	// either kind, which the page showed until then.
-	if st.Updated.IsZero() {
-		st.Updated = st.Started
-	}
 	return st, first
 }
 
