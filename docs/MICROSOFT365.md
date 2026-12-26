@@ -235,7 +235,7 @@ The certificate is valid for two years. Belvedere raises an alert 30 days before
 1. On the Microsoft 365 page, select **Generate new certificate**, then download the certificate.
 2. Upload it to the app registration beside the active certificate.
 3. Select **Test connection**. The new certificate becomes active after its first successful authentication; until then the active certificate stays in use.
-4. Delete the previous certificate from the app registration.
+4. Once the page shows no pending certificate, delete the previous certificate from the app registration.
 
 ## After a rebuild
 

@@ -160,6 +160,9 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	case err == nil:
 		h.alerts.Set(web.TeamsFailed, false)
 		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test notification. Check Activity in Teams.")
+	case isRefused && refused.Registration:
+		// Before the statuses: these refusals are not about the account.
+		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test notification: Microsoft rejected the app registration. See the Microsoft 365 page.")
 	case isRefused && refused.Status == http.StatusForbidden:
 		h.reply(w, r, user, http.StatusBadRequest, page,
 			"Failed to send the test notification: the Teams app is not installed for this account. An app setup policy can take several hours to apply.")

@@ -43,7 +43,7 @@
       <span><b>Upload certificate</b> &gt; <b>Add</b></span></li>
     <li><strong>Add the redirect URI</strong>
       <span><b>Authentication</b> &gt; <b>Add Redirect URI</b> &gt; <b>Web</b></span>
-      <span>Under <b>Platform configurations</b>: <b>Add a platform</b> &gt; <b>Web</b></span>
+      <span>Or, under <b>Platform configurations</b>: <b>Add a platform</b> &gt; <b>Web</b></span>
       {{if .Redirect}}<span><b>Redirect URI</b>: <code id="redirect">{{.Redirect}}</code> {{template "copy" "redirect"}}</span>
       {{else}}<span>Set the public address on the <a href="/admin/settings">Settings</a> page first.</span>
       {{end}}<span><b>Configure</b></span>
@@ -88,8 +88,8 @@
 <p class="note">Valid for two years. The private key never leaves the server and is excluded from backups. No client secret is used.</p>
 <div class="actions">
   {{if .Active}}<a class="button" href="/admin/m365/certificate.cer">{{icon "download"}}<span>Download certificate</span></a>{{end}}
-  <form method="post" action="/admin/m365/certificate"><button{{if not .Active}} class="primary"{{end}}>{{icon "key"}}<span>{{if .Active}}Generate new certificate{{else}}Generate certificate{{end}}</span></button></form>
-  {{if .Next}}<form method="post" action="/admin/m365/certificate/remove"><button data-confirm="Discard the pending certificate? Its private key is deleted.">{{icon "deny"}}<span>Discard pending certificate</span></button></form>{{end}}
+  {{if .Next}}<form method="post" action="/admin/m365/certificate/remove"><button data-confirm="Discard the pending certificate? Its private key is deleted.">{{icon "deny"}}<span>Discard pending certificate</span></button></form>
+  {{else}}<form method="post" action="/admin/m365/certificate"><button{{if not .Active}} class="primary"{{end}}>{{icon "key"}}<span>{{if .Active}}Generate new certificate{{else}}Generate certificate{{end}}</span></button></form>{{end}}
 </div>
 </section>
 

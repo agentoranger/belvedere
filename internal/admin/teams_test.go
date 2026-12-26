@@ -93,6 +93,21 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		t.Errorf("sending a test notification as a local account: status %d, body %s; want 400 and the alert that the account has no Entra ID or Active Directory identity", code, body)
 	}
 
+	// A rejected registration is not an answer of Microsoft Graph's. Another
+	// client ID ends the use of the token that was issued before.
+	registered := f.m365.Settings()
+	other := registered
+	other.ClientID = "00000000-0000-4000-8000-000000000001"
+	if err := f.m365.Save(other); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test notification: Microsoft rejected the app registration. See the Microsoft 365 page.`) {
+		t.Errorf("sending a test notification with a rejected registration: status %d, body %s; want 502 and the alert that Microsoft rejected the app registration", code, body)
+	}
+	if err := f.m365.Save(registered); err != nil {
+		t.Fatal(err)
+	}
+
 	// The page counts users whose notification Teams rejected.
 	for missed, want := range map[int]string{1: "Rejected by Teams in the last seven days: 1 user.", 3: "Rejected by Teams in the last seven days: 3 users."} {
 		f.missed = missed

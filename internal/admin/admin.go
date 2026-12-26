@@ -486,7 +486,7 @@ var alertWords = map[string]string{
 	web.CertificateExpiring:     "The TLS certificate expires soon. Replace it on the TLS Certificate page.",
 	web.BackupFailed:            "The last backup failed. See the Backups page.",
 	web.DefaultPassword:         "An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.",
-	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.",
+	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.",
 	web.MailFailed:              "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
 	web.TeamsFailed:             "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
 	web.SyslogFailed:            "The syslog server has not accepted messages for five minutes. See the Auditing page.",

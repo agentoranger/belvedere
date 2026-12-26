@@ -154,7 +154,13 @@ func (h *Handler) registrationSaid(r *http.Request) (code int, said string) {
 	case err != nil:
 		web.Note(r.Context(), slog.String("m365_error", err.Error()))
 	}
+	_, next := h.m365.Certificates()
 	switch {
+	case err == nil && next != nil:
+		// A pending certificate is tried first and is active once accepted, so
+		// Microsoft refused this one and accepted the active one.
+		return http.StatusBadGateway, "Successfully connected to Microsoft 365 with the active certificate.\n" +
+			"Failed to activate the pending certificate: it is not registered for this application. Upload it under Certificates & secrets, then test the connection again."
 	case err == nil:
 		return http.StatusOK, "Successfully connected to Microsoft 365. The certificate was accepted."
 	case errors.Is(err, m365.ErrNotSetUp):

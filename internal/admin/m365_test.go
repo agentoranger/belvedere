@@ -48,7 +48,7 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 		"<span>Generate certificate</span>", "<td>Entra ID</td>", "<td>Not in use</td>", "Not verified since the service started.", "<h2>Microsoft Entra Setup</h2>",
 		`<a href="https://entra.microsoft.com" rel="noreferrer" target="_blank">Microsoft Entra admin center</a>`, "<b>Entra ID</b> &gt; <b>App registrations</b> &gt; <b>New registration</b>",
 		// The admin center has two Authentication layouts; both paths.
-		"<b>Authentication</b> &gt; <b>Add Redirect URI</b> &gt; <b>Web</b>", "Under <b>Platform configurations</b>: <b>Add a platform</b> &gt; <b>Web</b>",
+		"<b>Authentication</b> &gt; <b>Add Redirect URI</b> &gt; <b>Web</b>", "Or, under <b>Platform configurations</b>: <b>Add a platform</b> &gt; <b>Web</b>",
 		`<b>Redirect URI</b>: <code id="redirect">` + origin + `/admin/callback</code>`, "<code>AADSTS500113</code>", "No client secret is used."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Microsoft 365 page of a new installation lacks %q", want)
@@ -301,8 +301,9 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	inUse, _ := f.m365.Certificates()
 
 	code, body := post("/admin/m365/certificate")
-	if code != http.StatusOK || !strings.Contains(body, "Successfully generated the certificate.") || !strings.Contains(body, waits) || !strings.Contains(body, "<span>Discard pending certificate</span>") {
-		t.Fatalf("generating the pending certificate: status %d, want 200 with \"Successfully generated the certificate.\", the pending certificate and the discard action; body %s", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully generated the certificate.") || !strings.Contains(body, waits) || !strings.Contains(body, "<span>Discard pending certificate</span>") ||
+		strings.Contains(body, `action="/admin/m365/certificate"`) {
+		t.Fatalf("generating the pending certificate: status %d, want 200 with \"Successfully generated the certificate.\", the pending certificate and the discard action in place of the one that generates; body %s", code, body)
 	}
 	// The download is now the pending certificate; until it is uploaded the
 	// current one stays in use.
@@ -310,8 +311,8 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	if bytes.Equal(next, first) {
 		t.Fatal("the download is still the certificate in use, want the pending certificate")
 	}
-	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Successfully connected to Microsoft 365. The certificate was accepted.") || !strings.Contains(body, waits) {
-		t.Errorf("connection test before the pending certificate is uploaded to the app registration: status %d, want 200 with \"Successfully connected to Microsoft 365. The certificate was accepted.\" and the certificate still pending; body %s", code, body)
+	if code, body := post("/admin/m365/check"); code != http.StatusBadGateway || !strings.Contains(body, "Successfully connected to Microsoft 365 with the active certificate.\nFailed to activate the pending certificate: ") || !strings.Contains(body, waits) {
+		t.Errorf("connection test before the pending certificate is uploaded to the app registration: status %d, want 502, a line for each certificate and the second still pending; body %s", code, body)
 	}
 	f.signIn()
 	if now, waiting := f.m365.Certificates(); !now.Equal(inUse) || waiting == nil {
@@ -369,8 +370,8 @@ func TestM365CertificateExpiryBannerOnlyForAdministrators(t *testing.T) {
 		t.Fatalf("alerts after web.M365CertificateExpiring was set: %v, want a list that contains it", f.alerts.List())
 	}
 	page := f.request("GET", "/admin/visits", f.as("boss"), nil).Body.String()
-	if !strings.Contains(page, `role="alert">The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.</p>`) {
-		t.Errorf("an Administrator's page lacks the banner \"The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.\": %s", page)
+	if !strings.Contains(page, `role="alert">The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.</p>`) {
+		t.Errorf("an Administrator's page lacks the banner \"The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.\": %s", page)
 	}
 	if page := f.request("GET", "/admin/visits", f.as("jo"), nil).Body.String(); strings.Contains(page, "Microsoft 365") {
 		t.Errorf("a Host's page mentions Microsoft 365: %s", page)
