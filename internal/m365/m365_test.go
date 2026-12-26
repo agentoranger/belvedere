@@ -840,6 +840,7 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		{"is accepted in an answer that breaks off", mail, torn(http.StatusAccepted), true},
 		{"is answered with a page", mail, page(http.StatusOK), true},
 		{"is answered with a redirect and a page", mail, page(http.StatusFound), false},
+		{"is answered with a choice of addresses and a page", mail, page(http.StatusMultipleChoices), false},
 		{"is answered with 504", mail, status(http.StatusGatewayTimeout), true},
 		{"is answered with 500", mail, status(http.StatusInternalServerError), false},
 		{"is answered with 503", mail, status(http.StatusServiceUnavailable), false},
