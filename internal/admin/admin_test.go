@@ -836,6 +836,76 @@ func TestSignOut(t *testing.T) {
 	}
 }
 
+// Sign out leaves the user's session with Microsoft, so the next Microsoft
+// sign-in in that browser asks which account to use. Only a completed one ends
+// that: neither an account that is refused nor a password sign-in does. A
+// session that ends by itself asks nothing.
+func TestMicrosoftAsksForTheAccountAfterSignOut(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("boss", store.RoleAdministrator)
+	client := f.idp.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	// One browser, which keeps the cookies it is given.
+	cookies := map[string]string{}
+	send := func(method, target string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		w := f.request(method, target, cookies, form)
+		for _, c := range w.Result().Cookies() {
+			if cookies[c.Name] = c.Value; c.MaxAge < 0 {
+				delete(cookies, c.Name)
+			}
+		}
+		return w
+	}
+	// microsoft signs in as the provider's user, and checks what the provider
+	// is told to ask and how the sign-in ends.
+	microsoft := func(when, prompt string, code int) {
+		t.Helper()
+		login := send("GET", "/admin/login/oidc", nil)
+		to, err := url.Parse(login.Header().Get("Location"))
+		if err != nil || login.Code != http.StatusFound {
+			t.Fatalf("GET /admin/login/oidc %s: status %d, Location %q, want 302 to the provider", when, login.Code, login.Header().Get("Location"))
+		}
+		if got := to.Query().Get("prompt"); got != prompt {
+			t.Errorf("a Microsoft sign-in %s has the prompt %q, want %q", when, got, prompt)
+		}
+		answer, err := client.Get(to.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		back, err := url.Parse(answer.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := send("GET", back.RequestURI(), nil); w.Code != code {
+			t.Fatalf("the callback of a Microsoft sign-in %s: status %d, body %s, want %d", when, w.Code, w.Body, code)
+		}
+	}
+
+	microsoft("in a new browser", "", http.StatusSeeOther)
+	f.now = f.now.Add(store.SessionIdle + time.Minute)
+	if w := send("GET", "/admin/visits", nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("GET /admin/visits with a session that was idle for too long: status %d, want 303", w.Code)
+	}
+	microsoft("after a session that ended by itself", "", http.StatusSeeOther)
+
+	// A session at Microsoft can last for months.
+	if mark := cookie(send("POST", "/admin/logout", url.Values{}), "__Host-signed-out"); mark == nil || mark.MaxAge < 365*24*60*60 {
+		t.Fatalf("Sign out left the cookie %+v, want __Host-signed-out for a year or more", mark)
+	}
+	f.plays("stranger@example.com", "")
+	microsoft("after Sign out", "select_account", http.StatusForbidden)
+	if w := send("POST", "/admin/login", url.Values{"name": {"boss"}, "password": {chosen}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("a password sign-in after Sign out: status %d, body %s, want 303", w.Code, w.Body)
+	}
+	f.plays("admin@example.com", "", adminGroup)
+	microsoft("after Sign out, a refused account and a password sign-in", "select_account", http.StatusSeeOther)
+	microsoft("after the one that asked", "", http.StatusSeeOther)
+}
+
 func TestCrossSitePostsAreRejected(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

@@ -20,6 +20,12 @@ const (
 	sessionCookie = "admin"
 	loginCookie   = "login"
 	loginLife     = 10 * time.Minute
+	// This cookie marks a browser in which a user signed out, until an Entra
+	// ID sign-in completes there: no other sign-in changes anything at
+	// Microsoft. It lasts as long as Chrome keeps any cookie, because a
+	// session at Microsoft can last for months.
+	signedOutCookie = "signed-out"
+	signedOutLife   = 400 * 24 * time.Hour
 )
 
 // notSignedIn shows the sign-in page with the reason an Entra ID sign-in
@@ -42,6 +48,7 @@ func (h *Handler) sourceOff(w http.ResponseWriter, r *http.Request) {
 // verifier in a short-lived cookie that only this browser has.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	l := auth.NewLogin()
+	l.Choose = web.Cookie(r, signedOutCookie) != ""
 	target, err := h.sources.AuthCodeURL(r.Context(), l)
 	switch {
 	case errors.Is(err, auth.ErrOff):
@@ -124,6 +131,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			message{Text: "Your account is disabled in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	}
+	web.ClearCookie(w, signedOutCookie)
 	h.begin(w, r, user)
 }
 
@@ -147,7 +155,8 @@ func roleOf(id auth.Identity) string {
 }
 
 // logout ends the local session only, not the identity provider's, which
-// other applications share.
+// other applications share. The provider would therefore sign the same account
+// in again without a question, so the browser is marked to have it ask.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if id := web.Cookie(r, sessionCookie); id != "" {
 		// Watching does not count as session activity. A session that cannot
@@ -162,5 +171,6 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	web.ClearCookie(w, sessionCookie)
+	web.SetCookie(w, signedOutCookie, "1", signedOutLife)
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }

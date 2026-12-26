@@ -22,6 +22,10 @@ import (
 // started it.
 type Login struct {
 	State, Nonce, Verifier string
+	// Choose has Microsoft ask which account to use, where it would otherwise
+	// sign in the last one without a question. It shapes the start of the
+	// sign-in alone and is not in the cookie.
+	Choose bool
 }
 
 // NewLogin generates the three values for a new sign-in.
@@ -141,7 +145,11 @@ func (s *Sources) AuthCodeURL(ctx context.Context, l Login) (string, error) {
 	if config.RedirectURL == "" {
 		return "", ErrOff
 	}
-	return config.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), nil
+	options := []oauth2.AuthCodeOption{oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)}
+	if l.Choose {
+		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
+	}
+	return config.AuthCodeURL(l.State, options...), nil
 }
 
 // Redeem completes the flow: it exchanges the code for an ID token using the

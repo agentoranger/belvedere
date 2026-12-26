@@ -407,6 +407,7 @@ Entra ID:
 - The name is the `name` claim, else the sign-in name. The user principal name is `upn` if the registration adds it, else `preferred_username`. A registration that adds the optional `onprem_sid` to ID tokens gets exact linking to Active Directory, even where the directories name a person differently.
 - The directory sync lists Entra ID too: the members of the two groups and of each site's suggestion group, nested included, by display name with user principal name and email address, in pages of 999. It does not read whether an account is disabled.
 - A group the tenant does not have (Graph 404) is skipped as a missing Active Directory group is. A missing permission (403) ends the Entra ID sync for that run.
+- Sign out ends the session with the application, not the one with Microsoft. It also sets a `__Host-` cookie, and while the browser has it, a sign-in asks Microsoft for its choice of accounts (`prompt=select_account`). The next completed Entra ID sign-in removes the cookie. A session that ends by itself sets none.
 
 Active Directory:
 
