@@ -704,7 +704,8 @@ func TestPagesSettleTheirAlerts(t *testing.T) {
 }
 
 // A scheduled run waits for its random delay after its hour. Meanwhile the
-// page shows when it starts, which has the delay in it.
+// page shows when it starts, which has the delay in it. A run that could not
+// start then is tried every minute, and the page names the next one.
 func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -741,7 +742,8 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 		delayed bool
 	}{
 		"while the run waits":     {f.now.Add(17 * time.Minute), "Dec 10, 2026, 12:17:00 PM", false},
-		"once it should have run": {f.now, "Dec 11, 2026, 2:00:00 AM", true},
+		"once it should have run": {f.now, "Dec 10, 2026, 12:01:00 PM", false},
+		"nine hours after that":   {f.now.Add(-9 * time.Hour), "Dec 10, 2026, 12:01:00 PM", false},
 		"without a run waiting":   {time.Time{}, "Dec 11, 2026, 2:00:00 AM", true},
 	} {
 		f.rootStatus(system.Status{Due: c.due})
@@ -751,6 +753,25 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 	f.rootStatus(system.Status{Due: f.now.Add(17 * time.Minute)})
 	w := f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
 	shows("turned off while the run waits", "Not scheduled", false, w.Body.String())
+
+	// After midnight, on a day that the schedule does not name, the root job
+	// tries it for less than an hour after its wait. The page does not name a
+	// minute in which it has given up.
+	f.now = time.Date(2026, 12, 11, 5, 50, 0, 0, time.UTC) // 12:50 AM in New York
+	session = f.signIn()
+	if err := f.system.SaveUpdates(system.Updates{Automatic: true, Hour: 23, Delay: 120, Days: []string{"thu"}}); err != nil {
+		t.Fatal(err)
+	}
+	for ago, c := range map[time.Duration]struct {
+		next    string
+		delayed bool
+	}{
+		58 * time.Minute: {"Dec 11, 2026, 12:51:00 AM", false},
+		59 * time.Minute: {"Dec 17, 2026, 11:00:00 PM", true},
+	} {
+		f.rootStatus(system.Status{Scheduled: "2026-12-10", Due: f.now.Add(-ago)})
+		shows(fmt.Sprintf("after midnight, %v after the wait", ago), c.next, c.delayed, f.request("GET", "/admin/updates", session, nil).Body.String())
+	}
 }
 
 // The components are what an Administrator holds against SECURITY.md: the two

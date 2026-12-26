@@ -620,9 +620,8 @@ func delayed(minutes int) time.Duration {
 //
 // A scheduled run waits for its random delay here, not by itself, so that
 // none starts once the schedule was turned off, or moved to other days or a
-// later hour. One that could not start when its wait was over, as while the
-// container was off, starts later on the same day. A wait that went past
-// midnight leaves it an hour, since the schedule may not name the new day.
+// later hour. One that could not start when its wait was over is made up for
+// (Updates.Waited).
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (failed string) {
 	// A saved serial exceeds the request's only when the count started
 	// again: the file was deleted (the way to recover from choices that lock
@@ -633,9 +632,10 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 		st.UpdateNow, st.Check = 0, 0
 	}
 	before := *st
-	// A wait is dropped once the schedule in force would not have begun it, or
-	// if it began in the future, by a clock that ran ahead: the Updates page
-	// would name one start, and this job make another. No run started on that
+	// A wait is dropped once the schedule in force would not have begun it: its
+	// run would start on a day or at an hour that the schedule does not name.
+	// One that began in the future, by a clock that ran ahead, is dropped as
+	// well: the Updates page would announce that run. No run started on that
 	// day, so the schedule can still start one.
 	if !unread && !st.Due.IsZero() && (now.Before(st.Began) || !request.Updates.Due(st.Began, "")) {
 		st.Scheduled, st.Due = "", time.Time{}
@@ -656,7 +656,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	case request.Check > st.Check:
 		due = []string{"--check"}
 		st.Check, st.Started = request.Check, now
-	case !unread && !st.Due.IsZero() && !now.Before(st.Due) && (st.Scheduled == now.Format(time.DateOnly) || now.Sub(st.Due) < time.Hour):
+	case !unread && request.Updates.Waited(now, st.Scheduled, st.Due):
 		due = []string{"--scheduled"}
 		st.Started, st.Updated, st.Due = now, now, time.Time{}
 	}

@@ -376,6 +376,15 @@ func (u Updates) Next(now time.Time, started string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// Waited reports whether the run of day, which waits for its random delay
+// until due, starts now. day is the started of Due. A run that could not start
+// at due, as while the container was off, starts later on that day, and after
+// midnight only within an hour of due, since the schedule may not name the new
+// day.
+func (u Updates) Waited(now time.Time, day string, due time.Time) bool {
+	return u.Automatic && !due.IsZero() && !now.Before(due) && (day == now.Format(time.DateOnly) || now.Sub(due) < time.Hour)
+}
+
 // The hand-over files, in the folder Folder of the data directory.
 const (
 	Folder      = "system"
@@ -429,8 +438,8 @@ type Status struct {
 	Started time.Time `json:"started,omitzero"`
 	Updated time.Time `json:"updated,omitzero"`
 	// Scheduled is the date on which the schedule last started a run, which
-	// its next start depends on (Updates.Next). Due is when that run starts,
-	// while it waits for its random delay.
+	// its next start depends on (Updates.Next). Due is when the random delay
+	// of that run ends, for as long as it has not started (Updates.Waited).
 	Scheduled string    `json:"scheduled,omitempty"`
 	Due       time.Time `json:"due,omitzero"`
 	// Repository is the web address of the repository the update run

@@ -544,9 +544,14 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	if status.At.IsZero() {
 		started = stored.Unstarted(now)
 	}
-	if stored.Automatic && status.Due.After(now) {
-		// This run waits for its random delay, which this time has in it.
-		page.Next, page.Later = timeIn(h.viewer(r), status.Due), ""
+	// A run that waits starts at the end of its random delay, which this time
+	// has in it. One that could not start then is tried every minute.
+	at := now.Truncate(time.Minute).Add(time.Minute)
+	if status.Due.After(at) {
+		at = status.Due
+	}
+	if stored.Waited(at, started, status.Due) {
+		page.Next, page.Later = timeIn(h.viewer(r), at), ""
 	} else if next, ok := stored.Next(now, started); ok {
 		page.Next = timeIn(h.viewer(r), next)
 	}
