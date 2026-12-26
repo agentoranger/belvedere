@@ -107,9 +107,11 @@ To roll back to the previous release by hand:
 ```sh
 cd /usr/local/lib/visitor
 ls -l                                 # current points to the running release; the others are the ones kept
-ln -sfn <the older folder> current.new && mv -Tf current.new current
+cd <the older folder> && ln -sfn "${PWD##*/}" ../current.new && mv -Tf ../current.new ../current
 rc-service visitor restart && rc-service caddy restart
 ```
+
+The link holds the folder's name without the slash with which a shell completes it. With that slash in the link, the update run of v0.31.0 or v0.32.0 does not know which build is in use, and may delete it.
 
 The web server is rolled back the same way, in `/usr/local/lib/caddy`, with `rc-service caddy restart` alone. The folder `alpine` there is Alpine's web server, which cannot serve in FIPS 140-3 mode: turn the mode off before you choose it. A release before v0.31.0 runs with Alpine's web server only: before a rollback to one, go back to that ("Go back to Alpine's web server" below).
 
