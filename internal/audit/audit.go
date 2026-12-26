@@ -419,7 +419,8 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	if was.Syslog != to || unsent {
 		s.forward.set(to)
 	}
-	return errors.Join(s.keep(), s.started(ctx, was.SharePoint, list))
+	// A browser that disconnects now does not stop the list from starting.
+	return errors.Join(s.keep(), s.started(context.WithoutCancel(ctx), was.SharePoint, list))
 }
 
 func (to Syslog) tidy() Syslog {

@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -33,6 +34,26 @@ func TestFollowStopsAtAVisitThatCannotBeRead(t *testing.T) {
 	items := f.provider.Items(f.site, "Visitor Log")
 	if len(items) != 2 || items[0]["VisitorName"] != "Grace Hopper" || items[1]["VisitorName"] != "Ada Lovelace" {
 		t.Errorf("items in the list after the next run: %+v, want Grace Hopper, then Ada Lovelace", items)
+	}
+}
+
+// The browser disconnects while the visitor log is turned on, and it starts at
+// the end of the record all the same: left to the next run, the start would
+// miss the guests who check in before that.
+func TestSaveWhoseBrowserDisconnectsStartsTheList(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	// The save clears the alert once the settings are stored.
+	f.audit.alert = func(bool) { leave() }
+	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}}); err != nil || ctx.Err() == nil {
+		t.Fatalf("a save during which the browser disconnects: error %v, its context %v; want no error and an ended context", err, ctx.Err())
+	}
+	f.checkIn(1, "Grace Hopper")
+	f.follow()
+	if f.item(1) == nil {
+		t.Error("the guest who checked in after the save has no item in the list")
 	}
 }
 
