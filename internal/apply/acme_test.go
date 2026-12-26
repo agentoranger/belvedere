@@ -929,6 +929,7 @@ func TestACMEConfiguration(t *testing.T) {
 		"TRUST=/etc/ssl/cert.pem\n":         "must name TRUST as a file beside it",
 		"ROOTS=..\n":                        "must name ROOTS as a file beside it",
 		"DIRECTORY=\"https://ca/d\"\n":      "",
+		"DIRECTORY='https://ca/d'\n":        "",
 		"RESOLVERS=192.0.2.53 192.0.2.54\n": "",
 	} {
 		b.write(conf, text)
@@ -936,10 +937,12 @@ func TestACMEConfiguration(t *testing.T) {
 			t.Errorf("%q: %q, want %q", text, why, want)
 		}
 	}
-	b.write(conf, "DIRECTORY=\"https://ca/d\"\nRESOLVERS=192.0.2.53 192.0.2.54\n")
-	c, _ := readACMEConfig(b.paths)
-	if c.Directory != "https://ca/d" || c.Staging != c.Directory || c.Issuer != "" || strings.Join(c.Resolvers, " ") != "192.0.2.53:53 192.0.2.54:53" || c.Binding != "" {
-		t.Errorf("a CA of its own: %+v", c)
+	for _, resolvers := range []string{"192.0.2.53 192.0.2.54", `"192.0.2.53 192.0.2.54"`, "'192.0.2.53 192.0.2.54'"} {
+		b.write(conf, "DIRECTORY=\"https://ca/d\"\nRESOLVERS="+resolvers+"\n")
+		c, _ := readACMEConfig(b.paths)
+		if c.Directory != "https://ca/d" || c.Staging != c.Directory || c.Issuer != "" || strings.Join(c.Resolvers, " ") != "192.0.2.53:53 192.0.2.54:53" || c.Binding != "" {
+			t.Errorf("a CA of its own with the resolvers %s: %+v", resolvers, c)
+		}
 	}
 	// Without the file, Let's Encrypt with the system's resolvers; an
 	// account binding is noted beside it.

@@ -130,7 +130,7 @@ func readACMEConfig(p Paths) (acmeConfig, string) {
 		if !slices.Contains(settingsACME, key) {
 			return c, "The file " + acmeConf + " has a line that is none of its settings: " + key + "."
 		}
-		values[key] = strings.Trim(strings.TrimSpace(value), `"`)
+		values[key] = strings.Trim(strings.TrimSpace(value), "\"'")
 	}
 	for _, resolver := range strings.Fields(values["RESOLVERS"]) {
 		if _, _, err := net.SplitHostPort(resolver); err != nil {
