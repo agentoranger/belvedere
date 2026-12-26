@@ -126,6 +126,9 @@ func TestRunWithFailingDatabase(t *testing.T) {
 		p, faults := faulty(t)
 		faults.Fail("SELECT EXISTS (SELECT 1 FROM event WHERE type = 'publish')", 0, broken)
 		running := serve(t, p, nil)
+		// The first purge ends with a checkpoint, too, which would take this
+		// fault. It runs before the job that raises this alert.
+		running.raised(web.DefaultPassword)
 		faults.Fail("PRAGMA wal_checkpoint(TRUNCATE)", 0, broken)
 		logs := running.stop()
 		for _, want := range []string{
