@@ -423,8 +423,8 @@ func TestRestoreLeavesTheEndsInTheList(t *testing.T) {
 }
 
 // A person can edit an item. The midnight close, and in time the purge, leave
-// an end entered with its state, and give the item of a guest who is on site
-// by its state both, whatever its end time.
+// an end with any state that says that the visit has ended, and give the item
+// of a guest who is on site by its state both, whatever its end time.
 func TestEndEnteredByHandIsKeptWithItsState(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -433,6 +433,10 @@ func TestEndEnteredByHandIsKeptWithItsState(t *testing.T) {
 	const entered = "2026-12-10T16:00:00Z"
 	edits := []map[string]any{
 		{"VisitState": "Checked out", "VisitEnded": entered},
+		{"VisitState": "Closed by staff", "VisitEnded": entered},
+		{"VisitState": "Closed by system", "VisitEnded": entered},
+		// Not an edit: what an earlier release wrote at the midnight close.
+		{"VisitState": "closed by the system", "VisitEnded": entered},
 		{"VisitEnded": entered},
 		{"VisitState": nil, "VisitEnded": entered},
 		// Not an edit: what an earlier release wrote for a guest on site.
@@ -460,9 +464,10 @@ func TestEndEnteredByHandIsKeptWithItsState(t *testing.T) {
 		}
 		f.follow()
 		for i, edit := range edits {
+			// The first four say that the visit has ended.
 			state, ended := "Closed by system", closing
-			if i == 0 {
-				state, ended = "Checked out", entered
+			if i < 4 {
+				state, ended = edit["VisitState"].(string), entered
 			}
 			if got := f.item(i + 1); got["VisitState"] != state || got["VisitEnded"] != ended {
 				t.Errorf("after %s, the item that was set to %v: %+v, want VisitState %q and VisitEnded %s", change, edit, got, state, ended)
