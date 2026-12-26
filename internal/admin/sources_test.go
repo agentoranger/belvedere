@@ -2178,7 +2178,7 @@ func TestSyncSaysWhyEntraIDWasNotRead(t *testing.T) {
 		{"without a registration", auth.ErrOff, "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."},
 		{"that Microsoft Graph answered with 403", &m365.Refused{Status: http.StatusForbidden, Code: "Authorization_RequestDenied"}, "the app registration is missing a permission. See the Microsoft 365 page."},
 		{"that Microsoft answered with 401", &m365.Refused{Status: http.StatusUnauthorized, Code: "invalid_client", Registration: true}, "Microsoft rejected the app registration. See the Microsoft 365 page."},
-		{"that Microsoft did not answer", fmt.Errorf("%w: %w", m365.ErrUnavailable, context.DeadlineExceeded), "Microsoft did not respond."},
+		{"that Microsoft did not answer", fmt.Errorf("%w: %w", m365.ErrUnavailable, context.DeadlineExceeded), "Microsoft did not respond, or returned an unexpected response."},
 		{"that Microsoft answered with 503", fmt.Errorf("%w: %w", m365.ErrUnavailable, &m365.Busy{Status: http.StatusServiceUnavailable}), "Microsoft returned an error (503). Try again later."},
 	} {
 		if got := whyNotMicrosoft(test.err); got != test.want {

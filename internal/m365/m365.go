@@ -207,12 +207,13 @@ func (u *Unconfirmed) Unwrap() error { return u.error }
 
 // Unanswered words an ErrUnavailable for a page. A throttle or an outage of
 // Microsoft's own is an answer, and saying none would send an Administrator
-// to look for a network fault.
+// to look for a network fault. Of any other answer, such as the page of a
+// proxy, only the log says what it was.
 func Unanswered(err error) string {
 	busy, is := errors.AsType[*Busy](err)
 	switch {
 	case !is:
-		return "Microsoft did not respond."
+		return "Microsoft did not respond, or returned an unexpected response."
 	case busy.Status == http.StatusTooManyRequests:
 		return "Microsoft is limiting requests. Try again in a few minutes."
 	}

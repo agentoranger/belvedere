@@ -268,8 +268,8 @@ func TestM365PageComparesGrantedPermissions(t *testing.T) {
 
 	// A silent tenant is reported and no setting is lost.
 	f.idp.Close()
-	if code, body := check(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to connect to Microsoft 365: Microsoft did not respond.") {
-		t.Errorf("connection test while Microsoft does not respond: status %d, want 502 with \"Failed to connect to Microsoft 365: Microsoft did not respond.\"; body %s", code, body)
+	if code, body := check(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to connect to Microsoft 365: Microsoft did not respond, or returned an unexpected response.") {
+		t.Errorf("connection test while Microsoft does not respond: status %d, want 502 with \"Failed to connect to Microsoft 365: Microsoft did not respond, or returned an unexpected response.\"; body %s", code, body)
 	}
 	if stored := f.m365.Settings(); stored.Tenant != tenantID || !f.sources.Registered() {
 		t.Errorf("the registration after a connection test without a response: %+v, want the tenant ID kept and the registration still configured", stored)

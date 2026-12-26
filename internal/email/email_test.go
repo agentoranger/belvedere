@@ -1447,8 +1447,8 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 	// Microsoft unavailable.
 	save(mailbox)
 	f.idp.Close()
-	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Microsoft did not respond." {
-		t.Errorf("Microsoft unreachable: failure %+v, want Recipient false and \"Microsoft did not respond.\" in Words", failed)
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Microsoft did not respond, or returned an unexpected response." {
+		t.Errorf("Microsoft unreachable: failure %+v, want Recipient false and \"Microsoft did not respond, or returned an unexpected response.\" in Words", failed)
 	}
 	if len(f.provider.Mail()) != 1 {
 		t.Errorf("Exchange Online received %d messages, want 1", len(f.provider.Mail()))
