@@ -130,6 +130,51 @@ func TestVisitRecordNamesAnEventOfANewerRelease(t *testing.T) {
 	}
 }
 
+// An alert or a sign-in source that only a newer release has words for, met
+// after a rollback, is named by its code. With no text, the email that such an
+// alert has cleared would not say which one.
+func TestAlertOrSourceOfANewerReleaseIsNamedByItsCode(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	if said := f.admin.AlertSays("of_a_newer_release"); said != "of_a_newer_release" {
+		t.Errorf("the text for an alert of a newer release: %q, want its code", said)
+	}
+	want := map[int64]string{}
+	// This release writes no such source, so edit the file.
+	db, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for subject, row := range map[string]struct{ edit, source string }{
+		"lee": {"INSERT INTO user_identity (source, subject, user_id) VALUES ('newer', 'lee', ?)", "Active Directory, newer"},
+		"kim": {"UPDATE user SET source = 'newer' WHERE id = ?1; DELETE FROM user_identity WHERE user_id = ?1", "newer"},
+	} {
+		u, _, err := f.store.SeeSourceUser(ctx, store.SourceLDAP, subject, store.Listed{Name: "Person " + subject, SignIn: subject + "@lab.test", Role: store.RoleHost}, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, row.edit, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		want[u.ID] = row.source
+	}
+	page, err := f.admin.usersData(httptest.NewRequest("GET", origin+"/admin/users", nil), store.User{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range page.Rows {
+		if source, ok := want[row.ID]; ok && row.Source != source {
+			t.Errorf("the source of %s on the Users page: %q, want %q", row.Name, row.Source, source)
+		}
+		delete(want, row.ID)
+	}
+	if len(want) != 0 {
+		t.Errorf("accounts missing from the Users page: %v", want)
+	}
+}
+
 // The Users page takes sources from identities. A directory account whose
 // identities are gone, as after a hand edit, still shows its creating
 // source, not an empty cell.

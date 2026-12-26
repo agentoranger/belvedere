@@ -27,6 +27,10 @@ var (
 	roleWords = map[string]string{store.RoleAdministrator: "Administrator", store.RoleHost: "Host"}
 )
 
+// sourceName names a source for the Users page: one that a newer release
+// stored before a rollback, by its code.
+func sourceName(source string) string { return cmp.Or(sourceWords[source], source) }
+
 // shownUsers caps the Users page within the time budget, since a Host's row
 // offers every site. A search finds the others.
 const shownUsers = 100
@@ -86,7 +90,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 	page.Rows = make([]userRow, 0, len(list))
 	for _, u := range list {
 		row := userRow{
-			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Mail: u.Mail,
+			ID: u.ID, Name: u.Name, Source: sourceName(u.Source), Mail: u.Mail,
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
 			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.day(u.SeenAt), Self: u.ID == self.ID,
 			Action: "/admin/users/" + strconv.FormatInt(u.ID, 10) + page.Query,
@@ -98,7 +102,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 			// A person in both directories is one row that names both.
 			var sources []string
 			for _, id := range u.Identities {
-				sources = append(sources, sourceWords[id.Source])
+				sources = append(sources, sourceName(id.Source))
 				if id.SignIn != "" && !strings.EqualFold(id.SignIn, u.Name) && !slices.Contains(names, id.SignIn) {
 					names = append(names, id.SignIn)
 				}

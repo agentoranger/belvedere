@@ -5,6 +5,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -505,10 +506,11 @@ var alertWords = map[string]string{
 }
 
 // AlertSays returns the banner text for an alert, which the alert email
-// also uses.
+// also uses. An alert of a newer release, stored before a rollback, is named
+// by its code.
 func (h *Handler) AlertSays(code string) string {
 	if code != web.DirectoryFailed {
-		return alertWords[code]
+		return cmp.Or(alertWords[code], code)
 	}
 	which, _ := h.faulty.Load().(string)
 	if which == "" {
