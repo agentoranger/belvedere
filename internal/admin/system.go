@@ -247,9 +247,13 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	said := "Successfully saved the settings. The web server restarts within one minute, or after a running update. " +
 		"If it fails to start, or does not serve the settings, the previous settings are restored."
 	page := h.webData(r, h.system.Look(), clean)
-	if page.InForce != nil && page.InForce.Narrows(next) {
-		said += "\nThese settings refuse connections that the current settings accept. After the restart, select Confirm on this page within " +
-			counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the previous settings are restored."
+	// The root job lets every change wait that is made while an earlier one
+	// does, and undoes them together.
+	confirm := " After the restart, select Confirm on this page within " + counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the "
+	if state.Status.Web.Pending != nil {
+		said += "\nAn earlier change is not confirmed yet." + confirm + "settings from before both changes are restored."
+	} else if page.InForce != nil && page.InForce.Narrows(next) {
+		said += "\nThese settings refuse connections that the current settings accept." + confirm + "previous settings are restored."
 	}
 	if leaf != nil && clean.Restrict {
 		var bare []string

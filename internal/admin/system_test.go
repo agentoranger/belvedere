@@ -1208,6 +1208,16 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"changed":"web server confirmed"`) {
 		t.Error("the log does not record the confirmation")
 	}
+	// A change made while an earlier one waits is confirmed with it, also one
+	// that refuses nothing, and the answer to its save says so.
+	const both = "An earlier change is not confirmed yet. After the restart, select Confirm on this page within 3 minutes, or the settings from before both changes are restored."
+	if strings.Contains(w.Body.String(), both) {
+		t.Error("the answer to the first change speaks of an earlier one")
+	}
+	w = f.request("POST", "/admin/web", session, with(url.Values{"group": {"x25519mlkem768"}, "pqc": {"require"}, "header_timeout": {"10"}, "http3": {"on"}}))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), both) {
+		t.Errorf("a change that refuses nothing, while an earlier one waits: status %d, want 200 and the notice to confirm both: %s", w.Code, w.Body)
+	}
 	// The choices in force are shown before the capabilities are known.
 	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &active}})
 	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>") {
