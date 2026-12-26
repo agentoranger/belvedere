@@ -2,6 +2,46 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.33.0 (2026-12-26)
+
+This release lists the web server's modules on the Updates page, states in the update output why a program was rebuilt, and corrects how the kiosk behaves after a restore, a manual rollback, an outage, or an interrupted task.
+
+**Database migration:** None
+
+### What's new
+
+- **Components on the Updates page:** The section is no longer collapsed and now includes the modules that the web server is built from. Each component is listed with its name, a link to its project, and its version. A version is marked if a newer one is available, if a newer one is held back because the web server cannot be built with it, if its author withdrew it, or if the last update installed it. The marks for newer versions appear after the next update run or update check. After an update from v0.30.0 or earlier, the modules of both programs appear after the next update run.
+- **Reason for a rebuild:** The update output now names the program together with each version that is built, started, skipped, or rolled back, and states why a program is rebuilt at the same version, for example `Built Caddy v2.11.9 in 96 seconds (module huandu/xstrings v1.6.12 -> v1.7.0).` The change applies from the second update run.
+
+### Changes
+
+- Each screen on the tablet now ignores taps for its first third of a second. Previously, it ignored them for half a second.
+- After a brief network failure, the tablet could state that a guest was still checked out although the check-out had been undone, or not offer Undo. Both are corrected.
+- A guest who is checking in when the service restarts for this update, or for a manual rollback from this release, must start the check-in again.
+- If Microsoft 365 receives an email but does not confirm it in time, the email is not sent again. Previously, it was sent again every minute, for up to one hour for an arrival and until it was confirmed for an alert. With either delivery method, `mail_failed` is now raised after two unconfirmed emails in a row, and the alert states that emails may not arrive. Each email to Microsoft 365 now has a connection of its own, over HTTP/1.1.
+- If a proxy or a web filter rejects a message in place of Microsoft 365, with a page of its own, the message is now sent again, and `mail_failed` or `teams_failed` is raised. Previously, such messages could be dropped without an alert.
+- Arrivals in the first minute after a restore are now sent as notifications, and arrivals and check-outs of that minute are written to the SharePoint list. An item in the list whose state says that the visit ended now keeps its state and end time when the visit is closed by staff or at midnight, for example after a restore or a correction made in SharePoint.
+- A revoked tablet stays revoked when several backups are restored one after another. If a restore removes an Agreement and another one is published afterwards, a tablet that was offline meanwhile now loads the current Agreement before a guest can accept it. Previously, the visit log could record the new Agreement as accepted although the tablet displayed the removed one.
+- A backup that was started with Back up now continues when the page is closed. If it is interrupted by a restart or a power failure, it is reported as failed and, if a schedule is set, repeated one hour after it began. An incomplete SSH key pair is replaced when the settings are saved. Previously, every backup over SSH failed with such a pair.
+- A scheduled update that waits for its random delay no longer starts if the schedule is disabled meanwhile, or changed to one that would not have started it. If the container is stopped during the delay, the update now starts later on the same day. Previously, it was skipped until the next scheduled day. The Updates page displays when a waiting update starts.
+- If the newest versions of the web server's modules cannot be read, an update check that finds no other update for the web server now fails. Previously, it reported that newer modules were available.
+- The Web Server page displays a change that failed with the time at which it failed. If another change is saved before the first is confirmed, the page now states that both are undone unless Confirm is selected in time.
+- On the TLS Certificate page, the next attempt with Let's Encrypt is displayed only once a test has passed and no requirement is missing. Until then, Renew when due is refused with the reason.
+- A directory sync continues when the page is closed. The SharePoint visitor log now starts as soon as its settings are saved, even if the page is closed at that moment. Closing the page during a verification no longer reports an intact visit log as failed.
+- If a site is removed while its suggestion group is read, the names of the group's members are no longer stored.
+- The Expected Guests page no longer states that a host is notified in Teams if Teams has rejected notifications to that host.
+- A banner on the staff pages now agrees with the page that it refers to. Previously, it could contradict that page for up to one minute.
+- While this release is in use, an update run recognizes the build in use also if the link to it was set with a slash at its end, for example after a manual rollback of the web server. v0.31.0 and v0.32.0 do not: when you go back to one of them, set the link without the slash ([Recover from a failed release](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#recover-from-a-failed-release)).
+
+### Required actions
+
+None for an installation set up as described in the README. An action is required in the following cases:
+
+- **The installation is updated from v0.31.0 or earlier:** The required actions of the releases in between apply as well ([Changelog](https://github.com/agentoranger/belvedere/blob/main/CHANGELOG.md)).
+- **A monitor reads the field `nda` in `/healthz`:** Adapt it. The field is now a string, the SHA-256 checksum of the current Agreement text, and empty while none is published. Previously, it was a number.
+- **A script or a monitoring rule reads the update output (`/var/log/visitor-update.log`) or the status file (`/var/lib/visitor-update/status`):** Adapt it to the changed lines, which are written from the second update run on. Where a line named only the version of Belvedere, the program's name now precedes it, for example `Rolled back to Belvedere v0.33.0.` The lines `Checking for newer modules`, `Fetching the newest modules`, and `The newest modules could not be fetched.` name the program as well. Lines that begin with `Module:` name the module without `github.com/` and what changed, for example `Module: huandu/xstrings v1.6.12 -> v1.7.0`. A module that is new has no previous version, and a version that was withdrawn and has no newer one is followed by `withdrawn by its author`. Update checks now write these lines, too, and so does an update run that then does not build the web server with the newer modules, for example because they failed before. Lines that begin with `Built`, `Rebuild available:`, or `Newer modules available:` can end with the reason in parentheses. `Rebuild available:` no longer names the build of Belvedere after `with`. Lines that begin with `Update:` or `Rebuild:` are new. In the log, a text of more than 60 characters continues on the next line, as before. The status file has it on one line.
+- **The installation runs v0.27.1 or earlier:** Its update runs fail, and it continues to run its current release. Update through v0.29.0 ([Update from v0.27.1 or earlier](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#update-from-v0271-or-earlier)).
+
 ## v0.32.0 (2026-12-26)
 
 This release adds alerts for a nearly full disk and for an expiring syslog client certificate, records every alert in the service log, and shortens the outage after a move to an older processor.
