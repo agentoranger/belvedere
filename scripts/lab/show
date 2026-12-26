@@ -46,7 +46,7 @@ fi
 if [ -z "$kiosk_id" ]; then
   template=$(lab_template alpine "$builder")
   # The guide's suggested size.
-  kiosk_id=$(lab_create show "$template" 1024 4 2)
+  kiosk_id=$(lab_create show "$template" 1024 8 2)
   kiosk=$(lab_address "$kiosk_id")
   lab_wait_ssh "$kiosk"
   # The lab network's host name, so a browser needs no hosts file entry.

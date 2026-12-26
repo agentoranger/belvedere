@@ -1355,8 +1355,9 @@ template=$(lab_template alpine "$builder")
 still=http://$builder:8080/visitor.git
 
 # Created in parallel (lab_make) while the builder is prepared. The kiosks
-# have the guide's size, but for the three that build one after another, with
-# twice its cores and memory.
+# have the guide's cores and memory, but for the three that build one after
+# another, with twice as much of both. All have the smallest disk that the
+# guide names, since nothing else proves that it is enough.
 step 'request eight containers: the backup target and seven kiosks'
 make target target 512 2 1
 make kiosk updates 2048 4 4
