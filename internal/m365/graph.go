@@ -64,6 +64,9 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	case plain:
 		sent, kind, client = bytes.NewReader(body), "text/plain", s.mailer
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			// A server can refuse an HTTP/2 request that it did not process.
+			// Go then makes it again over another connection.
+			GetConn:      func(string) { whole.Store(false) },
 			WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
 		})
 	default:

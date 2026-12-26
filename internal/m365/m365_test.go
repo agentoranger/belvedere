@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -968,6 +969,75 @@ func TestConnectionTooLateForItsMessageIsClosed(t *testing.T) {
 	}
 	if err := f.service.SendMail(t.Context(), mailbox, message); err != nil || len(f.provider.Mail()) != 1 {
 		t.Errorf("the next message: error %v, messages sent %d; want it sent", err, len(f.provider.Mail()))
+	}
+}
+
+// refuse takes one HTTP/2 request whole and answers that it was not processed.
+func refuse(conn net.Conn) {
+	defer conn.Close()
+	// Each side begins with its settings, the client after a fixed preface.
+	if _, err := io.CopyN(io.Discard, conn, int64(len("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))); err != nil {
+		return
+	}
+	_, _ = conn.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0})
+	// A frame's head is its length in three bytes, its type, its flags and
+	// its stream in four bytes.
+	head := make([]byte, 9)
+	for {
+		if _, err := io.ReadFull(conn, head); err != nil {
+			return
+		}
+		if _, err := io.CopyN(io.Discard, conn, int64(head[0])<<16|int64(head[1])<<8|int64(head[2])); err != nil {
+			return
+		}
+		if head[3] == 0 && head[4]&1 != 0 {
+			// The end of the body: RST_STREAM with REFUSED_STREAM.
+			_, _ = conn.Write(slices.Concat([]byte{0, 0, 4, 3, 0}, head[5:], []byte{0, 0, 0, 7}))
+		}
+	}
+}
+
+// A server that refuses an HTTP/2 request says that it did not process it, and
+// Go then makes the request again by itself. A message that was refused so and
+// finds no other connection was not taken, although it was written whole once.
+func TestMessageRefusedUnreadIsNotUnconfirmed(t *testing.T) {
+	t.Parallel()
+	const mailbox = "visitors@example.com"
+	f := setup(t, true)
+	f.serve(f.provider.Handler(), true)
+	refusing, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: f.idp.TLS.Certificates, NextProtos: []string{"h2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { refusing.Close() })
+	go func() {
+		if conn, err := refusing.Accept(); err == nil {
+			refuse(conn)
+		}
+	}()
+	transport := f.idp.Client().Transport.(*http.Transport)
+	dial := transport.DialContext
+	// Once the message is sent, the first connection leads to the server that
+	// refuses it, and there is no second one.
+	var sending atomic.Bool
+	var dials atomic.Int32
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if !sending.Load() {
+			return dial(ctx, network, address)
+		}
+		if dials.Add(1) > 1 {
+			return nil, errors.New("no connection")
+		}
+		return dial(ctx, network, refusing.Addr().String())
+	}
+	f.service = f.open()
+	if _, err := f.service.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sending.Store(true)
+	err = f.service.SendMail(t.Context(), mailbox, []byte("Subject: A test\r\n\r\nNothing more.\r\n"))
+	if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) || dials.Load() != 2 {
+		t.Errorf("a message that is refused unread and then finds no connection: error %v, unconfirmed %v, connections tried %d; want ErrUnavailable, not unconfirmed, 2", err, unconfirmed, dials.Load())
 	}
 }
 
