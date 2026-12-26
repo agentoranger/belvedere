@@ -524,6 +524,58 @@ func TestClientCertificateIsStoredAndPresented(t *testing.T) {
 	}
 }
 
+// The client certificate is reported once it is within its warning period,
+// and only while a collector is presented with it, which is over TLS.
+func TestExpiringFollowsTheClientCertificateInUse(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Now()
+	s := openAt(t, dir, func() time.Time { return at })
+	use := func(way string) {
+		t.Helper()
+		if err := s.Save(t.Context(), Settings{Syslog: Syslog{Way: way, Host: "logs.example.com"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when string, expiring bool) {
+		t.Helper()
+		if s.Expiring() != expiring {
+			t.Errorf("Expiring %s: %v, want %v", when, !expiring, expiring)
+		}
+	}
+	use(TLS)
+	want("without a client certificate", false)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetClient(bundle); err != nil {
+		t.Fatal(err)
+	}
+	// Valid for two years, it has the longest warning period.
+	at = bundle.Leaf.NotAfter.Add(-certs.Expiring)
+	want("30 days before the expiry", false)
+	at = at.Add(time.Second)
+	want("a second later", true)
+	for name, way := range map[string]string{"TCP": TCP, "UDP": UDP, "forwarding off": Off} {
+		use(way)
+		want("with "+name, false)
+	}
+	use(TLS)
+	at = bundle.Leaf.NotAfter.Add(time.Hour)
+	want("after the expiry", true)
+
+	// The alert syslog_failed reports a file that cannot be read.
+	if err := os.WriteFile(filepath.Join(dir, "audit", "client.pem"), []byte("no certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("with a file that cannot be read", false)
+	if err := s.SetClient(nil); err != nil {
+		t.Fatal(err)
+	}
+	want("after the certificate was removed", false)
+}
+
 // A test message uses the saved settings, and a failure is worded for the
 // page.
 func TestTestMessageUsesTheSavedSettings(t *testing.T) {

@@ -481,18 +481,19 @@ type view struct {
 // alertWords holds the banner text for each alert code except the directory
 // sync alert, whose text names the directory.
 var alertWords = map[string]string{
-	web.ChainBroken:             "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.",
-	web.UpdateFailed:            "The last update failed. See the Updates page.",
-	web.CertificateExpiring:     "The TLS certificate expires soon. Replace it on the TLS Certificate page.",
-	web.BackupFailed:            "The last backup failed. See the Backups page.",
-	web.DefaultPassword:         "An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.",
-	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.",
-	web.MailFailed:              "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
-	web.TeamsFailed:             "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
-	web.SyslogFailed:            "The syslog server has not accepted messages for five minutes. See the Auditing page.",
-	web.SharePointFailed:        "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
-	web.TLSFailed:               "The web server does not serve its certificate and settings as configured. See the Web Server page.",
-	web.ACMEFailed:              "The certificate from Let's Encrypt could not be renewed or installed. See the TLS Certificate page.",
+	web.ChainBroken:               "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.",
+	web.UpdateFailed:              "The last update failed. See the Updates page.",
+	web.CertificateExpiring:       "The TLS certificate expires soon. Replace it on the TLS Certificate page.",
+	web.BackupFailed:              "The last backup failed. See the Backups page.",
+	web.DefaultPassword:           "An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.",
+	web.M365CertificateExpiring:   "The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.",
+	web.MailFailed:                "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
+	web.TeamsFailed:               "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
+	web.SyslogFailed:              "The syslog server has not accepted messages for five minutes. See the Auditing page.",
+	web.SyslogCertificateExpiring: "The syslog client certificate expires soon. Replace it on the Auditing page.",
+	web.SharePointFailed:          "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
+	web.TLSFailed:                 "The web server does not serve its certificate and settings as configured. See the Web Server page.",
+	web.ACMEFailed:                "The certificate from Let's Encrypt could not be renewed or installed. See the TLS Certificate page.",
 }
 
 // AlertSays returns the banner text for an alert, which the alert email

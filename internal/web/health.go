@@ -26,6 +26,8 @@ const (
 	TeamsFailed = "teams_failed"
 	// The syslog collector has been unreachable for five minutes.
 	SyslogFailed = "syslog_failed"
+	// The certificate presented to the syslog collector expires soon.
+	SyslogCertificateExpiring = "syslog_certificate_expiring"
 	// No visit is written to the SharePoint visitor log until fixed.
 	SharePointFailed = "sharepoint_failed"
 	// The web server did not serve its certificate and settings at the

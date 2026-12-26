@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/admin"
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/certs"
@@ -1029,6 +1030,7 @@ type scheduled struct {
 	db      *store.Store
 	live    *settings.Live
 	alerts  *web.Alerts
+	audit   *audit.Service
 	backups *backup.Service
 	desk    *system.Desk
 	logs    *safeBuilder
@@ -1086,8 +1088,14 @@ func newScheduled(t *testing.T) *scheduled {
 		s.reads++
 		return s.found, s.directory
 	}
-	// No test here runs the notify and audit services' jobs, so they are nil.
-	s.jobs = jobs(slog.New(slog.NewJSONHandler(s.logs, nil)), s.live, s.db, s.backups, s.alerts, s.desk, registration, read, nil, nil)
+	logger := slog.New(slog.NewJSONHandler(s.logs, nil))
+	s.audit, err = audit.Open(audit.Options{Root: root, Log: logfile.Log(filepath.Join(dir, "visitor.log")), Host: func() string { return "visitor.example.com" },
+		Store: s.db, M365: registration, Alert: func(bool) {}, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No test here runs the notify service's job, so it is nil.
+	s.jobs = jobs(logger, s.live, s.db, s.backups, s.alerts, s.desk, registration, read, nil, s.audit)
 	return s
 }
 
@@ -1214,6 +1222,25 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	s.alerts.Set(web.M365CertificateExpiring, true)
 	if err := s.run(expiring, now); err != nil || s.raised(web.M365CertificateExpiring) {
 		t.Errorf("the job %q with nothing to report: error %v, the alert %s raised: %v; want no error and the alert cleared", expiring, err, web.M365CertificateExpiring, s.raised(web.M365CertificateExpiring))
+	}
+
+	// A syslog client certificate with 20 days left matters only where it is
+	// presented, which is over TLS.
+	const presented = "check whether the syslog client certificate is about to expire"
+	client, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now().AddDate(-2, 0, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.audit.SetClient(client); err != nil {
+		t.Fatal(err)
+	}
+	for _, way := range []string{audit.TLS, audit.TCP} {
+		if err := s.audit.Save(t.Context(), audit.Settings{Syslog: audit.Syslog{Way: way, Host: "logs.example.com"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.run(presented, now); err != nil || s.raised(web.SyslogCertificateExpiring) != (way == audit.TLS) {
+			t.Errorf("the job %q with the protocol %s: error %v, the alerts %v; want no error, and %s raised only with %s", presented, way, err, s.alerts.List(), web.SyslogCertificateExpiring, audit.TLS)
+		}
 	}
 
 	// A run that failed leaves its alert's code on a line of its own.

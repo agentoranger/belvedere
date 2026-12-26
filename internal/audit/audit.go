@@ -242,6 +242,17 @@ func (s *Service) Client() (*x509.Certificate, error) {
 	return own.Leaf, nil
 }
 
+// Expiring reports whether the certificate that is presented to the collector
+// is within its warning period (certs.Warning). Only TLS presents one. A file
+// that cannot be read stops the forwarding, which has an alert of its own.
+func (s *Service) Expiring() bool {
+	if s.Settings().Syslog.Way != TLS {
+		return false
+	}
+	client, _ := s.Client()
+	return client != nil && certs.Due(client, s.now())
+}
+
 // SetClient stores a client certificate with its chain and key, or removes
 // the stored one if bundle is nil, and connects anew.
 func (s *Service) SetClient(bundle *certs.Bundle) error {

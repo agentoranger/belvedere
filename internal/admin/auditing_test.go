@@ -272,6 +272,43 @@ func TestAuditingPageClientCertificate(t *testing.T) {
 	}
 }
 
+// The answer to an import or a removal shows the alert about the client
+// certificate as it is from then on, not as the last check found it.
+func TestClientCertificateSettlesItsAlert(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	if err := f.audit.Save(t.Context(), audit.Settings{Syslog: audit.Syslog{Way: audit.TLS, Host: "logs.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	authority, sign := newAuthority(t, f.now)
+	key, _, err := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM, err := certs.KeyPEM(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/admin/auditing/certificate"
+	check := func(what string, code int, page string, due bool) {
+		t.Helper()
+		if code != http.StatusOK || strings.Contains(page, "The syslog client certificate expires soon. Replace it on the Auditing page.") != due || f.alerts.Raised(web.SyslogCertificateExpiring) != due {
+			t.Errorf("%s: status %d, the alerts %v; want 200, and the alert %s raised and on the page: %v: %s", what, code, f.alerts.List(), web.SyslogCertificateExpiring, due, page)
+		}
+	}
+	for _, step := range []struct {
+		days int
+		due  bool
+	}{{20, true}, {200, false}, {20, true}} {
+		leaf := sign(key.Public(), "visitor.example.com", f.now.AddDate(-1, 0, 0), f.now.AddDate(0, 0, step.days), x509.ExtKeyUsageClientAuth)
+		w := f.importTo(path, session, "", chainPEM(leaf, authority), keyPEM)
+		check("importing a certificate with "+strconv.Itoa(step.days)+" days left", w.Code, w.Body.String(), step.due)
+	}
+	w := f.request("POST", path+"/remove", session, nil)
+	check("removing the certificate", w.Code, w.Body.String(), false)
+}
+
 // The Auditing page verifies the SharePoint list before saving, shows its
 // status, and verifies it again on request.
 func TestAuditingPageSharePointVisitorLog(t *testing.T) {

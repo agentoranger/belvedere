@@ -564,6 +564,10 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			alerts.Set(web.M365CertificateExpiring, registration.Expiring())
 			return nil
 		}},
+		{Name: "check whether the syslog client certificate is about to expire", Run: func(context.Context, time.Time) error {
+			alerts.Set(web.SyslogCertificateExpiring, auditing.Expiring())
+			return nil
+		}},
 		{Name: "read the outcome of the last update run", Run: func(context.Context, time.Time) error {
 			// An unreadable outcome counts as a failed update.
 			outcome, err := desk.Outcome()

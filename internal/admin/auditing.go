@@ -172,6 +172,9 @@ func (h *Handler) setClient(w http.ResponseWriter, r *http.Request, user store.U
 		h.fail(w, r, user, err)
 		return
 	}
+	// The alert is about this certificate, so the answer does not show it as
+	// the last check found it.
+	h.alerts.Set(web.SyslogCertificateExpiring, h.audit.Expiring())
 	what := "syslog client certificate removed"
 	if bundle != nil {
 		what = "syslog client certificate " + certs.Describe(bundle.Leaf, nil).Fingerprint
