@@ -363,6 +363,10 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	err := s.send(ctx, to, letter)
 	failed, _ := errors.AsType[*Failure](err)
 	switch {
+	case err != nil && errors.Is(ctx.Err(), context.Canceled):
+		// The caller left, as a browser that closes the page of the test
+		// message. The server had no time to answer, so this says nothing
+		// about it.
 	case failed != nil && failed.Unconfirmed:
 		s.unconfirmed.Add(1)
 	case failed == nil || !failed.Recipient:
@@ -372,8 +376,8 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 }
 
 // Unconfirmed returns how many messages in a row, up to the last one, a server
-// took whole and did not confirm. One that was rejected alone neither counts
-// nor ends the row.
+// took whole and did not confirm. One that was rejected alone, or whose caller
+// left before the answer, neither counts nor ends the row.
 func (s *Service) Unconfirmed() int {
 	return int(s.unconfirmed.Load())
 }

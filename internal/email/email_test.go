@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -1171,6 +1172,50 @@ func TestUnconfirmedMessagesInARowAreCounted(t *testing.T) {
 	save(Settings{})
 	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !errors.Is(err, ErrOff) || f.mail.Unconfirmed() != 0 {
 		t.Errorf("a message while email is off: error %v, Unconfirmed %d, want ErrOff and 0", err, f.mail.Unconfirmed())
+	}
+}
+
+// over is a context that ends, for the reason err, as its message has a result.
+type over struct {
+	context.Context
+	err error
+}
+
+func (o over) Err() error { return o.err }
+
+// A caller that leaves, as a browser that closes the page of the test message,
+// gives the server no time to answer. The message then neither counts in the row
+// nor ends it, whether or not the server has it. One that had all its time
+// counts, and so does an answer that came as the caller left.
+func TestMessageWhoseCallerLeavesChangesNoRow(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.mail.Save(Settings{Way: Graph, From: mailbox}, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.provider.Late = true
+	if err := f.mail.Send(over{t.Context(), context.DeadlineExceeded}, "sam@example.com", arrived); f.mail.Unconfirmed() != 1 {
+		t.Fatalf("a message that is not confirmed by its deadline: error %v, Unconfirmed %d, want 1", err, f.mail.Unconfirmed())
+	}
+	f.provider.Late = false
+	f.provider.Stalled.Store(true)
+	gone, leave := context.WithCancel(t.Context())
+	defer leave()
+	for _, tt := range []struct {
+		what        string
+		ctx         context.Context
+		unconfirmed bool
+	}{
+		{"once the server has it", httptrace.WithClientTrace(gone, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { leave() }}), true},
+		{"before it is sent", gone, false},
+	} {
+		if failed := failure(t, f.mail.Send(tt.ctx, "sam@example.com", arrived)); failed.Unconfirmed != tt.unconfirmed || f.mail.Unconfirmed() != 1 {
+			t.Errorf("a message whose caller leaves %s, after one that was not confirmed: failure %+v, Unconfirmed %d; want Unconfirmed %v, and still 1", tt.what, failed, f.mail.Unconfirmed(), tt.unconfirmed)
+		}
+	}
+	f.provider.Stalled.Store(false)
+	if err := f.mail.Send(over{t.Context(), context.Canceled}, "sam@example.com", arrived); err != nil || f.mail.Unconfirmed() != 0 {
+		t.Errorf("a message that is confirmed as its caller leaves: error %v, Unconfirmed %d, want none and 0", err, f.mail.Unconfirmed())
 	}
 }
 
