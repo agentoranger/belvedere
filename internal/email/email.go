@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	texttemplate "text/template"
 	"time"
 	"unicode"
@@ -159,6 +160,9 @@ type Service struct {
 	settings Settings
 	// fault is the error that Fault returns. A save clears it.
 	fault error
+
+	// unconfirmed is the count that Unconfirmed returns.
+	unconfirmed atomic.Int32
 }
 
 // Open loads the stored settings, or starts with email off.
@@ -356,6 +360,25 @@ func (s Settings) check(hasPassword bool) error {
 // server accepts it, ErrOff while email is off, and otherwise a Failure,
 // which tells whether the next message is worth trying.
 func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
+	err := s.send(ctx, to, letter)
+	failed, _ := errors.AsType[*Failure](err)
+	switch {
+	case failed != nil && failed.Unconfirmed:
+		s.unconfirmed.Add(1)
+	case failed == nil || !failed.Recipient:
+		s.unconfirmed.Store(0)
+	}
+	return err
+}
+
+// Unconfirmed returns how many messages in a row, up to the last one, a server
+// took whole and did not confirm. One that was rejected alone neither counts
+// nor ends the row.
+func (s *Service) Unconfirmed() int {
+	return int(s.unconfirmed.Load())
+}
+
+func (s *Service) send(ctx context.Context, to string, letter Letter) error {
 	settings := s.Settings()
 	if settings.Way == Off {
 		return ErrOff

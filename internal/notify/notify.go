@@ -528,8 +528,14 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.
 		w.last, w.unsure = n, true
-		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again",
-			append(about, slog.String(w.fault, err.Error()))...)
+		about = append(about, slog.String(w.fault, err.Error()))
+		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again", about...)
+		// One may arrive all the same. After a second in a row the server
+		// confirms none, and each of them may be lost.
+		if s.mail.Unconfirmed() > 1 && !s.alerts.Raised(w.failed) {
+			s.alerts.Set(w.failed, true)
+			s.logger.ErrorContext(ctx, "the mail server does not confirm notifications, which may not arrive", about...)
+		}
 		return true
 	case w.own(err):
 		s.logger.WarnContext(ctx, "a notification was rejected, and the next one is tried", append(about, slog.String(w.fault, err.Error()))...)

@@ -495,7 +495,8 @@ type view struct {
 }
 
 // alertWords holds the banner text for each alert code except the directory
-// sync alert, whose text names the directory.
+// sync alert, whose text names the directory. AlertSays has a second text for
+// the email alert, for emails that are sent and not confirmed.
 var alertWords = map[string]string{
 	web.ChainBroken:               "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.",
 	web.UpdateFailed:              "The last update failed. See the Updates page.",
@@ -517,7 +518,10 @@ var alertWords = map[string]string{
 // also uses. An alert of a newer release, stored before a rollback, is named
 // by its code.
 func (h *Handler) AlertSays(code string) string {
-	if code != web.DirectoryFailed {
+	switch {
+	case code == web.MailFailed && h.mail.Unconfirmed() > 0:
+		return "The mail server does not confirm emails. They may not arrive. Send a test email on the Notifications page for details."
+	case code != web.DirectoryFailed:
 		return cmp.Or(alertWords[code], code)
 	}
 	which, _ := h.faulty.Load().(string)

@@ -142,6 +142,18 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") || !strings.Contains(page, words) {
 		t.Errorf("the text of the email delivery alert is %q; it lacks the expected prefix or is not shown on the Notifications page: %s", words, page)
 	}
+	// A server that takes emails and confirms none gets each one all the same,
+	// so the banner does not say that none is sent.
+	server.Mute(true)
+	const doubtful = "The mail server does not confirm emails. They may not arrive. Send a test email on the Notifications page for details."
+	test := url.Values{"to": {"it@example.com"}}
+	if code, body := post("/admin/notifications/test", session, test); code != http.StatusGatewayTimeout || !strings.Contains(body, doubtful) || strings.Contains(body, "No email is sent") {
+		t.Errorf("a test email that the mail server does not confirm, while the alert is raised: status %d, body %s; want 504 and the alert's text %q", code, body, doubtful)
+	}
+	server.RefuseAll("554 5.7.1 Relaying denied")
+	if code, body := post("/admin/notifications/test", session, test); code != http.StatusBadGateway || !strings.Contains(body, "No email is sent until delivery succeeds.") || strings.Contains(body, doubtful) {
+		t.Errorf("a test email that fails after it: status %d, body %s; want 502 and the alert's text for a failing delivery", code, body)
+	}
 	// A Host sees no alert, so the response does not promise an email either.
 	// The delivery is tried all the same: the server may work again.
 	if said := enter("Flo Rida", "Alan Turing"); said != "Successfully registered the guest. Notification delivery is failing, so Alan Turing may not be notified." || f.owed != 2 {

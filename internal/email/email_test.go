@@ -1122,6 +1122,58 @@ func TestSMTPMessageUnansweredAtTheDeadlineIsUnconfirmed(t *testing.T) {
 	}
 }
 
+// One message that is not confirmed may arrive all the same, and a row of them
+// shows a server that confirms none. An address rejected alone says nothing
+// about the server's other answers; any other result ends the row.
+func TestUnconfirmedMessagesInARowAreCounted(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, settings := f.server(smtptest.StartTLS)
+	server.Refuse("gone@example.com", "550 5.1.1 No such user")
+	save := func(settings Settings) {
+		t.Helper()
+		if err := f.mail.Save(settings, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(settings)
+	for i, step := range []struct {
+		what    string
+		to      string
+		mute    bool
+		refusal string
+		want    int
+	}{
+		{"is confirmed", "sam@example.com", false, "", 0},
+		{"is not confirmed", "sam@example.com", true, "", 1},
+		{"is not confirmed", "sam@example.com", true, "", 2},
+		{"has an address that the server rejects", "gone@example.com", true, "", 2},
+		{"has an address that no server is asked about", "sam at example", true, "", 2},
+		{"is not confirmed", "sam@example.com", true, "", 3},
+		{"is confirmed", "sam@example.com", false, "", 0},
+		{"is not confirmed", "sam@example.com", true, "", 1},
+		{"fails as every message does", "sam@example.com", false, "554 5.7.1 Relaying denied", 0},
+	} {
+		server.Mute(step.mute)
+		server.RefuseAll(step.refusal)
+		err := f.mail.Send(t.Context(), step.to, arrived)
+		if got := f.mail.Unconfirmed(); got != step.want {
+			t.Errorf("step %d, a message that %s: error %v, Unconfirmed %d, want %d", i, step.what, err, got, step.want)
+		}
+	}
+	// It counts whatever took the message, and an attempt while email is off
+	// is none.
+	f.provider.Late = true
+	save(Settings{Way: Graph, From: mailbox})
+	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); f.mail.Unconfirmed() != 1 {
+		t.Errorf("a message that Microsoft answers with 504: error %v, Unconfirmed %d, want 1", err, f.mail.Unconfirmed())
+	}
+	save(Settings{})
+	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !errors.Is(err, ErrOff) || f.mail.Unconfirmed() != 0 {
+		t.Errorf("a message while email is off: error %v, Unconfirmed %d, want ErrOff and 0", err, f.mail.Unconfirmed())
+	}
+}
+
 // A 4xx reply asks for an unstated wait and a 5xx does not. A greeting other
 // than 220 counts like any other reply.
 func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {

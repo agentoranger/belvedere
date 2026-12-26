@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"net/http/httptrace"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,9 +50,15 @@ func TestEmailUnconfirmedAfterItsDataIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// doubtful returns how often the log says that no email is confirmed.
+func (f *fixture) doubtful() int {
+	return f.logged("the mail server does not confirm notifications, which may not arrive")
+}
+
 // Microsoft's gateway answers 504 once it has waited too long for Exchange
 // Online, which may send the message all the same. If it also asks to be
-// called later, the next message waits until then.
+// called later, the next message waits until then. The second such answer in
+// a row raises the alert.
 func TestEmailAnsweredTooLateByMicrosoftIsNotSentAgain(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -62,9 +69,64 @@ func TestEmailAnsweredTooLateByMicrosoftIsNotSentAgain(t *testing.T) {
 	f.arrive("NYC", "Bob Two", "Somebody Typed", "")
 	for minute, want := range []int{1, 1, 2, 2, 2} {
 		f.deliver()
-		if got := len(f.tenant.Mail()); got != want || f.alerts.Raised(web.MailFailed) || f.failures() != 0 {
-			t.Errorf("two arrivals whose emails Microsoft answers with 504 and a request to wait two minutes, %d minutes later: emails sent %d, alerts %v, failures logged %d; want %d, no alert and none logged",
-				minute, got, f.alerts.List(), f.failures(), want)
+		if got := len(f.tenant.Mail()); got != want || f.alerts.Raised(web.MailFailed) != (want == 2) || f.doubtful() != want-1 || f.failures() != 0 {
+			t.Errorf("two arrivals whose emails Microsoft answers with 504 and a request to wait two minutes, %d minutes later: emails sent %d, alerts %v, log %s; want %d, and with the second the MailFailed alert and one line that no email is confirmed",
+				minute, got, f.alerts.List(), f.logs, want)
+		}
+		f.now = f.now.Add(time.Minute)
+	}
+}
+
+// An email that is not confirmed may arrive all the same. After the second in
+// a row the server confirms none, and each may be lost: the alert is raised
+// and the reason logged once, also over a restart, until an email is
+// confirmed. Neither time without an email nor a rejected address ends the
+// row.
+func TestSecondUnconfirmedEmailInARowRaisesTheAlert(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	people := []store.Person{{Key: pat, Name: "Pat Smith", Mail: pat}, {Key: "gone@example.com", Name: "Gone Away", Mail: "gone@example.com"}}
+	if err := f.store.SetSitePeople(t.Context(), "NYC", people); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Refuse("gone@example.com", "550 5.1.1 No such user")
+	f.deliver()
+	seen := len(f.server.Messages())
+	const again = "the service starts again"
+	for i, step := range []struct {
+		what string
+		// host is told of an arrival, if one is named, by a server that
+		// confirms emails or does not.
+		host     string
+		confirms bool
+		// emails is how many the server takes, raised whether the alert is
+		// then raised, and reasons how often the log has had its reason.
+		emails  int
+		raised  bool
+		reasons int
+	}{
+		{"one is not confirmed", "Pat Smith", false, 1, false, 0},
+		{"the next one is confirmed", "Pat Smith", true, 1, false, 0},
+		{"one is not confirmed after it", "Pat Smith", false, 1, false, 0},
+		{"nothing is due", "", false, 0, false, 0},
+		{"an address is rejected", "Gone Away", false, 0, false, 0},
+		{"the second in a row is not confirmed", "Pat Smith", false, 1, true, 1},
+		{"the third in a row is not confirmed", "Pat Smith", false, 1, true, 1},
+		{again, "", false, 0, true, 1},
+		{"one is confirmed", "Pat Smith", true, 1, false, 1},
+		{"one is not confirmed after it", "Pat Smith", false, 1, false, 1},
+	} {
+		if step.what == again {
+			f.restart()
+		}
+		f.server.Mute(!step.confirms)
+		if step.host != "" {
+			f.arrive("NYC", "Guest "+strconv.Itoa(i), step.host, "")
+		}
+		f.deliver()
+		if got := f.took(&seen); len(got) != step.emails || f.alerts.Raised(web.MailFailed) != step.raised || f.doubtful() != step.reasons || f.failures() != 0 {
+			t.Errorf("step %d, %s: emails taken %d, alerts %v, log %s; want %d, the MailFailed alert raised %v, and its reason logged %d times",
+				i, step.what, len(got), f.alerts.List(), f.logs, step.emails, step.raised, step.reasons)
 		}
 		f.now = f.now.Add(time.Minute)
 	}
