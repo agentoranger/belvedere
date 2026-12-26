@@ -374,9 +374,20 @@ func TestCloseThatFailsMidwayClosesNothing(t *testing.T) {
 		},
 		{
 			name: "RemoveSite",
+			// Every table that a removal deletes from has a row of the site.
 			prepare: func(t *testing.T, f fixture) string {
 				arrive(t, f, t0.Add(time.Hour))
-				if err := f.RevokeKiosk(t.Context(), f.kiosk.ID, t0); err != nil {
+				ctx := t.Context()
+				host, err := f.CreateLocalUser(ctx, "hal", "Hal Host", RoleHost, "", "hash", t0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, expected := f.Expect(ctx, Expected{Site: "NYC", Day: "2026-12-11", Name: "Katherine Johnson", Host: "Hal Host", Purpose: "Meeting", EnteredBy: "Hal Host"}, t0)
+				if err := errors.Join(expected,
+					f.SetUserSites(ctx, host, []string{"NYC"}),
+					f.SetSitePeople(ctx, "NYC", byName("Hal Host")),
+					f.RevokeKiosk(ctx, f.kiosk.ID, t0),
+				); err != nil {
 					t.Fatal(err)
 				}
 				return ""

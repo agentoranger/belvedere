@@ -135,6 +135,57 @@ func TestSites(t *testing.T) {
 	}
 }
 
+// The visits of a removed site stay with the Administrators: on the Dashboard,
+// in the list and as the whole record with the accepted Agreement. A Host
+// loses them with the site, and a site added again under the same code does
+// not give them back until it is assigned.
+func TestVisitsOfARemovedSiteStayWithAdministratorsAlone(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("here", store.RoleHost, "NYC")
+	f.checkIn(1, "Jane Doe", "Acme", f.now)
+	administrator, host := f.signIn(), f.as("here")
+	record := "/admin/visits/" + storetest.VisitID(1)
+	if w := f.request("GET", record, host, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Jane Doe") {
+		t.Fatalf("the record for the site's Host before the removal: status %d, body %s; want 200 and the guest", w.Code, w.Body)
+	}
+	post := func(path string, form url.Values) {
+		t.Helper()
+		if w := f.request("POST", path, administrator, form); w.Code != http.StatusOK {
+			t.Fatalf("POST %s: status %d, body %s; want 200", path, w.Code, w.Body)
+		}
+	}
+
+	if err := f.store.RevokeKiosk(t.Context(), f.kiosk.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	post("/admin/sites/NYC/remove", nil)
+	// Without a browser's time zone, the pages now use that of STL.
+	for path, wants := range map[string][]string{
+		"/admin/":       {"Jane Doe", "<td>Closed by system</td>"},
+		"/admin/visits": {"Jane Doe", "<td>Closed by system</td>"},
+		record: {"Jane Doe of Acme accepted Agreement version 1 at NYC on Dec 10, 2026, 11:00:00 AM.", "<p>Keep it confidential.</p>",
+			"<dd>Front lobby (Kiosk 1)</dd>", "<dd>Closed by system, Dec 10, 2026, 11:00:00 AM</dd>"},
+	} {
+		w := f.request("GET", path, administrator, nil)
+		for _, want := range wants {
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+				t.Errorf("GET %s as an Administrator after the removal: status %d, want 200 and %q; body %s", path, w.Code, want, w.Body)
+			}
+		}
+	}
+
+	post("/admin/sites", url.Values{"add": {"1"}, "code": {"NYC"}, "name": {"Another office"}, "zone": {"America/New_York"}})
+	if w := f.request("GET", "/admin/visits?site=NYC", administrator, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Jane Doe") {
+		t.Errorf("the visits of NYC for an Administrator after it was added again: status %d, body %s; want 200 and the guest", w.Code, w.Body)
+	}
+	for path, want := range map[string]int{"/admin/visits": http.StatusOK, record: http.StatusNotFound} {
+		if w := f.request("GET", path, host, nil); w.Code != want || strings.Contains(w.Body.String(), "Jane Doe") {
+			t.Errorf("GET %s as the former Host after NYC was added again: status %d, body %s; want %d without the guest", path, w.Code, w.Body, want)
+		}
+	}
+}
+
 // The period of the logs is a request to the root job, made only when it
 // changes and never without the field, which the form has once the root job
 // has reported the period in force.

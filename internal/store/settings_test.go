@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
@@ -80,6 +82,94 @@ func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 	}
 	if !slices.EqualFunc(sites, []string{"ANX"}, func(s Site, code string) bool { return s.Code == code }) {
 		t.Errorf("sites left after STL and NYC were removed: %v, want only ANX", sites)
+	}
+}
+
+// Only its visits outlive a site, each with the name of its tablet. A site
+// added again under the same code has them and comes last. The people,
+// expected guests and Hosts stored for it are gone, so nobody is told of its
+// guests or sees them by an earlier assignment. The other site keeps all of
+// its own. A tablet that waits for its code keeps a site from being removed,
+// too.
+func TestSiteAddedAgainHasItsVisitsAndNothingElse(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := setup(t) // one kiosk, "Lobby", enrolled at NYC
+	dock, _ := enrolled(t, f.Store, "STL", "Dock", nil, t0)
+	host, err := f.CreateLocalUser(ctx, "hal", "Hal Host", RoleHost, "", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stl := Site{Code: "STL", Name: "Saint Louis", Zone: "America/Chicago"}
+	for _, site := range []Site{{Code: "NYC", Name: "New York", Zone: "America/New_York"}, stl} {
+		if err := f.PutSite(ctx, site); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SetSitePeople(ctx, site.Code, byName("Person at "+site.Code)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Expect(ctx, Expected{Site: site.Code, Day: "2026-12-11", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "A visit", EnteredBy: "admin"}, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.SetUserSites(ctx, host, []string{"NYC", "STL"}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkIn(t, 1, "Jane Doe", t0)
+	if _, err := f.CheckIn(ctx, dock, detail(2, "John Roe"), f.nda.ID, "", true, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	side, _, err := f.CreateKiosk(ctx, "NYC", "Side door", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RevokeKiosk(ctx, f.kiosk.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrInUse) {
+		t.Errorf("removing a site with a kiosk that waits for its code: error %v, want ErrInUse", err)
+	}
+	if err := f.RevokeKiosk(ctx, side.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	removed := t0.Add(time.Hour)
+	if err := f.RemoveSite(ctx, "NYC", removed); err != nil {
+		t.Fatal(err)
+	}
+	again := Site{Code: "NYC", Name: "Another office", Zone: "America/New_York"}
+	if err := f.PutSite(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+
+	if sites, err := f.Sites(ctx); err != nil || !slices.Equal(sites, []Site{stl, again}) {
+		t.Errorf("sites after NYC was removed and added again: %+v, error %v, want STL, then NYC as it was added", sites, err)
+	}
+	for site, want := range map[string][]string{"NYC": nil, "STL": {"Hal Host", "Person at STL"}} {
+		if names, err := f.Suggestions(ctx, site); err != nil || !slices.Equal(names, want) {
+			t.Errorf("names suggested at %s after NYC was added again: %v, error %v, want %v", site, names, err, want)
+		}
+	}
+	if guests, err := f.ExpectedGuests(ctx, nil); err != nil || len(guests) != 1 || guests[0].Site != "STL" {
+		t.Errorf("expected guests after NYC was added again: %+v, error %v, want only the one at STL", guests, err)
+	}
+	if hal, err := f.User(ctx, host); err != nil || !slices.Equal(hal.Sites, []string{"STL"}) {
+		t.Errorf("sites of the Host of both after NYC was added again: %v, error %v, want only STL", hal.Sites, err)
+	}
+	for id, want := range map[string]struct {
+		kiosk string
+		state State
+		ended time.Time
+	}{
+		storetest.VisitID(1): {"Lobby", StateClosedBySystem, removed},
+		storetest.VisitID(2): {"Dock", StateOpen, time.Time{}},
+	} {
+		if r, err := f.Record(ctx, id); err != nil || r.Kiosk != want.kiosk || r.Visit.State != want.state || !r.Visit.Ended.Equal(want.ended) {
+			t.Errorf("record of the visit %s: kiosk %q, state %s, ended %s, error %v, want %+v", id, r.Kiosk, r.Visit.State, r.Visit.Ended, err, want)
+		}
+	}
+	if report := f.verify(t, nil); !report.OK() {
+		t.Errorf("Verify after a site was removed and added again: %+v, want no problems", report)
 	}
 }
 

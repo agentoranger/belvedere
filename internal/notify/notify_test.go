@@ -276,6 +276,56 @@ func TestSelectedHostNotifiedWhenScheduledAndOnArrival(t *testing.T) {
 	}
 }
 
+// A message leaves the installation, for a mailbox and a phone. It never holds
+// the guest's email address, the purpose of the visit or the answer to the US
+// person question, although the entry and the visit have all three.
+func TestNotificationsLeaveOutTheGuestsEmailPurposeAndAnswer(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	ada := f.ada()
+	f.inTeams(true)
+	f.deliver()
+	yes := true
+	entry, err := f.store.Expect(ctx, store.Expected{Site: "NYC", Day: "2026-12-10", Name: "Jane Doe", Company: "Acme Tooling", Email: "jane@example.org",
+		Host: ada.Name, Person: store.Person{Name: ada.Name, Mail: ada.Mail, UPN: ada.UPN, Entra: ada.ID}, Purpose: "Export audit", USPerson: &yes, EnteredBy: "Hal Host"}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.deliver()
+	// She arrives, and once more for a host whom only the front desk may know.
+	for n, visited := range []struct{ host, entry string }{{ada.Name, entry.ID}, {"Nobody Known", ""}} {
+		d := visit.Detail{VisitID: storetest.VisitID(n), Name: "Jane Doe", Company: "Acme Tooling", Email: "jane@example.org", Host: visited.host, Purpose: "Export audit", USPerson: true}
+		if _, err := f.store.CheckIn(ctx, f.kiosks["NYC"], d, f.nda.ID, visited.entry, true, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.deliver()
+
+	mails, feeds := 0, 0
+	var texts []string
+	for _, m := range f.took(&mails) {
+		texts = append(texts, m.subject+"\n"+m.text)
+	}
+	for _, a := range f.notified(&feeds) {
+		text := a.Topic + "\n" + a.Preview
+		for _, value := range a.Values {
+			text += "\n" + value
+		}
+		texts = append(texts, text)
+	}
+	if len(texts) != 5 {
+		t.Fatalf("messages about a scheduled guest, her arrival and that of a guest for an unknown host: %q, want three emails and two Teams notifications", texts)
+	}
+	for _, text := range texts {
+		for _, private := range []string{"jane@example.org", "Export audit", "U.S. person", "US person"} {
+			if !strings.Contains(text, "Jane Doe") || strings.Contains(text, private) {
+				t.Errorf("a message about Jane Doe: %s; want her name in it and not %q", text, private)
+			}
+		}
+	}
+}
+
 // Only a unique name match at the site counts; with no desk, nobody is told.
 func TestUnexpectedGuestArrivalNotifiesNameMatchOrFrontDesk(t *testing.T) {
 	t.Parallel()
@@ -326,6 +376,52 @@ func TestUnexpectedGuestArrivalNotifiesNameMatchOrFrontDesk(t *testing.T) {
 	}
 	if !has(got[4].text, "Your guest checked in at The Works") || !has(got[5].text, "Registered by: Hal Host") || !has(got[6].text, "Host: Somebody Else") {
 		t.Errorf("the last three arrival emails lack expected text: %+v", got[4:])
+	}
+}
+
+// A message that waits is addressed when it is sent. The person a Host picked
+// stays that person, even when the site's list has since given the name to
+// somebody else; a name that the guest only typed is looked up in the list as
+// it is now. Otherwise a namesake would learn who is in the lobby.
+func TestWaitingMessagesReachThePickedPersonOrTheCurrentList(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	lee := store.Person{Key: "lee1@example.com", Name: "Lee Wong", Mail: "lee1@example.com"}
+	list := func(people ...store.Person) {
+		t.Helper()
+		if err := f.store.SetSitePeople(t.Context(), "NYC", people); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list(lee, store.Person{Key: "pat", Name: "Pat Smith", Mail: pat})
+	f.deliver()
+	entry := f.expect("Jane Doe", lee)
+	f.deliver()
+	seen := len(f.server.Messages())
+
+	f.server.RefuseAll("451 4.3.0 Try again later")
+	f.arrive("NYC", "Jane Doe", lee.Name, entry.ID)
+	f.arrive("NYC", "Ada One", "Pat Smith", "")
+	f.expect("Bob Two", lee)
+	f.deliver()
+	// Another Lee Wong has taken the place of the first, and Pat Smith has a
+	// new address.
+	list(store.Person{Key: "lee2@example.com", Name: lee.Name, Mail: "lee2@example.com"},
+		store.Person{Key: "pat", Name: "Pat Smith", Mail: "pat.smith@example.com"})
+	f.server.RefuseAll("")
+	f.now = f.now.Add(pace.Unstated)
+	f.deliver()
+	var got []string
+	for _, m := range f.took(&seen) {
+		got = append(got, m.to+": "+m.subject)
+	}
+	want := []string{
+		"lee1@example.com: Jane Doe has arrived",
+		"pat.smith@example.com: Ada One has arrived",
+		"lee1@example.com: Bob Two is scheduled to visit you on Friday, December 11, 2026",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("emails that waited while the site's list of people changed: %q, want %q", got, want)
 	}
 }
 
@@ -501,6 +597,105 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	f.deliver()
 	if got := f.took(&seen); len(got) != 0 {
 		t.Errorf("a second run sent the emails again: %+v", got)
+	}
+}
+
+// After an outage of the mail server, every arrival of the last hour is
+// emailed once and in record order, even when more wait than one read of the
+// record returns: the position then moves to the end of the record, so one
+// left out would never be told. Teams told its hosts meanwhile, and once.
+func TestOutageLosesOnlyArrivalsOlderThanAnHour(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ada := f.ada()
+	f.inTeams(true)
+	f.deliver()
+	// The channels run in parallel, so each has a list of its own.
+	var mails, feeds []string
+	down := error(&email.Failure{Words: "the SMTP server did not respond."})
+	for _, w := range f.service.ways {
+		w.send = func(_ context.Context, _ string, n notice) error {
+			switch {
+			case w != f.service.byMail:
+				feeds = append(feeds, n.letter.Subject)
+			case down != nil:
+				return down
+			default:
+				mails = append(mails, n.letter.Subject)
+			}
+			return nil
+		}
+	}
+	arrive := func(guests int) (subjects []string) {
+		t.Helper()
+		for range guests {
+			guest := "Guest " + strconv.Itoa(f.visits+1)
+			f.arrive("NYC", guest, ada.Name, "")
+			subjects = append(subjects, guest+" has arrived")
+		}
+		return subjects
+	}
+
+	late := arrive(2)
+	f.deliver()
+	f.now = f.now.Add(30 * time.Minute)
+	inTime := arrive(batch + 2)
+	f.deliver()
+	if all := slices.Concat(late, inTime); len(mails) != 0 || !slices.Equal(feeds, all) || !slices.Equal(f.alerts.List(), []string{web.MailFailed}) {
+		t.Errorf("while the mail server is down: emails %v, Teams notifications %v, alerts %v; want no email, the Teams notifications %v and only the MailFailed alert", mails, feeds, f.alerts.List(), all)
+	}
+
+	// The first two have now waited 61 minutes and the others 31.
+	down, feeds = nil, nil
+	f.now = f.now.Add(31 * time.Minute)
+	for range 2 {
+		f.deliver()
+	}
+	if kept := f.kept(); !slices.Equal(mails, inTime) || len(feeds) != 0 || len(f.alerts.List()) != 0 || kept[placeKey] != kept[teamsKey] {
+		t.Errorf("once the mail server is back: emails %v, Teams notifications %v, alerts %v, stored settings %v; want the emails %v, each once, no second Teams notification, no alert and both channels at one position", mails, feeds, f.alerts.List(), kept, inTime)
+	}
+}
+
+// A site can be removed while its messages wait. The person picked for its
+// guest is still told, with the site's code for its name and the time on the
+// first remaining site's clock; its expected guest is not announced. An error
+// over the missing site would hold back every other site's messages, too.
+func TestArrivalAtASiteRemovedMeanwhileIsStillNotified(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	picked := store.Person{Key: pat, Name: "Pat Smith", Mail: pat}
+	if err := f.store.SetSitePeople(ctx, "PIT", []store.Person{picked}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.live.SaveSite(ctx, "PIT", "The Works", "America/Chicago", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver()
+	entry := f.expect("Jane Doe", picked)
+	f.deliver()
+	seen := len(f.server.Messages())
+
+	f.server.RefuseAll("451 4.3.0 Try again later")
+	f.arrive("NYC", "Jane Doe", picked.Name, entry.ID)
+	f.expect("Cy Three", picked)
+	f.arrive("PIT", "Bob Two", picked.Name, "")
+	f.deliver()
+	if err := f.store.RevokeKiosk(ctx, f.kiosks["NYC"].ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.live.RemoveSite(ctx, "NYC", f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.server.RefuseAll("")
+	f.now = f.now.Add(pace.Unstated)
+	f.deliver()
+	got := f.took(&seen)
+	if len(got) != 2 || got[0].to != pat || got[0].subject != "Jane Doe has arrived" || got[1].to != pat || got[1].subject != "Bob Two has arrived" || len(f.alerts.List()) != 0 {
+		t.Fatalf("emails sent after the site NYC was removed while they waited: %+v, alerts %v; want the arrivals of Jane Doe and Bob Two, nothing about Cy Three and no alert", got, f.alerts.List())
+	}
+	if !has(got[0].text, "Your guest checked in at NYC at 9:00 AM.", "Site: NYC", "Checked in: Dec 10, 2026, 9:00 AM CST") || !has(got[1].text, "Your guest checked in at The Works at 9:00 AM.") {
+		t.Errorf("text of the emails after the removal: %+v, want the code NYC and 9:00 AM CST in the first, and The Works in the second", got)
 	}
 }
 
