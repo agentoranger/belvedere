@@ -686,6 +686,23 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 			t.Errorf("%s, the page shows a random delay beside the next update: %t, want %t", when, !delayed, delayed)
 		}
 	}
+	// A rejected form comes back as it was sent. The schedule stays as it is, and
+	// so does its next update.
+	refuses := func(when, next string, delayed bool) {
+		t.Helper()
+		for what, form := range map[string]url.Values{
+			"a form without a day":                              {"automatic": {"on"}, "hour": {"17"}, "delay": {"0"}},
+			"a form that turns updates off, with a wrong delay": {"hour": {"17"}, "delay": {"45"}, "day": {"mon"}},
+		} {
+			w := f.request("POST", "/admin/updates", session, form)
+			body := w.Body.String()
+			shows(when+", after "+what, next, delayed, body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(body, `<option value="17" selected>5:00 PM</option>`) || strings.Contains(body, `name="automatic" checked`) != form.Has("automatic") {
+				t.Errorf("%s, %s: status %d, want 400 and the form as it was sent", when, what, w.Code)
+			}
+		}
+	}
+	refuses("before the root job's first report", "Dec 11, 2026, 2:00:00 AM", true)
 	for when, c := range map[string]struct {
 		due     time.Time
 		next    string
@@ -697,6 +714,7 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 	} {
 		f.rootStatus(system.Status{Due: c.due})
 		shows(when, c.next, c.delayed, f.request("GET", "/admin/updates", session, nil).Body.String())
+		refuses(when, c.next, c.delayed)
 	}
 	f.rootStatus(system.Status{Due: f.now.Add(17 * time.Minute)})
 	w := f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})

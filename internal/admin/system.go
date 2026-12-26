@@ -556,7 +556,8 @@ func (h *Handler) updatesNow(r *http.Request) updatesPage {
 	return h.updatesData(r, state, state.Request.Updates)
 }
 
-// updatesData builds the page for the stored schedule or one a form sent.
+// updatesData builds the page. The form holds the stored schedule or the one
+// that a rejected form sent; the next run is the stored one's in either case.
 func (h *Handler) updatesData(r *http.Request, state system.State, updates system.Updates) updatesPage {
 	status := state.Status
 	// The schedule uses the container's time zone.
@@ -586,17 +587,18 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 		}
 		page.Delays = append(page.Delays, numberChoice{Value: minutes, Label: label, On: minutes == updates.Delay})
 	}
-	if updates.Delay > 0 {
-		page.Later = minutesWords(updates.Delay)
+	stored := state.Request.Updates
+	if stored.Delay > 0 {
+		page.Later = minutesWords(stored.Delay)
 	}
 	now, started := h.now().In(zone), status.Scheduled
 	if status.At.IsZero() {
-		started = updates.Unstarted(now)
+		started = stored.Unstarted(now)
 	}
-	if updates.Automatic && status.Due.After(now) {
+	if stored.Automatic && status.Due.After(now) {
 		// This run waits for its random delay, which this time has in it.
 		page.Next, page.Later = timeIn(h.viewer(r), status.Due), ""
-	} else if next, ok := updates.Next(now, started); ok {
+	} else if next, ok := stored.Next(now, started); ok {
 		page.Next = timeIn(h.viewer(r), next)
 	}
 	progress := h.system.Progress(state, h.now())
