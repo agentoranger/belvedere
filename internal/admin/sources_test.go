@@ -900,9 +900,16 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		}
 	}
 
-	// Disabled: no button, and a sync request sent anyway syncs nothing.
+	// Disabled: no button, and a sync request sent anyway syncs nothing, so the
+	// save itself clears the alert and the suggestions.
+	if err := f.store.SetSitePeople(t.Context(), "NYC", []store.Person{{Key: "grace@lab.test", Name: "Grace Hopper"}}); err != nil {
+		t.Fatal(err)
+	}
 	if w := f.request("POST", "/admin/sources", session, url.Values{}); w.Code != http.StatusOK || f.sources.Settings().LDAP.On {
 		t.Fatalf("disabling both sources: status %d, body %s, want 200 and Active Directory disabled", w.Code, w.Body)
+	}
+	if names, err := f.store.Suggestions(t.Context(), "NYC"); err != nil || len(names) != 0 || f.alerts.Raised(web.DirectoryFailed) {
+		t.Errorf("after both sources were disabled: suggestions for NYC %q, error %v, alerts %v; want no suggestions and no web.DirectoryFailed alert", names, err, f.alerts.List())
 	}
 	for _, path := range pages {
 		if page := f.request("GET", path, session, nil).Body.String(); strings.Contains(page, `value="sync"`) || strings.Contains(page, `id="sync"`) {
