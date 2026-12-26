@@ -198,6 +198,7 @@ func TestCheckInThatFailsMidwayLeavesNothing(t *testing.T) {
 			intact(t, f.Store, 2, "after the second check-in")
 		},
 		ways: []midway{
+			broken("SELECT id, body_sha256 FROM nda_version", 0),
 			broken("INSERT INTO visitor_detail", 0),
 			broken(headRead, 0),
 			broken("INSERT INTO event (", 0),

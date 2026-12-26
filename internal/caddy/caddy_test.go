@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -483,6 +484,11 @@ func TestNewerModulesAreNoticedWithoutTheirSource(t *testing.T) {
 	}
 }
 
+// full is the output on a full disk.
+type full struct{}
+
+func (full) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
 // The list says of each module what is newest, whether the next build takes
 // that, and which project the module proxy names. Caddy's own release is none
 // of its modules': whatever there is, it is no reason to build. The service's
@@ -506,6 +512,11 @@ example.com/young v1.1.0 v1.3.0 held - -
 	if listed, problem := k.ask("unchanged"); listed != list || problem != "" {
 		t.Errorf("the modules of Caddy are\n%s%s\nwant\n%s", listed, problem, list)
 	}
+	k.out = full{}
+	if _, problem := k.ask("unchanged"); problem != syscall.ENOSPC.Error() {
+		t.Errorf("a list that a full disk cut off: %q, want %q, not the answer that nothing is newer", problem, syscall.ENOSPC)
+	}
+	k.out = k.shown
 	p.number("example.com/plain", "v1.3.0", "", constant)
 	if listed, problem := k.ask("unchanged"); listed != strings.Replace(list, "plain v1.1.0 -", "plain v1.1.0 v1.3.0", 1) || problem == "" {
 		t.Errorf("with a newer release of one, they are\n%s%s", listed, problem)
