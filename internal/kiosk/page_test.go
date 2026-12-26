@@ -156,10 +156,10 @@ func TestKioskPage(t *testing.T) {
 }
 
 // A new agreement is published while the page is built, while the guest reads
-// it, and after a check-in whose answer the tablet did not get. A page shows
-// each text under its own number, and the visit keeps the version that its
-// check-in named first: otherwise the record would say that the guest accepted
-// a text they never saw.
+// it, and after a check-in whose answer the tablet did not get. A page names
+// each text by its own digest, and the visit keeps the text that its check-in
+// named first: otherwise the record would say that the guest accepted a text
+// they never saw.
 func TestVisitKeepsTheTextItsGuestAgreedTo(t *testing.T) {
 	t.Parallel()
 	f, faults := failing(t)

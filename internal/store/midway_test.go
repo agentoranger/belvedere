@@ -383,7 +383,9 @@ func TestCloseThatFailsMidwayClosesNothing(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, expected := f.Expect(ctx, Expected{Site: "NYC", Day: "2026-12-11", Name: "Katherine Johnson", Host: "Hal Host", Purpose: "Meeting", EnteredBy: "Hal Host"}, t0)
-				if err := errors.Join(expected,
+				// As a release before v0.17.0 did, the last one to use the table.
+				_, old := f.write.ExecContext(ctx, "INSERT INTO directory_person (site, name) VALUES ('NYC', 'Hal Host')")
+				if err := errors.Join(expected, old,
 					f.SetUserSites(ctx, host, []string{"NYC"}),
 					f.SetSitePeople(ctx, "NYC", byName("Hal Host")),
 					f.RevokeKiosk(ctx, f.kiosk.ID, t0),
@@ -395,7 +397,14 @@ func TestCloseThatFailsMidwayClosesNothing(t *testing.T) {
 			run: func(ctx context.Context, f fixture, _ string) error {
 				return f.RemoveSite(ctx, "NYC", t0)
 			},
-			done: closed,
+			done: func(t *testing.T, f fixture, arg string) {
+				closed(t, f, arg)
+				for _, table := range []string{"user_site", "expected_guest", "directory_person", "site_person"} {
+					if n := count(t, f.Store, "SELECT COUNT(*) FROM "+table+" WHERE site = 'NYC'"); n != 0 {
+						t.Errorf("rows of the removed site in %s: %d, want 0", table, n)
+					}
+				}
+			},
 			ways: []midway{
 				broken("DELETE FROM site_person WHERE site = ?", 0),
 				broken(due, 0),

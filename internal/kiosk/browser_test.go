@@ -873,6 +873,9 @@ func goneScene(t *testing.T) {
 	if notice := b.Text("#notice"); notice != "This name is no longer on the list. Please complete the form." {
 		t.Errorf("a tap on the name of an entry that is gone shows the notice %q, want \"This name is no longer on the list. Please complete the form.\"", notice)
 	}
+	if filled := b.Do(`['name', 'company', 'host', 'purpose'].map((n) => document.querySelector('#about form').elements[n].value).join('|')`); filled != "|||" {
+		t.Errorf("a tap on the name of an entry that is gone fills in the form with %v, want an empty form", filled)
+	}
 
 	entry := enter()
 	b.Click("#expected .names button")
@@ -995,7 +998,8 @@ func namesScene(t *testing.T) {
 }
 
 // The idle page stays as it is while nothing changes, and reloads when an
-// hour old, when its look changes, and when its kiosk is revoked.
+// hour old and when its look changes. The next request of a revoked kiosk's
+// page leads to the enrollment page.
 func reloadScene(t *testing.T) {
 	f := setup(t)
 	b := tablet(t, f, f.handler)

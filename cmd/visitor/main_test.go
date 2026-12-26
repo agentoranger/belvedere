@@ -257,7 +257,7 @@ func TestRun(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if code != 200 || status.Status != "degraded" || status.Version != "v1.2.3-abc1234" || status.NDA != "" || len(status.Alerts) != 1 || status.Alerts[0] != web.DefaultPassword {
-		t.Errorf("GET /healthz: status %d, body %+v; want 200, the status \"degraded\", the version v1.2.3-abc1234, NDA 0 and the default password alert as the only alert", code, status)
+		t.Errorf("GET /healthz: status %d, body %+v; want 200, the status \"degraded\", the version v1.2.3-abc1234, no NDA digest and the default password alert as the only alert", code, status)
 	}
 	signIn, err := client.PostForm("http://visitor/admin/login", url.Values{"name": {auth.DefaultUser}, "password": {auth.DefaultPassword}})
 	if err != nil {
@@ -1309,8 +1309,8 @@ func TestJobsCloseEachSiteAtItsOwnMidnight(t *testing.T) {
 // An expected guest's entry stays until its day is over at its own site. The
 // job runs every minute: one day too far, or by the day of another site, it
 // would delete the entries of guests who are still to come. They would not
-// find their names on the tablet, and the person picked for them would not be
-// told of their arrival.
+// find their names on the tablet, and a person picked among namesakes would
+// not be told of their arrival.
 func TestJobKeepsExpectedGuestsUntilTheirSitesDayIsOver(t *testing.T) {
 	t.Parallel()
 	s := newScheduled(t)

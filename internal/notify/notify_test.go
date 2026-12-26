@@ -3,7 +3,9 @@ package notify
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
+	"mime/quotedprintable"
 	"os"
 	"path/filepath"
 	"slices"
@@ -302,10 +304,16 @@ func TestNotificationsLeaveOutTheGuestsEmailPurposeAndAnswer(t *testing.T) {
 	}
 	f.deliver()
 
-	mails, feeds := 0, 0
+	feeds := 0
 	var texts []string
-	for _, m := range f.took(&mails) {
-		texts = append(texts, m.subject+"\n"+m.text)
+	for _, m := range f.server.Messages() {
+		// Both parts: only the HTML one has the line that a mail program
+		// shows beside the subject.
+		whole, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(m.Data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, string(whole))
 	}
 	for _, a := range f.notified(&feeds) {
 		text := a.Topic + "\n" + a.Preview

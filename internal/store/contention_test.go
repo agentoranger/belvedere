@@ -262,9 +262,9 @@ func staffClients(f scaledStore, n, rounds int, every time.Duration) []client {
 }
 
 // healthClients returns n tablets' polls of the health route: the NDA's
-// digest, then a rolled-back write transaction. Spread, the polls are evenly
-// over the interval (pages loaded at different moments); otherwise all poll
-// at once (pages loaded together).
+// digest, then a rolled-back write transaction. Spread, the polls are spaced
+// evenly over the interval (pages loaded at different moments); otherwise all
+// poll at once (pages loaded together).
 func healthClients(f scaledStore, n, rounds int, every time.Duration, spread bool) []client {
 	var clients []client
 	for i := range n {

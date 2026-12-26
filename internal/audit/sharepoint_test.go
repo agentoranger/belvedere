@@ -456,6 +456,27 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	}
 }
 
+// A visit that waits while an Administrator names another list is written to
+// that one: the visitor log was on when the guest checked in.
+func TestWaitingVisitIsWrittenToTheListNamedMeanwhile(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	other := &oidctest.SiteList{Name: "Visitors", Columns: f.list.Columns}
+	f.site.Lists = append(f.site.Lists, other)
+	f.checkIn(1, "Grace Hopper")
+	f.provider.Down = true
+	f.follow()
+	f.provider.Down = false
+	if err := f.audit.Save(t.Context(), Settings{SharePoint: SharePoint{On: true, Site: desk, List: other.Name}}); err != nil {
+		t.Fatal(err)
+	}
+	f.follow()
+	if items := f.provider.Items(f.site, other.Name); len(items) != 1 || items[0]["VisitorName"] != "Grace Hopper" {
+		t.Errorf("items in the list that was named while a visit waited: %+v, want one, of Grace Hopper", items)
+	}
+}
+
 // An outage longer than the retention period: the details of a waiting
 // visit are purged before SharePoint takes it, and its item has what the
 // record still holds. A visit that ended before the list was turned on is
