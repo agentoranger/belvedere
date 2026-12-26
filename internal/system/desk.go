@@ -81,11 +81,15 @@ func (d *Desk) stored() (Request, error) {
 type State struct {
 	Request Request
 	Status  Status
+	// Unread is true if Request holds the defaults for a request that cannot
+	// be read. The root job then does nothing that a request asks for.
+	Unread bool
 }
 
 // Look reads the request and the status.
 func (d *Desk) Look() State {
-	return State{Request: d.Request(), Status: d.Status()}
+	request, err := d.stored()
+	return State{Request: request, Status: d.Status(), Unread: err != nil}
 }
 
 // Waiting reports whether root has not yet answered the current request.

@@ -537,6 +537,7 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 		page.Delays = append(page.Delays, numberChoice{Value: minutes, Label: label, On: minutes == updates.Delay})
 	}
 	stored := state.Request.Updates
+	stored.Automatic = stored.Automatic && !state.Unread
 	if stored.Delay > 0 {
 		page.Later = minutesWords(stored.Delay)
 	}

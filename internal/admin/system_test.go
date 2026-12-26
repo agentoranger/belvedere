@@ -774,6 +774,29 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 	}
 }
 
+// While the request cannot be read, the root job starts no run by a schedule,
+// and the page says so and names no start, also for a run that was waiting. The
+// form shows the default schedule, which a save stores only in place of a
+// damaged request.
+func TestUpdatesPageNamesNoStartWhileTheRequestIsUnread(t *testing.T) {
+	t.Parallel()
+	for what, text := range map[string]string{"of a newer release": `{"version":99}`, "that is damaged": `{"version":1,`} {
+		f := setup(t)
+		session := f.signIn()
+		if err := os.WriteFile(filepath.Join(f.dir, system.Folder, system.RequestFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for wait, due := range map[string]time.Time{"no run waiting": {}, "a run waiting": f.now.Add(17 * time.Minute), "a run that should have started": f.now.Add(-time.Minute)} {
+			f.rootStatus(system.Status{Problem: "The settings cannot be read.", Due: due})
+			body := f.request("GET", "/admin/updates", session, nil).Body.String()
+			if !strings.Contains(body, "<dt>Next scheduled update</dt><dd>Not scheduled</dd>") || strings.Contains(body, "<dt>Random delay</dt>") ||
+				!strings.Contains(body, "The settings cannot be read.") || !strings.Contains(body, `name="automatic" checked`) {
+				t.Errorf("with a request %s and %s, the page names a start or a random delay, or lacks the problem or the default schedule in its form", what, wait)
+			}
+		}
+	}
+}
+
 // The components are what an Administrator holds against SECURITY.md: the two
 // programs, what they run on, and the modules that each was built from. What
 // there is to notice about one comes first, and is said in words.
