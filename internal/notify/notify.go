@@ -131,12 +131,14 @@ type way struct {
 	// Delivery state. misses counts consecutive failing per-minute runs
 	// only: a check-in or a save also starts a run, and two can fall within
 	// one timeout or throttling answer. missed: failed in this run; held:
-	// the gate was closed; works: what this run's walk reported; last: the
+	// the gate was closed; unsure: a message of this run was not confirmed,
+	// and none follows it; works: what this run's walk reported; last: the
 	// message last sent, until it is recorded as sent.
 	minute bool
 	misses int
 	missed bool
 	held   bool
+	unsure bool
 	works  bool
 	last   notice
 }
@@ -324,7 +326,7 @@ func (s *Service) sendDue(ctx context.Context, now time.Time, minute bool) error
 	failed := make([]error, len(s.ways))
 	var walks sync.WaitGroup
 	for i, w := range s.ways {
-		w.minute, w.missed, w.held, w.works = minute, false, false, false
+		w.minute, w.missed, w.held, w.unsure, w.works = minute, false, false, false, false
 		// The caller's guard does not reach this goroutine, where a panic
 		// would end the service, and again at every start.
 		walks.Go(func() {
@@ -501,8 +503,9 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		return true
 	}
 	// The message before this one was taken, and with it came the request to
-	// wait with the next.
-	if !w.gate.Open() {
+	// wait with the next. Or it was not confirmed: the next could cost as much
+	// time, while the other channel and every other job wait for this run.
+	if w.unsure || !w.gate.Open() {
 		return false
 	}
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
@@ -524,7 +527,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		return false
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.
-		w.last = n
+		w.last, w.unsure = n, true
 		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again",
 			append(about, slog.String(w.fault, err.Error()))...)
 		return true

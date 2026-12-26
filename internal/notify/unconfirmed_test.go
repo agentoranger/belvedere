@@ -70,6 +70,42 @@ func TestEmailAnsweredTooLateByMicrosoftIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// While a server takes emails and confirms none, each can cost its whole time
+// limit, and Teams and every other per-minute job wait for the run to end. So
+// one email goes in a run, each once and in order, the alert email last, and
+// nothing else is held back.
+func TestUnconfirmedEmailIsTheLastOfItsRun(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ada, feeds := f.ada(), 0
+	f.inTeams(true)
+	f.deliver()
+	seen := len(f.server.Messages())
+	f.server.Mute(true)
+	f.arrive("NYC", "Bob Two", ada.Name, "")
+	f.arrive("NYC", "Cy Three", ada.Name, "")
+	f.expect("Jane Doe", store.Person{Name: ada.Name, Mail: ada.Mail, Entra: ada.ID})
+	f.alerts.Set(web.BackupFailed, true)
+	for run, want := range []string{"Bob Two has arrived", "Cy Three has arrived", "Jane Doe is scheduled to visit you on Friday, December 11, 2026", "Belvedere: alert raised"} {
+		f.deliver()
+		if got := f.took(&seen); len(got) != 1 || got[0].subject != want {
+			t.Errorf("run %d while the server confirms no email: emails taken %+v, want only %q", run+1, got, want)
+		}
+		if run == 0 {
+			if told := f.notified(&feeds); len(told) != 3 {
+				t.Errorf("Teams notifications in the same run: %+v, want all three", told)
+			}
+		}
+	}
+	f.server.Mute(false)
+	f.arrive("NYC", "Dee Four", ada.Name, "")
+	f.arrive("NYC", "Eve Five", ada.Name, "")
+	f.deliver()
+	if got := f.took(&seen); len(got) != 2 || got[0].subject != "Dee Four has arrived" || got[1].subject != "Eve Five has arrived" {
+		t.Errorf("a run once the server confirms emails again: emails taken %+v, want both arrivals", got)
+	}
+}
+
 // Microsoft has the email and has not answered yet when the service stops. A
 // stop says nothing about the email, so it is sent after the restart: nobody
 // goes without it, and somebody may get it twice.
