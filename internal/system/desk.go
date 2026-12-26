@@ -227,11 +227,15 @@ func (d *Desk) Offer(bundle *certs.Bundle) error {
 	return err
 }
 
-// Pending returns the signing request that is waiting for the CA's
-// certificate, and its key.
+// Pending returns the signing request whose certificate is not in force yet,
+// and its key.
 func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.pending()
+}
+
+func (d *Desk) pending() (request []byte, key crypto.Signer, ok bool) {
 	request, err := d.read(pendingCSR)
 	if err != nil {
 		return nil, nil, false
@@ -244,8 +248,8 @@ func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
 	return request, key, err == nil
 }
 
-// SetPending stores a signing request and its key until the CA's
-// certificate arrives. The two are one change: of two requests made at
+// SetPending stores a signing request and its key until the certificate
+// issued for it is in force. The two are one change: of two requests made at
 // once, the key of one must not stay beside the other.
 func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 	text, err := certs.KeyPEM(key)
@@ -257,10 +261,33 @@ func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 	return errors.Join(d.write(pendingKey, text), d.write(pendingCSR, request))
 }
 
+// Settle deletes the signing request and its key once the certificate issued
+// for it is in force for good. A change that is refused or undone would
+// otherwise leave that certificate without its key.
+func (d *Desk) Settle() error {
+	d.mu.Lock() // no other change is requested meanwhile
+	defer d.mu.Unlock()
+	// The root job copies the served certificate before it writes its status,
+	// so the status is read first. A problem there may be an undo that is not
+	// finished yet.
+	state := d.Look()
+	open := state.Waiting() || state.Status.Web.Pending != nil || state.Status.Problem != ""
+	leaf, _ := d.Served()
+	_, key, ok := d.pending()
+	if !ok || leaf == nil || open || !certs.SamePublic(leaf.PublicKey, key.Public()) {
+		return nil
+	}
+	return d.dropPending()
+}
+
 // DropPending deletes the signing request and its key.
 func (d *Desk) DropPending() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.dropPending()
+}
+
+func (d *Desk) dropPending() error {
 	var errs []error
 	for _, name := range []string{pendingKey, pendingCSR} {
 		if err := d.root.Remove(filepath.Join(Folder, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {

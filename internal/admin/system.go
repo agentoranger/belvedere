@@ -298,10 +298,13 @@ type certificatePage struct {
 	// Covered reports whether it covers Here, the host of this request.
 	Covered bool
 	Here    string
-	// Pending is a signing request (CSR) that waits for the CA's response.
+	// Pending is a signing request (CSR) whose certificate is not in force
+	// yet.
 	Pending string
-	// Names prefills the two forms that create a certificate.
+	// Names prefills the two forms that create a certificate, and RSA is the
+	// choice of key in a signing request.
 	Names        string
+	RSA          bool
 	Organization string
 	Answer       answer
 	// ACME is the Let's Encrypt card.
@@ -323,10 +326,24 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 		info := certs.Describe(leaf, chain)
 		page.Served, page.validity, page.Covered = &info, h.validity(leaf), certs.Covers(leaf, page.Here)
 	}
+	if err := h.system.Settle(); err != nil {
+		web.Note(r.Context(), slog.String("error", err.Error()))
+	}
 	if request, _, ok := h.system.Pending(); ok {
 		page.Pending = string(request)
 	}
 	page.ACME = h.acmeCard(r, state, page.Served)
+	return page
+}
+
+// certificateSent is the page with a rejected form that creates a certificate
+// as it was sent.
+func (h *Handler) certificateSent(r *http.Request) content {
+	page := h.certificateData(r)
+	page.Names, page.RSA = r.PostFormValue("names"), r.PostFormValue("key") == certs.KeyRSA
+	if r.PostForm.Has("organization") {
+		page.Organization = r.PostFormValue("organization")
+	}
 	return page
 }
 
@@ -335,39 +352,38 @@ func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user s
 }
 
 // offer passes a checked certificate to the root job, with the checks'
-// notes in the response, and reports whether it succeeded.
-func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
+// notes in the response. The notice names the confirmation that every
+// certificate from another issuer needs, because the page cannot show it in a
+// browser that does not trust the new certificate.
+func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) {
 	if h.unsaved(w, r, user, h.system.Offer(bundle), func() content { return h.certificateData(r) }) {
-		return false
+		return
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	said := append([]string{what + " The web server restarts within one minute, or after a running update."}, notes...)
+	said := append([]string{what + " The web server restarts within one minute, or after a running update.",
+		"After the restart, open this page again from the menu. If it asks for a confirmation, select Confirm within " +
+			counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the previous certificate is restored."}, notes...)
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), strings.Join(said, "\n"))
-	return true
 }
 
 // uploadCertificate accepts PEM, DER or PKCS #12. The key is included,
 // except for a certificate issued for this installation's own CSR.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
-	what, paired := "Successfully imported the certificate.", false
+	what := "Successfully imported the certificate."
 	bundle, notes := h.importCertificate(w, r, user, func() content { return h.certificateData(r) }, func(files [][]byte, password string) (*certs.Bundle, []string, error) {
 		bundle, notes, err := certs.Parse(files, password, certs.Server, h.here())
 		if errors.Is(err, certs.ErrNoKey) {
 			// A certificate without a key is the response to the pending
 			// request.
 			if _, key, ok := h.system.Pending(); ok {
-				what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
+				what = "Successfully imported the certificate and paired it with the private key of the CSR."
 				return certs.Pair(files, key, h.here())
 			}
 		}
 		return bundle, notes, err
 	})
-	if bundle == nil || !h.offer(w, r, user, bundle, notes, what) || !paired {
-		return
-	}
-	// The request's key is deleted only now that the root job has a copy.
-	if err := h.system.DropPending(); err != nil {
-		web.Note(r.Context(), slog.String("error", err.Error()))
+	if bundle != nil {
+		h.offer(w, r, user, bundle, notes, what)
 	}
 }
 
@@ -377,7 +393,7 @@ func names(r *http.Request) []string {
 
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
-	if h.unsaved(w, r, user, err, func() content { return h.certificateData(r) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.certificateSent(r) }) {
 		return
 	}
 	h.offer(w, r, user, bundle, nil, "Successfully generated a self-signed certificate.")
@@ -394,7 +410,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}
-	if h.unsaved(w, r, user, err, func() content { return h.certificateData(r) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.certificateSent(r) }) {
 		return
 	}
 	changed(r, "certificate request")

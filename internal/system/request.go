@@ -381,8 +381,8 @@ const (
 	// root to install. Root deletes it after reading it, whether or not it
 	// was accepted.
 	Offered = "offer.pem"
-	// pendingKey and pendingCSR are a signing request that is waiting for
-	// the CA's certificate. They never leave the folder.
+	// pendingKey and pendingCSR are a signing request whose certificate is
+	// not in force yet. They never leave the folder.
 	pendingKey = "pending.key"
 	pendingCSR = "pending.csr"
 	// MaxFile is the maximum size of any of these files.

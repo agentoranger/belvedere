@@ -395,6 +395,42 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if _, _, ok := desk.Pending(); ok || desk.DropPending() != nil {
 		t.Error("after DropPending, Pending still returned a signing request, or a second DropPending returned an error")
 	}
+	// It is settled only once its certificate is in force for good. The
+	// certificate offered above has the request's key here.
+	if err := desk.SetPending(bundle.Key, csr); err != nil {
+		t.Fatal(err)
+	}
+	issued, _, _ := bundle.PEM()
+	other, err := certs.SelfSigned([]string{"other.example.com"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced, _, _ := other.PEM()
+	for _, step := range []struct {
+		when, status string
+		served       []byte
+		settled      bool
+	}{
+		{"nothing is served yet", "", nil, false},
+		{"root has not answered", `{"serial":0}`, issued, false},
+		{"the change waits for a confirmation", `{"serial":1,"web":{"pending":{"serial":1}}}`, issued, false},
+		{"the change could not be undone yet", `{"serial":1,"problem":"The previous settings are not restored yet."}`, issued, false},
+		{"another certificate is served", `{"serial":1}`, replaced, false},
+		{"its certificate is in force", `{"serial":1}`, issued, true},
+	} {
+		if step.served != nil {
+			if err := errors.Join(os.WriteFile(filepath.Join(answers, StatusFile), []byte(step.status), 0o644),
+				os.WriteFile(filepath.Join(answers, ServedFile), step.served, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := desk.Settle(); err != nil {
+			t.Errorf("Settle while %s: %v", step.when, err)
+		}
+		if _, _, waits := desk.Pending(); waits == step.settled {
+			t.Errorf("Settle while %s: the signing request still waits: %v, want %v", step.when, waits, !step.settled)
+		}
+	}
 	// A signing request that cannot be deleted is reported. Here the name of
 	// its key belongs to a folder that is not empty.
 	blocked := filepath.Join(folder, "data", Folder, pendingKey)

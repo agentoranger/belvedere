@@ -1,9 +1,15 @@
 {{define "content"}}
 <p class="lead">Configure the web server's TLS certificate.</p>
 {{template "answer" .Answer}}
+{{/* The card of the active certificate follows a change until it is confirmed
+or undone. The ACME client's card, and what its form shows, follow a request
+until the client has run; the form itself stays as it is while it is being
+filled in. An agreement that is shown stays too, or a tick on it would accept
+another one. */ -}}
+{{$follows := or .Answer.Waiting .ACME.State.Running}}
 
 <div class="board certificate">
-<section class="card served">
+<section class="card served" id="served"{{if .Answer.Pending}} data-live="2"{{end}}>
 <h2>Active Certificate</h2>
 {{with .Served}}
 {{if not $.Covered}}<p class="problem">Does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
@@ -25,7 +31,7 @@
 
 <div class="renewal">
 {{with .ACME}}{{if .Name}}
-<section class="card">
+<section class="card" id="renewal"{{if $follows}} data-live="2"{{end}}>
 <h2>Let's Encrypt</h2>
 <dl>
   <dt>Status</dt><dd>{{if .State.Running}}Running{{else if not .On}}Off{{else if .Paused}}Paused{{else}}On{{end}}</dd>
@@ -62,6 +68,7 @@
 <section class="card">
 <h2>Certificate Signing Request</h2>
 <p class="note">Import the certificate the CA issues for it.</p>
+<p class="note">The CSR stays here until that certificate is in force.</p>
 <textarea id="request" class="pem" rows="7" readonly spellcheck="false" aria-label="CSR">{{.}}</textarea>
 <div class="actions">
   <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
@@ -88,37 +95,43 @@ stay in the page, so a choice needs no script. */}}
 {{with .ACME}}
 <div class="source acme">
 <p class="note">Issues and renews a publicly trusted certificate for one hostname.</p>
+<div class="slot">
 {{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
 {{with .Record}}<p class="note">Publish this DNS record: <code id="record">{{.}}</code> {{template "copy" "record"}}</p>{{end}}
-<form method="post" action="/admin/certificate/acme" class="split">
+</div>
+<form method="post" action="/admin/certificate/acme" class="split" data-guard>
   <div class="stack">
-    <label>Hostname <input name="name" value="{{.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
-    <label>Contact email (optional) <input type="email" name="contact" value="{{.Contact}}" maxlength="254" autocomplete="off"></label>
-    <div class="stack provider">
+    <label>Hostname <input name="name" value="{{.Form.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
+    <label>Contact email (optional) <input type="email" name="contact" value="{{.Form.Contact}}" maxlength="254" autocomplete="off"></label>
+    <div class="stack provider" id="provider"{{if and $follows (not .State.Providers)}} data-live="2"{{end}}>
       <label>DNS provider <select name="provider"{{if not .State.Providers}} aria-describedby="provider-hint"{{end}}>{{range .Providers}}<option{{if eq . $.ACME.Code}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-      {{if not .State.Providers}}<p class="note" id="provider-hint">Every provider of the ACME client is listed once a hostname is saved.</p>{{end}}
+      {{if not .State.Providers}}<p class="note" id="provider-hint">All providers are listed once a hostname is saved.</p>{{end}}
     </div>
     <fieldset>
       <legend>Private Key</legend>
-      <label class="choice"><input type="radio" name="key" value="" {{if not .Key}}checked{{end}}> ECDSA P-256 (recommended)</label>
-      <label class="choice"><input type="radio" name="key" value="rsa" {{if .Key}}checked{{end}}> RSA 3072</label>
+      <label class="choice"><input type="radio" name="key" value="" {{if not .Form.Key}}checked{{end}}> ECDSA P-256 (recommended)</label>
+      <label class="choice"><input type="radio" name="key" value="rsa" {{if .Form.Key}}checked{{end}}> RSA 3072</label>
     </fieldset>
   </div>
   <div class="stack">
     <fieldset>
       <legend>Validation</legend>
-      <label class="choice"><input type="radio" name="method" value="" {{if not .Method}}checked{{end}}> DNS (DNS-01) <small>Through a DNS provider. No inbound port.</small></label>
-      <label class="choice"><input type="radio" name="method" value="http" {{if eq .Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Port 80 reachable from the internet.</small></label>
-      <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>A draft that Let's Encrypt does not offer yet.</small></label>
+      <label class="choice"><input type="radio" name="method" value="" {{if not .Form.Method}}checked{{end}}> DNS (DNS-01) <small>Through a DNS provider. No inbound port.</small></label>
+      <label class="choice"><input type="radio" name="method" value="http" {{if eq .Form.Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Port 80 reachable from the internet.</small></label>
+      <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Form.Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>A draft that Let's Encrypt does not offer yet.</small></label>
     </fieldset>
+    <div class="slot" id="tested"{{if $follows}} data-live="2"{{end}}>
     {{with .Tested}}<div>
       <p class="note">Last test, {{.When}}</p>
       <ol class="steps">{{range .Steps}}{{if .Problem}}<li class="fail">{{icon "deny"}}<span>{{.Name}}: {{.Problem}}</span></li>{{else}}<li class="pass">{{icon "complete"}}<span>{{.Name}}: passed</span></li>{{end}}{{end}}</ol>
     </div>{{end}}
+    </div>
   </div>
   <div class="span stack">
+    <div class="slot" id="agreement"{{if and $follows (not .State.Terms)}} data-live="2"{{end}}>
     {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
     {{else}}<p class="note">The CA's subscriber agreement is shown here after the first test.</p>{{end}}
+    </div>
     <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
     <div class="actions">
       <button class="primary" name="do" value="test">{{icon "verified"}}<span>Save and test</span></button>
@@ -130,7 +143,9 @@ stay in the page, so a choice needs no script. */}}
 {{end}}
 
 <div class="source import">
+{{if .Pending}}<p class="note">For the pending CSR, leave out the private key: it is on the server.</p>{{end}}
 {{template "import" "/admin/certificate"}}
+{{template "confirms"}}
 </div>
 
 <div class="source request">
@@ -139,15 +154,15 @@ stay in the page, so a choice needs no script. */}}
 {{else}}
 <p class="note">Generates a private key and a CSR to submit to the CA.</p>
 <p class="note">The private key stays on the server.</p>
-<form method="post" action="/admin/certificate/request" class="split">
+<form method="post" action="/admin/certificate/request" class="split" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="stack">
     <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
     <fieldset>
       <legend>Private Key</legend>
-      <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 (recommended)</label>
-      <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For CAs that do not issue ECDSA certificates.</small></label>
+      <label class="choice"><input type="radio" name="key" value="ecdsa"{{if not .RSA}} checked{{end}}> ECDSA P-256 (recommended)</label>
+      <label class="choice"><input type="radio" name="key" value="rsa"{{if .RSA}} checked{{end}}> RSA 3072 <small>For CAs that do not issue ECDSA certificates.</small></label>
     </fieldset>
   </div>
   <div class="span actions"><button class="primary">{{icon "key"}}<span>Generate CSR</span></button></div>
@@ -157,12 +172,19 @@ stay in the page, so a choice needs no script. */}}
 
 <div class="source self">
 <p class="note">Valid for two years, with a browser warning until it is trusted.</p>
-<form method="post" action="/admin/certificate/self" class="split">
+<form method="post" action="/admin/certificate/self" class="split" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="span actions"><button class="primary">{{icon "lock"}}<span>Generate and install</span></button></div>
 </form>
+{{template "confirms"}}
 </div>
 </section>
 </div>
 {{end}}
+{{/* A browser that does not trust the new certificate shows what the page asks
+only once the page is opened again. A reload could send a form again. Where it
+has seen a trusted one, Strict-Transport-Security lets nobody past the new one
+(RFC 6797, 8.4 and 12.1), and the change is best left to be undone. */}}
+{{define "confirms"}}<p class="note">After the web server restarts, open this page again from the menu: if it asks for a confirmation, select Confirm within 3 minutes.</p>
+<p class="note">A kiosk or browser that has opened this hostname with a trusted certificate refuses an untrusted one.</p>{{end}}

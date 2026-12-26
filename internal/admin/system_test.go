@@ -46,10 +46,16 @@ func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 		f.t.Fatal(err)
 	}
 	if served != nil {
-		certificate, _, _ := served.PEM()
-		if err := os.WriteFile(filepath.Join(f.answers, system.ServedFile), certificate, 0o644); err != nil {
-			f.t.Fatal(err)
-		}
+		f.rootServes(served)
+	}
+}
+
+// rootServes writes the certificate as the one the web server serves.
+func (f *fixture) rootServes(served *certs.Bundle) {
+	f.t.Helper()
+	certificate, _, _ := served.PEM()
+	if err := os.WriteFile(filepath.Join(f.answers, system.ServedFile), certificate, 0o644); err != nil {
+		f.t.Fatal(err)
 	}
 }
 
@@ -266,6 +272,8 @@ func TestCertificatePage(t *testing.T) {
 	// With none saved, both start with the page's own hostname.
 	if body := f.request("GET", certificatePath, session, nil).Body.String(); strings.Count(body, `autocomplete="off">visitor.example.com</textarea>`) != 2 {
 		t.Errorf("the forms for a CSR and for a self-signed certificate do not both start with the hostname visitor.example.com: %s", body)
+	} else if limit := counted(int(system.ConfirmWithin/time.Minute), "minute"); strings.Count(body, "open this page again from the menu: if it asks for a confirmation, select Confirm within "+limit+".</p>") != 2 {
+		t.Errorf("an import and a self-signed certificate do not both say that they may have to be confirmed within %s: %s", limit, body)
 	}
 	// The certificate being served, as copied by the root job.
 	served, err := certs.SelfSigned([]string{"old.example.com"}, f.now.AddDate(0, 0, -700))
@@ -354,8 +362,8 @@ func TestCertificatePage(t *testing.T) {
 	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully generated a self-signed certificate.`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
 		t.Errorf("generating a self-signed certificate: status %d, want 200 with \"Successfully generated a self-signed certificate.\" and a certificate with its key that covers 192.0.2.5", w.Code)
 	}
-	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest {
-		t.Errorf("generating a self-signed certificate for an invalid name: status %d, want 400", w.Code)
+	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `autocomplete="off">not a name!</textarea>`) {
+		t.Errorf("generating a self-signed certificate for an invalid name: status %d, want 400 and the form as it was sent", w.Code)
 	}
 
 	// A CSR: the key stays on the server, the page shows and offers the CSR,
@@ -364,9 +372,19 @@ func TestCertificatePage(t *testing.T) {
 	if w := f.request("GET", "/admin/certificate/request.csr", session, nil); w.Code != http.StatusNotFound {
 		t.Errorf("GET /admin/certificate/request.csr with no pending CSR: status %d, want 404", w.Code)
 	}
+	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"not a name!"}, "organization": {"Example Aerospace"}, "key": {"rsa"}})
+	for _, want := range []string{`autocomplete="off">not a name!</textarea>`, `name="organization" value="Example Aerospace"`, `name="key" value="rsa" checked> RSA 3072 <small>`} {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("creating a CSR for an invalid name: status %d, want 400 and the form as it was sent, with %s", w.Code, want)
+		}
+	}
+	const without = "leave out the private key: it is on the server."
+	if strings.Contains(w.Body.String(), without) {
+		t.Error("with no pending CSR, the import form says to leave out the private key")
+	}
 	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "organization": {"Example Aerospace"}, "key": {"ecdsa"}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "-----BEGIN CERTIFICATE REQUEST-----") || strings.Contains(w.Body.String(), "PRIVATE KEY") {
-		t.Fatalf("creating a CSR: status %d, want 200 with the CSR and no private key on the page", w.Code)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "-----BEGIN CERTIFICATE REQUEST-----") || strings.Contains(w.Body.String(), "PRIVATE KEY") || !strings.Contains(w.Body.String(), without) {
+		t.Fatalf("creating a CSR: status %d, want 200 with the CSR, no private key on the page, and the note to import without it", w.Code)
 	}
 	w = f.request("GET", "/admin/certificate/request.csr", session, nil)
 	block, _ := pem.Decode(w.Body.Bytes())
@@ -404,8 +422,25 @@ func TestCertificatePage(t *testing.T) {
 	if w.Code != http.StatusOK || got == nil || !got.Equal(answer) || !withKey || !strings.Contains(w.Body.String(), "paired it with the private key of the CSR") {
 		t.Fatalf("uploading the certificate issued for the CSR: status %d, want 200 with \"paired it with the private key of the CSR\" and the certificate with its key offered to the root job; body %s", w.Code, w.Body)
 	}
+	if !strings.Contains(w.Body.String(), "select Confirm within 3 minutes, or the previous certificate is restored.") ||
+		!strings.Contains(w.Body.String(), "The CSR stays here until that certificate is in force.") {
+		t.Errorf("the answer to an import does not say that it may have to be confirmed, or why the CSR is still shown: %s", w.Body)
+	}
+	// Until the certificate is in force for good the CSR and its key stay, so
+	// that it can be imported again after a change that was undone.
+	f.rootAnswers("Failed to keep the change: no browser confirmed it within 3 minutes.", served)
+	if body := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
+		t.Error("after a change that was undone, the page no longer shows the CSR")
+	}
+	if w := f.sendFiles(session, "", chainPEM(authority, answer)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "paired it with the private key of the CSR") {
+		t.Errorf("uploading the issued certificate again after a change that was undone: status %d, want 200 with \"paired it with the private key of the CSR\"", w.Code)
+	}
+	f.rootAnswers("", &certs.Bundle{Leaf: answer, Chain: []*x509.Certificate{authority}, Key: key})
+	if body := f.request("GET", certificatePath, session, nil).Body.String(); strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
+		t.Error("the page still shows the CSR whose certificate is in force")
+	}
 	if _, _, waiting := f.system.Pending(); waiting {
-		t.Error("the CSR is still pending after its certificate was uploaded")
+		t.Error("the CSR is still pending after its certificate is in force")
 	}
 	// A pending CSR can be removed.
 	f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "key": {"rsa"}})
@@ -1143,7 +1178,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "Not configured. As root, write /etc/visitor/acme/dnsupdate.env"}})
 	if body := page(); !strings.Contains(body, "Not configured. As root, write /etc/visitor/acme/dnsupdate.env") || !strings.Contains(body, "<dt>Method</dt><dd>Manual</dd>") ||
 		strings.Contains(body, `value="renew"`) || strings.Count(body, `class="problem"`) != 1 ||
-		!strings.Contains(body, "<option selected>dnsupdate</option>") || !strings.Contains(body, "Every provider of the ACME client is listed") {
+		!strings.Contains(body, "<option selected>dnsupdate</option>") || !strings.Contains(body, "All providers are listed") {
 		// The one problem is the layout's empty notice: an unused feature
 		// is no problem.
 		t.Error("an unconfigured kiosk's card")
@@ -1152,6 +1187,14 @@ func TestLetsEncryptCard(t *testing.T) {
 		form := url.Values{"do": {"test"}, "name": {"kiosk.example.com"}, "method": {value[0]}, "provider": {value[1]}}
 		if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the method %q and provider %q: %d, want 400 with %q", value[0], value[1], w.Code, want)
+		}
+	}
+	// A rejected form comes back as it was sent, and the page does not show
+	// its hostname as one in use.
+	w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"test"}, "name": {"kiosk.local"}, "contact": {"it@example.com"}, "key": {"rsa"}, "method": {"http"}, "provider": {"route53"}})
+	for _, want := range []string{`name="name" value="kiosk.local"`, `name="contact" value="it@example.com"`, `name="key" value="rsa" checked`, `name="method" value="http" checked`, "<option selected>route53</option>", "<dt>Method</dt><dd>Manual</dd>"} {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("a rejected form: status %d, want 400 and %s", w.Code, want)
 		}
 	}
 	terms := "https://ca.example.net/terms.pdf"
@@ -1195,7 +1238,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			t.Errorf("the card lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "Every provider of the ACME client is listed") {
+	if strings.Contains(body, "All providers are listed") {
 		t.Error("the card says the providers are not known yet")
 	}
 	// The served certificate is the self-signed one: Let's Encrypt installed
@@ -1228,6 +1271,16 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	if strings.Contains(body, "<dt>Renew by</dt>") {
 		t.Error("the card of a certificate that Let's Encrypt renews gives a date to renew it by hand")
+	}
+	// The page follows a run to its result, also after the root job answered
+	// the request that started it.
+	const follows = `id="renewal" data-live="2">`
+	if strings.Contains(body, follows) {
+		t.Error("the page is refreshed although the ACME client does not run")
+	}
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: true}})
+	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>Running</dd>") {
+		t.Errorf("while the ACME client runs, the page is not refreshed, or does not say so: %s", body)
 	}
 	for do, check := range map[string]func(system.ACME) bool{
 		"renew":  func(a system.ACME) bool { return a.Renew == f.system.Request().Serial && a.On },

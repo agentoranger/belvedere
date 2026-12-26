@@ -695,16 +695,25 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		if (out.top < 0 || out.bottom > innerHeight) found.push('Sign out is outside the window, at ' + Math.round(out.bottom) + ' of ' + innerHeight + ' pixels');
 		return found.join('; ');
 	})()`
-	fits := func(path string) {
+	// fits measures the page, and again with each of the sources selected.
+	fits := func(path string, sources ...string) {
 		t.Helper()
 		resize(1366, 768)
 		b.Open(server.URL + path)
 		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)
-		if found := b.Do(defects); found != "" {
-			t.Errorf("%s at 1366 by 768 pixels: %v", path, found)
+		measure := func(what string) {
+			t.Helper()
+			if found := b.Do(defects); found != "" {
+				t.Errorf("%s at 1366 by 768 pixels: %v", what, found)
+			}
+			if found := b.Do(covered); found != "" {
+				t.Errorf("%s at 1366 by 768 pixels: behind a bar with the focus: %v", what, found)
+			}
 		}
-		if found := b.Do(covered); found != "" {
-			t.Errorf("%s at 1366 by 768 pixels: behind a bar with the focus: %v", path, found)
+		measure(path)
+		for _, source := range sources {
+			b.Click(`input[name=source][value=` + source + `]`)
+			measure(path + " with the source " + source)
 		}
 		// On a phone, both bars have more lines.
 		resize(390, 844)
@@ -720,9 +729,9 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web, Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)},
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: "v2.11.9-go1.27.5+v4_7b9623a3", Module: "v1.26.0-cd900eea",
 			Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
-	for _, page := range []string{"certificate", "updates", "web"} {
-		fits("/admin/" + page)
-	}
+	fits("/admin/certificate", "acme", "request", "self")
+	fits("/admin/updates")
+	fits("/admin/web")
 	// In a window as low as at 400 percent zoom, the box and the Save bar
 	// would leave no room for the page, so the box scrolls away with it.
 	resize(341, 192)
@@ -973,6 +982,91 @@ func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
 	status("Failed to keep the change.", nil)
 	b.Wait("the end of the change on the Updates page, beside the schedule that is not saved", `!document.querySelector('form.notice, [data-live]') &&
 		document.querySelector('#answer').textContent.includes('Failed to keep the change.') && document.querySelector('select[name=delay]').value === '0'`, patience)
+}
+
+// The Let's Encrypt form while the ACME client runs its first test. What is
+// typed meanwhile stays, also when somebody else saves the form, and the DNS
+// providers, the result, the agreement and what the client lacks appear
+// around it. Another change is shown as soon as it is made, not only after
+// the test. A refused form beside it keeps what was typed as well.
+func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+	open := func() {
+		t.Helper()
+		b.Open(server.URL + "/admin/certificate")
+		b.Wait("the TLS Certificate page, waiting for the root job", loaded+` && !!document.querySelector('#answer[data-live]')`, patience)
+		b.Do(typed("input[name=contact]", "new@example.com") + `; window.kept = true`)
+	}
+	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, f.now)
+	if err = errors.Join(err, f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "old@example.com"}), f.system.TestACME()); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	providers := []string{"cloudflare", "route53"}
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}})
+	b.Wait("the ACME client to run, and its providers", `document.querySelector('#renewal dd').textContent === 'Running' && !document.querySelector('#answer[data-live]') &&
+		[...document.querySelectorAll('select[name=provider] option')].map((option) => option.value).includes('route53')`, patience)
+
+	if err := f.system.SaveWeb(system.Defaults().Web); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	f.rootServes(served)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}})
+	b.Wait("the certificate that is active now, while the ACME client runs", `!!document.querySelector('#renewal[data-live]') && document.querySelector('.served').textContent.includes('Self-signed')`, patience)
+
+	if err := f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "other@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "The credentials are missing.", Terms: "https://ca.example.net/terms.pdf", Providers: providers,
+		Tested: &system.ACMERun{At: f.now, Steps: []system.Step{{Name: "Order", Problem: "refused"}}}}})
+	b.Wait("the result of the test", `!document.querySelector('[data-live]') && window.kept === true && document.querySelector('.acme').textContent.includes('The credentials are missing.') &&
+		document.querySelector('.acme form .steps')?.textContent === 'Order: refused' && !!document.querySelector('.acme form input[name=terms]')`, patience)
+	if contact, asks := b.Do(`document.querySelector('input[name=contact]').value`), b.Do(asksFirst); contact != "new@example.com" || asks != true {
+		t.Errorf("the contact address typed during the test is now %q, asked about before the page is left: %v; want new@example.com and true", contact, asks)
+	}
+
+	// An agreement that is shown is not exchanged under the reader's tick.
+	if err := f.system.TestACME(); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	b.Click("input[name=terms]")
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: "https://ca.example.net/terms-2.pdf", Providers: providers}})
+	b.Wait("the result of the next test", `!document.querySelector('[data-live]') && window.kept === true`, patience)
+	if ticked := b.Do(`document.querySelector('input[name=terms]:checked')?.value`); ticked != "https://ca.example.net/terms.pdf" {
+		t.Errorf("the agreement ticked before the CA named a newer one is now %v, want the one that was shown", ticked)
+	}
+
+	// A change that waits for its confirmation is followed to its end, also
+	// while the ACME client runs.
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}, Web: system.WebState{Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
+	b.Open(server.URL + "/admin/certificate")
+	b.Wait("the box that asks for the confirmation, while the ACME client runs", loaded+` && !!document.querySelector('form.notice') && !!document.querySelector('#renewal[data-live]')`, patience)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}, Problem: "Failed to keep the change."})
+	b.Wait("the end of the change, while the ACME client still runs", `!document.querySelector('form.notice') && !!document.querySelector('#renewal[data-live]') &&
+		document.querySelector('#answer').textContent.includes('Failed to keep the change.')`, patience)
+
+	for _, way := range []string{".request", ".self"} {
+		f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}})
+		b.Open(server.URL + "/admin/certificate")
+		b.Wait("the TLS Certificate page, while the ACME client runs", loaded+` && !!document.querySelector('#renewal[data-live]')`, patience)
+		b.Do(typed(way+" textarea", "refused_name"))
+		b.Click(way + " form button")
+		b.Wait("the refusal", `document.querySelector('.problem[role]').textContent.includes('refused_name')`, patience)
+		f.rootStatus(system.Status{ACME: system.ACMEState{Providers: providers}})
+		b.Wait("the end of the run", `!document.querySelector('[data-live]')`, patience)
+		if names, asks := b.Do(`document.querySelector('`+way+` textarea').value`), b.Do(asksFirst); names != "refused_name" || asks != true {
+			t.Errorf("after the run, the refused form %s holds %q, asked about before the page is left: %v; want refused_name and true", way, names, asks)
+		}
+	}
 }
 
 // The TLS Certificate page puts the active certificate beside its renewal in

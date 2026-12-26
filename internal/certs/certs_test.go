@@ -559,7 +559,7 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if leaf := proof.Leaf; !selfSigned(leaf) || leaf.IsCA || leaf.Subject.CommonName != brand.Name || len(leaf.DNSNames) != 0 ||
-		keyWords(leaf.PublicKey) != "RSA (3072 bits)" || leaf.NotAfter.Sub(now) < 700*24*time.Hour || !samePublic(leaf.PublicKey, proof.Key.Public()) {
+		keyWords(leaf.PublicKey) != "RSA (3072 bits)" || leaf.NotAfter.Sub(now) < 700*24*time.Hour || !SamePublic(leaf.PublicKey, proof.Key.Public()) {
 		t.Errorf("credential certificate: %+v; want a self-signed certificate that is not a CA, names the application and no host, has a 3072-bit RSA key that matches the bundle's key and is valid for at least 700 days", Describe(leaf, nil))
 	}
 

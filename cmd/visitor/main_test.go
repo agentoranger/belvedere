@@ -23,6 +23,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/admin"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/logfile"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
@@ -1028,6 +1029,7 @@ type scheduled struct {
 	live    *settings.Live
 	alerts  *web.Alerts
 	backups *backup.Service
+	desk    *system.Desk
 	logs    *safeBuilder
 	jobs    []sched.Job
 	// snapshot and directory are the errors the next backup and directory
@@ -1072,8 +1074,7 @@ func newScheduled(t *testing.T) *scheduled {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desk, err := system.Open(root, s.answers)
-	if err != nil {
+	if s.desk, err = system.Open(root, s.answers); err != nil {
 		t.Fatal(err)
 	}
 	registration, err := m365.Open(m365.Options{Root: root})
@@ -1085,7 +1086,7 @@ func newScheduled(t *testing.T) *scheduled {
 		return s.found, s.directory
 	}
 	// No test here runs the notify and audit services' jobs, so they are nil.
-	s.jobs = jobs(slog.New(slog.NewJSONHandler(s.logs, nil)), s.live, s.db, s.backups, s.alerts, desk, registration, read, nil, nil)
+	s.jobs = jobs(slog.New(slog.NewJSONHandler(s.logs, nil)), s.live, s.db, s.backups, s.alerts, s.desk, registration, read, nil, nil)
 	return s
 }
 
@@ -1268,6 +1269,21 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 			t.Errorf("the job %q with the status %s: error %v, the alerts %v; want %s raised: %v, %s raised: %v, and %s raised: %v",
 				report, test.text, err, s.alerts.List(), web.CertificateExpiring, test.expiring, web.TLSFailed, test.failing, web.ACMEFailed, test.acme)
 		}
+	}
+	// The same job deletes a signing request whose certificate is in force.
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, _, _ := bundle.PEM()
+	if err := errors.Join(s.desk.SetPending(bundle.Key, []byte("a signing request")), os.WriteFile(filepath.Join(s.answers, system.ServedFile), issued, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.run(report, now); err != nil {
+		t.Errorf("the job %q with a signing request whose certificate is served: %v", report, err)
+	}
+	if _, _, waits := s.desk.Pending(); waits {
+		t.Errorf("the job %q left the key of a signing request although its certificate is in force", report)
 	}
 
 	// A failed backup is tried again after an hour.

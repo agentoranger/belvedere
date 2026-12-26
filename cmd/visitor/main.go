@@ -576,7 +576,7 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			alerts.Set(web.ACMEFailed, status.ACME.Failed(now))
 			alerts.Set(web.CertificateExpiring, report.Expiring)
 			alerts.Set(web.TLSFailed, report.Verified != nil && report.Verified.Problem != "")
-			return nil
+			return desk.Settle()
 		}},
 		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {
 			return db.ExpireSafetyCopies(now)

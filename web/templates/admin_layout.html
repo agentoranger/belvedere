@@ -80,7 +80,7 @@ and a form that is being filled in stays. */}}
 {{/* The form that imports a certificate. Its data is the path it is sent to. */}}
 {{define "import"}}<p class="note">Select the certificate, its private key, and any intermediate certificates together: PEM, DER, or PKCS #12 (PFX).</p>
 <form method="post" action="{{.}}" enctype="multipart/form-data" class="split">
-  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
+  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.txt"></label>
   <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
   <div class="span actions"><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></div>
 </form>{{end}}

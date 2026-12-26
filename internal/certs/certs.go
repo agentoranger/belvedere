@@ -169,7 +169,7 @@ func assemble(all found, purpose Purpose, now time.Time) (*Bundle, []string, err
 	b := &Bundle{}
 	for _, key := range all.keys {
 		for _, cert := range all.certs {
-			if !samePublic(cert.PublicKey, key.Public()) {
+			if !SamePublic(cert.PublicKey, key.Public()) {
 				continue
 			}
 			if b.Leaf != nil && !b.Leaf.Equal(cert) {
@@ -506,7 +506,8 @@ func bareBase64(text []byte) ([]byte, bool) {
 	return raw, err == nil && len(raw) > 0
 }
 
-func samePublic(a, b crypto.PublicKey) bool {
+// SamePublic reports whether two public keys are the same key.
+func SamePublic(a, b crypto.PublicKey) bool {
 	type equaler interface{ Equal(crypto.PublicKey) bool }
 	key, ok := a.(equaler)
 	return ok && key.Equal(b)
