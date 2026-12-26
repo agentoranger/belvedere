@@ -227,7 +227,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if r.PostFormValue("preview") != "" {
 		page := h.webData(r, state, clean)
 		page.Preview = &next
-		h.render(w, r, user, page)
+		h.reply(w, r, user, http.StatusOK, page, "Successfully generated a preview without saving the settings. The preview is at the end of this page.")
 		return
 	}
 	// The list is accepted only from a browser that opened this page under

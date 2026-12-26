@@ -1008,7 +1008,7 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 	off := system.Defaults().Web
 	required := off
 	required.FIPS, required.Groups = system.FIPSRequired, []string{"secp256r1", "secp384r1"}
-	const support = "<dt>FIPS 140-3 support</dt><dd>Go Cryptographic Module v1.26.0-cd900eea (CMVP #5581)</dd>"
+	const support = "<dt>FIPS 140-3 module</dt><dd>v1.26.0-cd900eea (CMVP #5581)</dd>"
 	const verified, unverified = "<dt>Approved mode</dt><dd>Verified</dd>", "<dt>Approved mode</dt><dd>Not verified</dd>"
 	const stays = "FIPS 140-3 mode stays on."
 	for _, c := range []struct {
@@ -1059,7 +1059,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 with ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span>`,
 		`name="group" value="x25519" checked data-off="[name=pqc][value=require]"> X25519 (Curve25519) <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span><span class="refused fips">`,
 		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
-		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 support</dt><dd>Unavailable</dd>",
+		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 module</dt><dd>Unavailable</dd>",
 		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
 		"<dt>Web server</dt><dd>Caddy v2.11.9</dd>", "<dt>Go version</dt><dd>go1.27.4</dd>",
 		"<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
@@ -1095,8 +1095,9 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/web", session, with(url.Values{"preview": {"1"}, "http": {"off"}, "http3": {"on"}}))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Listening ports</dt><dd>443/tcp, 443/udp</dd>") || f.system.Request().Serial != 0 {
-		t.Errorf("a preview: status %d, want 200, the ports of the previewed choices and nothing saved: %s", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Listening ports</dt><dd>443/tcp, 443/udp</dd>") || f.system.Request().Serial != 0 ||
+		!strings.Contains(w.Body.String(), `role="status">Successfully generated a preview without saving the settings.`) {
+		t.Errorf("a preview: status %d, want 200, its notice, the ports of the previewed choices and nothing saved: %s", w.Code, w.Body)
 	}
 
 	w = f.request("POST", "/admin/web", session, with(url.Values{"group": {"x25519mlkem768"}, "pqc": {"require"}, "header_timeout": {"10"}}))

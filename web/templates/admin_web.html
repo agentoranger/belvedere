@@ -16,7 +16,7 @@
     <dt>Result</dt><dd>{{with .Problem}}<span class="fail">{{icon "deny"}}Failed</span>: {{.}}{{else}}<span class="pass">{{icon "complete"}}Passed</span> &middot; {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
     {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
     {{with .Caps.Go}}<dt>Go version</dt><dd>{{.}}</dd>{{end}}
-    <dt>FIPS 140-3 support</dt><dd>{{if .Unavailable}}Unavailable{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
+    <dt>FIPS 140-3 module</dt><dd>{{if .Unavailable}}Unavailable{{else}}{{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
     {{with .InForce}}{{if .FIPS}}<dt>Approved mode</dt><dd>{{with $.Verified}}{{if .Problem}}Not verified{{else}}Verified{{end}}{{else}}Not verified{{end}}</dd>{{end}}{{end}}
     <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
     {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}

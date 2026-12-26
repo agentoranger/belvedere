@@ -582,14 +582,22 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		}
 		return found.join('; ');
 	})()`
-	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database log account") {
-		path := "/admin/" + strings.TrimSuffix(page, "home")
+	fits := func(path string) {
+		t.Helper()
 		b.Open(server.URL + path)
 		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)
 		if found := b.Do(defects); found != "" {
 			t.Errorf("%s at 1366 by 768 pixels: %v", path, found)
 		}
 	}
+	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database log account") {
+		fits("/admin/" + strings.TrimSuffix(page, "home"))
+	}
+	// The kiosk's own build has a validated module, which the page names.
+	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web,
+		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: "v2.11.9-go1.27.5+v4_7b9623a3", Module: "v1.26.0-cd900eea",
+			Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
+	fits("/admin/web")
 }
 
 // The Web Server page's cards take three columns in a wide window and two in
