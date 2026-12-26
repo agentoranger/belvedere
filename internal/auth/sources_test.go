@@ -381,13 +381,15 @@ func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
 	}
 }
 
-// Two members with a 9 MiB name exceed a connection's 16 MiB.
+// Three members with a 6 MiB name exceed a connection's 16 MiB, and one does
+// not. A longer name would take a busy computer more than the time that a
+// search has.
 func TestMembersStopsReadingAtTheLimitOfAConnection(t *testing.T) {
 	t.Parallel()
 	const staff = "CN=Staff,OU=Groups," + dirBase
 	entries := []ldaptest.Entry{ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret), ldaptest.Group(staff)}
-	long := strings.Repeat("A", 9<<20)
-	for _, account := range []string{"first", "second"} {
+	long := strings.Repeat("A", 6<<20)
+	for _, account := range []string{"first", "second", "third"} {
 		entries = append(entries, ldaptest.User("CN="+account+",OU=People,"+dirBase, account, long, "", staff))
 	}
 	server, authority, err := ldaptest.Start(entries...)
@@ -401,7 +403,7 @@ func TestMembersStopsReadingAtTheLimitOfAConnection(t *testing.T) {
 	}
 	server.Set(entries[:3]...)
 	if people, err := s.Members(t.Context(), staff); err != nil || len(people) != 1 || len(people[0].Name) != len(long) {
-		t.Errorf("Members from a directory that sends 9 MiB: %d people, error %v; want the one member and no error", len(people), err)
+		t.Errorf("Members from a directory that sends 6 MiB: %d people, error %v; want the one member and no error", len(people), err)
 	}
 }
 

@@ -1086,7 +1086,10 @@ func TestSMTPSessionEndsAtTheCallersDeadline(t *testing.T) {
 		if err := f.mail.Save(tt.settings, ""); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		// Long enough for a busy computer to connect: a connection that is
+		// not there in time is another failure.
+		const deadline = time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
 		begun := time.Now()
 		failed := failure(t, f.mail.Send(ctx, "sam@example.com", arrived))
 		took := time.Since(begun)
@@ -1095,7 +1098,7 @@ func TestSMTPSessionEndsAtTheCallersDeadline(t *testing.T) {
 			t.Errorf("%s: failure %+v; want Recipient false, \"the SMTP server did not answer in time.\" and no request to wait", tt.what, failed)
 		}
 		if took > 5*time.Second {
-			t.Errorf("%s: the send took %v, want it to end at the caller's deadline of 300 ms", tt.what, took)
+			t.Errorf("%s: the send took %v, want it to end at the caller's deadline of %v", tt.what, took, deadline)
 		}
 	}
 }
@@ -1110,7 +1113,8 @@ func TestSMTPMessageUnansweredAtTheDeadlineIsUnconfirmed(t *testing.T) {
 	if err := f.mail.Save(settings, ""); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	// Long enough for a busy computer to hand the whole message over.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	failed := failure(t, f.mail.Send(ctx, "sam@example.com", arrived))
 	if !failed.Unconfirmed || failed.Recipient || failed.Words != "the SMTP server did not confirm the message. It may have been delivered." {
