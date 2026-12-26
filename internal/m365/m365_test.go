@@ -983,6 +983,53 @@ func TestConnectionTooLateForItsMessageIsClosed(t *testing.T) {
 	}
 }
 
+// breaking is a connection that breaks once it was given left bytes.
+type breaking struct {
+	net.Conn
+	left int
+}
+
+func (b *breaking) Write(data []byte) (int, error) {
+	if b.left -= len(data); b.left < 0 {
+		return 0, errors.New("the connection broke")
+	}
+	return b.Conn.Write(data)
+}
+
+// A message whose connection breaks while it is written was not taken: no
+// server acts on a part of a request.
+func TestMessageCutOffWhileItIsWrittenIsNotUnconfirmed(t *testing.T) {
+	t.Parallel()
+	const mailbox = "visitors@example.com"
+	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 2000))
+	for protocol, second := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
+		f := setup(t, true)
+		f.provider.Mailboxes = map[string]bool{mailbox: true}
+		f.serve(f.provider.Handler(), second)
+		transport := f.idp.Client().Transport.(*http.Transport)
+		dial := transport.DialContext
+		// Once the message is sent, its connection takes the TLS handshake,
+		// the request's head and a part of the message.
+		var sending atomic.Bool
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := dial(ctx, network, address)
+			if err != nil || !sending.Load() {
+				return conn, err
+			}
+			return &breaking{conn, 10_000}, nil
+		}
+		f.service = f.open()
+		if _, err := f.service.Token(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		sending.Store(true)
+		err := f.service.SendMail(t.Context(), mailbox, message)
+		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) || !strings.HasSuffix(err.Error(), "the connection broke") {
+			t.Errorf("%s: a message whose connection breaks while it is written: error %v, unconfirmed %v; want ErrUnavailable for that reason, not unconfirmed", protocol, err, unconfirmed)
+		}
+	}
+}
+
 // refuse takes one HTTP/2 request whole and answers that it was not processed.
 func refuse(conn net.Conn) {
 	defer conn.Close()
