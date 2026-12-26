@@ -17,7 +17,7 @@ The container settings and the setup commands are on the main page. The containe
 
 The script's steps are described in "Operations" in the design. Its last step is the first update run, which builds and starts the latest release of the repository the clone came from, and then the web server, Caddy; until that is built, Alpine's Caddy serves. The script then prints the result. If the kiosk does not answer after it, the script prints the end of `/var/log/visitor-update.log` and stops: resolve the cause and run the script again. If a part of that run failed and the kiosk answers all the same, as when only the web server could not be built, the script says so and goes on, and the next update run tries again. A second run changes nothing.
 
-Until the initial password is changed, `/healthz` and every Administrator page report that the default password is in use.
+Until the initial password is changed, `/healthz` reports that the default password is in use.
 
 ### Seed files
 
@@ -47,9 +47,9 @@ A kiosk reads a public repository over HTTPS without credentials, and a private 
 
 - **Every minute**, from root's crontab: `visitor system`, the root job (the only part of the binary that runs as root). It applies the changes an Administrator requested on the Web Server, TLS Certificate and Updates pages, and starts the update run when it is due. It reverts a change that Caddy rejects, after which the service does not respond, whose served certificate and TLS settings do not match the request, or that needed a browser's confirmation and got none within three minutes. It keeps watching for requests for the rest of the minute, so a change requested on a page starts within seconds. It deletes the files of the service log and the update run log that are past the log retention period set on the Settings page. It returns its results to the pages through `/var/lib/visitor-update/system.json`.
 - **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page sets other days, another start time or delay, or disables automatic updates: `visitor-update` ("Update run" in the design). It upgrades the packages, then builds and starts the highest release tag on `main` newer than the running release, then the newest Caddy, each with the newest version of every Go module. Without a newer one, it builds the running one again if the Go package or a module changed. For the web server that is so on most nights: of its about 150 modules, one or more have a new version on most days, and its restart interrupts connections for up to three seconds. A build that fails its health check is rolled back, recorded with the cause in `/var/lib/visitor-update/failed` or, of the web server, in `failed.caddy`, and not attempted again. Exception: if the previously running release also fails the same check, a system package is the likely cause, so the run reports this and stops.
-- **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` line while that alert is raised. An update run raises and clears it; the service also raises it while it cannot read this file. The root job raises `certificate_expiring` and `tls_failed` itself, through its result file, within a minute of the cause. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator page. `/var/lib/visitor-update/log` holds the step-by-step output of one run (the current or the most recent), which the Updates page displays as it is written.
+- **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` line while that alert is raised. An update run raises and clears it; the service also raises it while it cannot read this file. The root job raises `certificate_expiring` and `tls_failed` itself, through its result file, within a minute of the cause, and `acme_failed` as described under "When it does not work". The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator page. `/var/lib/visitor-update/log` holds the step-by-step output of one run (the current or the most recent), which the Updates page displays as it is written.
 
-To start an update now, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`. The exit status is 0 for a run that reached its end, 1 if a step stopped the run or its part for the web server or for the service, 2 for an unknown argument, and 75 for a run that waited ten minutes for another run to end and did nothing.
+To start an update now, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`. The script prints nothing: in a second shell, `tail -F /var/lib/visitor-update/log | cat -v` shows the run as it goes. A check leaves the status file as it is and, like every run, adds its output to `/var/log/visitor-update.log` when it ends. The exit status is 0 for a run that reached its end, 1 if a step stopped the run or its part for the web server or for the service, 2 for an unknown argument, and 75 for a run that waited ten minutes for another run to end and did nothing, which only `/var/log/visitor-update.log` says.
 
 The schedule is read in the container's time zone, shown beside the start time on the Updates page. Provisioning sets it from the first site in `visitor.env`. A container set up without that file has no time zone of its own and reads its schedule in UTC: choose a start time that suits that, or set the time zone. To set it on an installed kiosk, place a `visitor.env` with a `VISITOR_SITES` line in a seed folder and run the provisioning script again, from a new clone as on the main page. The script links `/etc/localtime` to the time zone of the first site in that line, restarts cron and the service, and ends with an update run. Sites already on the Sites page do not change.
 
@@ -72,9 +72,10 @@ The schedule is read in the container's time zone, shown beside the start time o
 
 ## The kiosk does not answer
 
-The tablets and the staff pages get no page, or an error from the web server. Enter the container from the Proxmox host with `pct enter <id>`, and look in this order:
+The tablets and the staff pages get no page, or an error from the web server, or every check-in and sign-in is refused. Enter the container from the Proxmox host with `pct enter <id>`, and look in this order:
 
 ```sh
+df -h /                                    # the disk: when it is full, nothing can be saved or logged
 rc-service caddy status                    # the web server
 rc-service visitor status                  # the service
 curl --insecure https://localhost/healthz  # the service, through the web server
@@ -88,6 +89,7 @@ Where the Web Server page restricts the web server to hostnames, it does not ans
 
 | Finding | Next step |
 | --- | --- |
+| The tablet's page, the sign-in page and `/healthz` answer, but check-ins, sign-ins and the pages of signed-in staff fail, and the service log has no line from that time | The disk is full (`df -h /`). Free space on it, or enlarge it on the Proxmox host with `pct resize <id> rootfs +2G`. Everything works again without a restart. The database is not damaged: do not replace it. |
 | The service log ends with `the service stopped` and an error about the database | "Recover from a database that cannot be opened" |
 | The service or the web server has not answered since an update run switched to a new build | The manual rollback under "Recover from a failed release" |
 | The web server is stopped, and the status file says `No earlier build to restore.` | FIPS 140-3 mode is required, and no build of the web server served in it. Resolve the cause that the status file names, or end the mode as under "Recover from a web server lockout", then run `/etc/periodic/daily/visitor-update --now`, which builds the web server again. |
@@ -97,13 +99,13 @@ Where the Web Server page restricts the web server to hostnames, it does not ans
 
 ## Recover from a failed release
 
-The staff pages show `update_failed`, the kiosk runs the previous release, and the status file names the failed tag and the cause. To resolve it, publish a release with a higher tag: the next run builds it, and the alert clears. The same tag is tried again once Alpine has another version of Go. To retry it earlier, for example after a package turned out to be the cause, remove its lines from `/var/lib/visitor-update/failed` and run the update. A failed build of the web server is named the same way and recorded in `failed.caddy`. The next version of Caddy or of the module at fault resolves it; a new release of Belvedere, a change applied on the Web Server page and another certificate each clear that list, except what an operator wrote into it.
+`/healthz` reports `update_failed`, the staff pages say that the last update failed, the kiosk runs the previous release, and the status file names the failed tag and the cause. To resolve it, publish a release with a higher tag: the next run builds it, and the alert clears. The same tag is tried again once Alpine has another version of Go. To retry it earlier, for example after a package turned out to be the cause, remove its lines from `/var/lib/visitor-update/failed` and run the update. A failed build of the web server is named the same way and recorded in `failed.caddy`. The next version of Caddy or of the module at fault resolves it; a new release of Belvedere, a change applied on the Web Server page and another certificate each clear that list, except what an operator wrote into it.
 
 To roll back to the previous release by hand:
 
 ```sh
 cd /usr/local/lib/visitor
-ls                                    # the running release and the ones kept before it
+ls -l                                 # current points to the running release; the others are the ones kept
 ln -sfn <the older folder> current.new && mv -Tf current.new current
 rc-service visitor restart && rc-service caddy restart
 ```
@@ -181,9 +183,9 @@ At startup, the service restores the `admin` account to its initial state (enabl
 
 ## Renew the certificate
 
-On the TLS Certificate page, under Replace Certificate, choose Import and select the files the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). The root job checks the certificate against its private key, its validity dates and its names, installs it, and restarts Caddy within seconds. If the certificate is rejected or Caddy does not accept it, nothing changes. The page can also generate the private key and the CSR, so that only the issued certificate needs to be imported.
+On the TLS Certificate page, under Replace Certificate, choose Import and select the files the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). The root job checks the certificate against its private key, its validity dates and its names, installs it, and restarts Caddy within seconds. If the page then asks for a confirmation, as for a self-signed certificate or one from another authority than the one in force, select Confirm within three minutes, or the previous certificate is restored. If the certificate is rejected or Caddy does not accept it, nothing changes. The page can also generate the private key and the CSR, so that only the issued certificate needs to be imported.
 
-To renew by hand, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes up to three seconds, while open connections end. `certificate_expiring` clears within a minute.
+To renew by hand, as root: replace the two files in `/etc/visitor/tls/`, `cert.pem` (the certificate, followed by its chain) and `key.pem` (its private key, without a password), both with the owner `root:caddy` and the mode 0640, and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes up to three seconds, while open connections end. `certificate_expiring` clears within a minute.
 
 ## Certificates from Let's Encrypt
 
@@ -254,7 +256,7 @@ Save and test shows a TXT record on the page, at `_validation-persist.<hostname>
 
 ### On the TLS Certificate page
 
-Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, what the method needs (the challenge name and the name server for `dnsupdate`, the address for HTTP-01), CAA and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks and confirmation as an imported one. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
+Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, what the method needs (the challenge name and the name server for `dnsupdate`, the address for HTTP-01), CAA and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks as an imported one, without a confirmation. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
 
 If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname or the domain. A record with `validationmethods` must name the method chosen.
 
@@ -291,7 +293,11 @@ To stop using Let's Encrypt for good, select Turn off, remove the CNAME or the p
 
 ## Recover from a web server lockout
 
-Two safeguards prevent most lockouts. The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames. A change that refuses connections the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings (see "Scheduled tasks" for every revert). If the settings still block access from the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults return, without a confirmation (if they cannot be applied, they are tried again at every full hour): every hostname is accepted, only TLS 1.3 is enabled, port 80 redirects to HTTPS, the default update schedule applies from its next hour on, and certificates from Let's Encrypt are turned off. FIPS 140-3 mode stays as it was, because a lost file must not end it. To end the mode as well, state that after removing the file, in one command, but not while a change waits for its confirmation: `rm /var/lib/visitor/system/request.json && echo caddy_fips=off >>/etc/conf.d/caddy`. The log retention period does not change. The certificate in force stays, and nothing renews it until they are turned on again on the TLS Certificate page.
+Two safeguards prevent most lockouts. The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames. A change that refuses connections the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings (see "Scheduled tasks" for every revert). If the settings still block access from the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults return, without a confirmation (if they cannot be applied, they are tried again at every full hour): every hostname is accepted, only TLS 1.3 is enabled, port 80 redirects to HTTPS, the default update schedule applies from its next hour on, and certificates from Let's Encrypt are turned off. FIPS 140-3 mode stays as it was, because a lost file must not end it. To end the mode as well, state that after removing the file, in one command, but not while a change waits for its confirmation: `rm -f /var/lib/visitor/system/request.json && echo caddy_fips=off >>/etc/conf.d/caddy`. The log retention period does not change. The certificate in force stays, and nothing renews it until they are turned on again on the TLS Certificate page.
+
+## The visit log fails verification
+
+`/healthz` reports `chain_broken`, and a banner on every Administrator page says that the visit log failed verification. Select Verify visit log on the Visit Log Integrity page to list the problems. If the only one is a recorded chain head that was not found, check the two values that were entered. If they are correct, the log was rewritten or truncated after the head was recorded, or has been replaced since by a restore, a reset or a database file put in place by hand. The alert stays until a head that the log contains is entered. Any other problem means that the database was changed outside the service, or is damaged. The service continues to record visits, and nothing repairs the log. To keep the evidence, stop the service, copy `/var/lib/visitor/visitor.db*` to a safe place, and start the service again; the copy holds guests' details that no retention purge reaches. To return to an intact log, restore a snapshot on the Backups page: Restore accepts only a snapshot whose log is intact, and the visits after it are lost. Restore does not ask for a recorded chain head: if one was not found, enter it again after the restore, because a snapshot taken after the log was rewritten or truncated is accepted, too.
 
 ## Recover from a database that cannot be opened
 
@@ -305,8 +311,8 @@ This procedure covers three cases: a database that cannot be opened, a snapshot 
 
 ```sh
 rc-service visitor stop
-mkdir -p /root/replaced
-mv /var/lib/visitor/visitor.db* /root/replaced/
+aside=$(mktemp -d /root/replaced-XXXXXX)   # a new folder at each pass
+mv /var/lib/visitor/visitor.db* "$aside"/
 cp <the snapshot or the safety copy> /var/lib/visitor/visitor.db
 chown visitor:visitor /var/lib/visitor/visitor.db
 chmod 600 /var/lib/visitor/visitor.db
@@ -315,7 +321,7 @@ rc-service visitor start
 
 The `mv` command also moves the files SQLite may keep beside the database (`visitor.db-wal`, `visitor.db-shm`): a write-ahead log left beside a database it does not belong to damages that database. A safety copy of a database that could not be read may have its own write-ahead log beside it, as `before-restore.db-wal` or `before-reset.db-wal`. The two belong together: copy that file to `visitor.db-wal` as well, with the same owner and mode.
 
-The service starts with the file as it is. Unlike Restore on the Backups page, this procedure checks nothing beforehand, adds no `restore` event to the visit log, and keeps nothing of the replaced database: the users, the settings and the tablets are those of the file. A tablet revoked after the snapshot was taken is enrolled again, so revoke it again on the Kiosks page. Afterwards, check `/healthz` and Verify as described at the end of "Rebuild a kiosk", and delete `/root/replaced` once it is no longer needed: it holds guests' details that no retention purge reaches.
+The service starts with the file as it is. Unlike Restore on the Backups page, this procedure checks nothing beforehand, adds no `restore` event to the visit log, and keeps nothing of the replaced database: the users, the settings and the tablets are those of the file. A tablet revoked after the snapshot was taken is enrolled again, so revoke it again on the Kiosks page. Afterwards, check `/healthz` and Verify as described at the end of "Rebuild a kiosk", and delete the folders `/root/replaced-*` once they are no longer needed: they hold guests' details that no retention purge reaches.
 
 ## Rebuild a kiosk
 
@@ -329,7 +335,7 @@ A snapshot holds the database and nothing else. Configure the following again. N
 
 | Page | Configure again |
 | --- | --- |
-| TLS Certificate | The certificate: import it again. For Let's Encrypt, the files of `/etc/visitor/acme/` as root, then Save and test ("Restore onto another host" above). |
+| TLS Certificate | The certificate: import it again, with its private key. If the key was generated on the page, for a CSR, no backup has it: generate another CSR and import the certificate issued for it. For Let's Encrypt, the files of `/etc/visitor/acme/` as root, then Save and test ("Restore onto another host" above). |
 | Appearance | The logo and the background: upload them again. |
 | Backups | The schedule and the destination. For SSH, install the new container's public key on the target. For SMB, enter the password. |
 | Microsoft 365 | Only if Entra ID, email through Microsoft 365, Teams notifications or the SharePoint visitor log was in use: the cloud and the two IDs, and a new certificate, uploaded to the app registration ("After a rebuild" in [docs/MICROSOFT365.md](../docs/MICROSOFT365.md)). |
@@ -339,7 +345,7 @@ A snapshot holds the database and nothing else. Configure the following again. N
 | Web Server, Updates, Database | Every value that differed from its default. |
 | Settings | The log retention period, if it was not 90 days. |
 
-**From the old disk.** If the old disk is still readable, no data is lost. Stop the old service if it is running and copy `/var/lib/visitor/` and, to keep the service log, `/var/log/visitor/` from it (from the Proxmox host if the container does not start: `pct mount <id>` mounts its disk under `/var/lib/lxc/<id>/rootfs`). Set up the new container. To keep the service log, first set the log retention period on the new container's Settings page to that of the old kiosk, because a new container deletes files of the log that are older than 90 days. Then run:
+**From the old disk.** If the old disk is still readable, no data is lost. Stop the old service if it is running and copy `/var/lib/visitor/` and, to keep the service log, `/var/log/visitor/` from it (from the Proxmox host if the container does not start: `pct mount <id>` mounts its disk under `/var/lib/lxc/<id>/rootfs`). To keep the certificate, copy `cert.pem` and `key.pem` from the old disk's `/etc/visitor/tls/` into the new container's `/root/visitor-seed` first ("Seed files" above). Set up the new container. To keep the service log, first set the log retention period on the new container's Settings page to that of the old kiosk, because a new container deletes files of the log that are older than 90 days. Then run:
 
 ```sh
 rc-service visitor stop
@@ -352,6 +358,6 @@ chown root:visitor /var/log/visitor/*
 rc-service visitor start
 ```
 
-The first folder holds every setting configured on the pages except the certificate, which must be uploaded again. The service adds its lines to the old `visitor.log`, and a syslog server also receives the lines that the old kiosk had not sent yet.
+The first folder holds every setting configured on the pages except the certificate: import it again, unless it came with the seed files. The service adds its lines to the old `visitor.log`, and a syslog server also receives the lines that the old kiosk had not sent yet.
 
-In both cases, check afterwards that `/healthz` responds with the status `ok` (`degraded` means that an alert is raised, and `alerts` names it) and that Verify on the Visit Log Integrity page reports that the visit log is intact.
+In both cases, check afterwards that `/healthz` responds with the status `ok` (`degraded` with status 200 means that an alert is raised, and `alerts` names it; with status 503 the database cannot be read or written, and the service log says why) and that Verify on the Visit Log Integrity page reports that the visit log is intact.

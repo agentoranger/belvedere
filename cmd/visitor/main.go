@@ -126,7 +126,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `usage: visitor                          the service, as its own user and never as root
        visitor version                  the build
        visitor system                   the root job, which cron starts each minute
-       visitor system verify            what the web server serves, checked against the settings
+       visitor system verify            why the web server does not serve its settings, or nothing
        visitor system verify PROGRAM    whether that build of Caddy fits them
        visitor system module GOROOT     the validated FIPS module that this Go has
        visitor acme                     a certificate order, which the root job starts as visitor-acme

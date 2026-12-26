@@ -1170,9 +1170,9 @@ story_restore() {
   guide '### Put a database file in place by hand'
   sed 's#<the snapshot or the safety copy>#/var/lib/visitor/before-reset.db#' "$commands" | in_kiosk 'sh -s' ||
     fail "the commands of the operator's guide failed"
-  in_kiosk 'test -f /root/replaced/visitor.db' || fail 'the procedure did not move the replaced database aside'
+  in_kiosk 'ls /root/replaced-*/visitor.db >/dev/null' || fail 'the procedure did not move the replaced database aside'
   play replaced
-  in_kiosk 'rm -r /root/replaced'
+  in_kiosk 'rm -r /root/replaced-*'
 
   step 'back on the newer processor, an update check offers both programs built again for it'
   in_kiosk 'umount /proc/cpuinfo && rm /run/cpuinfo'
