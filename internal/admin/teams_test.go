@@ -232,6 +232,18 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 		t.Errorf("with email and Teams enabled: pending Teams notifications for %q, pending email notifications for %q; want \"Ann One, Bob Two, Fay Six, Gus Seven\" and \"Fay Six, Hal Eight\"", teams, mail)
 	}
 
+	// A person whom Teams rejected in the last week is not promised it.
+	for _, c := range []struct{ guest, visiting, said string }{
+		{"Kay Eleven", "Alan Turing", "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in."},
+		{"Leo Twelve", "Grace Hopper", "Successfully registered the guest. Notification delivery is failing, so Grace Hopper may not be notified."},
+	} {
+		f.rejected = c.visiting
+		if said := enter(c.guest, c.visiting); said != c.said {
+			t.Errorf("registering %s with the host %s, whom Teams rejected: the status message is %q", c.guest, c.visiting, said)
+		}
+	}
+	f.rejected = ""
+
 	// While one channel fails, the other is still promised.
 	f.alerts.Set(web.TeamsFailed, true)
 	for _, c := range []struct{ guest, visiting, said string }{

@@ -53,9 +53,10 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	ada, bob := oidctest.Person("ada@example.com", "Ada Lovelace"), oidctest.Person("bob@example.com", "Bob Typed")
 	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada, bob}}
 	f.tenant.Installed = map[string]bool{ada.UPN: true}
-	// Ada by object ID; Bob, only in Active Directory, by the shared UPN.
+	// Ada by object ID, as her UPN in Active Directory is another one; Bob,
+	// only in Active Directory, by the shared UPN.
 	people := []store.Person{
-		{Key: ada.UPN, Name: ada.Name, Mail: ada.Mail, UPN: ada.UPN, Entra: ada.ID},
+		{Key: ada.UPN, Name: ada.Name, Mail: ada.Mail, UPN: "ada@corp.example.com", Entra: ada.ID},
 		{Key: bob.UPN, Name: bob.Name, Mail: bob.Mail, UPN: bob.UPN},
 	}
 	if err := f.store.SetSitePeople(ctx, "NYC", people); err != nil {
@@ -115,8 +116,15 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	if len(got) != 3 || got[0].to != bob.Mail || got[1].to != desk || got[1].subject != "Nobody's Guest has arrived for Charles Babbage" || got[2].to != ada.Mail {
 		t.Errorf("emails for three arrivals: %+v, want one to the rejected user, one to the front desk and one to the other user", got)
 	}
-	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 {
-		t.Errorf("after Teams rejected one user: alerts %v, Missed %d; want no alert and Missed 1", list, f.service.Missed(ctx))
+	// rejected is whether Ada and Bob count as rejected. A directory may
+	// write a UPN with capitals.
+	shouted := people[1]
+	shouted.UPN = strings.ToUpper(shouted.UPN)
+	rejected := func() [2]bool {
+		return [2]bool{f.service.Rejected(ctx, people[0]), f.service.Rejected(ctx, shouted)}
+	}
+	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 || rejected() != [2]bool{false, true} {
+		t.Errorf("after Teams rejected one user: alerts %v, Missed %d, Rejected for the two users %v; want no alert, Missed 1, and Rejected for that user", list, f.service.Missed(ctx), rejected())
 	}
 	logs := f.logs.String()
 	if !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"by":"teams"`, `"teams_error":"Microsoft returned 403 Forbidden"`, `"by":"mail"`) ||
@@ -132,8 +140,8 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	f.tenant.Installed[bob.UPN] = true
 	f.arrive("NYC", "Fourth Guest", bob.Name, "")
 	f.deliver()
-	if told = f.notified(&feeds); len(told) != 1 || told[0].Person != bob.UPN || f.service.Missed(ctx) != 0 {
-		t.Errorf("after the app was installed for the user: Teams notifications %+v, Missed %d; want one notification to that user and Missed 0", told, f.service.Missed(ctx))
+	if told = f.notified(&feeds); len(told) != 1 || told[0].Person != bob.UPN || f.service.Missed(ctx) != 0 || rejected() != [2]bool{} {
+		t.Errorf("after the app was installed for the user: Teams notifications %+v, Missed %d, Rejected %v; want one notification to that user, Missed 0, and Rejected for nobody", told, f.service.Missed(ctx), rejected())
 	}
 	if _, has := f.kept()[missedKey]; has {
 		t.Errorf("no user is counted as rejected, but the list of rejected users is still stored: %v", f.kept())
@@ -146,8 +154,15 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("Missed after a rejection: %d, want 1", f.service.Missed(ctx))
 	}
 	f.now = f.now.Add(week + time.Minute)
-	if f.service.Missed(ctx) != 0 {
-		t.Errorf("Missed for a rejection more than a week old: %d, want 0", f.service.Missed(ctx))
+	if f.service.Missed(ctx) != 0 || rejected() != [2]bool{} {
+		t.Errorf("for a rejection more than a week old: Missed %d, Rejected %v; want 0 and nobody", f.service.Missed(ctx), rejected())
+	}
+	// Ada is known to Teams by her object ID.
+	delete(f.tenant.Installed, ada.UPN)
+	f.arrive("NYC", "Sixth Guest", ada.Name, "")
+	f.deliver()
+	if rejected() != [2]bool{true, false} {
+		t.Errorf("after Teams rejected a user with an object ID: Rejected for the two users %v, want it for that user", rejected())
 	}
 }
 

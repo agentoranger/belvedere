@@ -363,6 +363,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		Owed:      telling.Arrived,
 		Teams:     telling.TeamsOn,
 		Missed:    telling.Missed,
+		Rejected:  telling.Rejected,
 		Passwords: p.passwords,
 		Backup:    backups,
 		System:    desk,

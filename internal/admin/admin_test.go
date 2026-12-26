@@ -85,8 +85,9 @@ type fixture struct {
 	copying   func()
 	// told counts the Notifications page's wake-ups of the notifier and owed
 	// the deliveries a saved guest starts; missed is how many people it reports
-	// Teams rejected.
+	// Teams rejected, and rejected the name of one of them.
 	told, owed, missed int
+	rejected           string
 	// restarts counts requested service restarts.
 	restarts int
 	// settings: two sites, the base URL and a retention of one year.
@@ -195,6 +196,7 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 		Owed:      func() { f.owed++ },
 		Teams:     func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
 		Missed:    func(context.Context) int { return f.missed },
+		Rejected:  func(_ context.Context, person store.Person) bool { return person.Name == f.rejected },
 		Passwords: auth.Passwords{Rounds: 1000},
 		Backup:    f.backups,
 		System:    f.system,

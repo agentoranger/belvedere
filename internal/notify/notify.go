@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -185,15 +186,8 @@ func New(o Options) (*Service, error) {
 		// Teams is turned on in the email settings, whose load failure
 		// raises only email's alert.
 		unread: func() bool { return false },
-		// Teams takes an object ID, or the UPN for a user listed only by
-		// Active Directory: both directories share it.
-		reach: func(p store.Person) string {
-			if p.Entra != "" {
-				return p.Entra
-			}
-			return p.UPN
-		},
-		send: func(ctx context.Context, to string, n notice) error { return s.m365.Notify(ctx, to, n.activity) },
+		reach:  inTeams,
+		send:   func(ctx context.Context, to string, n notice) error { return s.m365.Notify(ctx, to, n.activity) },
 		// 403: the app is not installed for the user; 404: unknown user.
 		own: func(err error) bool {
 			refused, known := errors.AsType[*m365.Refused](err)
@@ -542,8 +536,17 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 	return false
 }
 
-// missed reads the users Teams rejected, with the last rejection's time. An
-// unreadable value counts as none.
+// inTeams names a person as Teams takes it: by object ID, or by UPN for a
+// user listed only by Active Directory, as both directories share it.
+func inTeams(p store.Person) string {
+	if p.Entra != "" {
+		return p.Entra
+	}
+	return p.UPN
+}
+
+// missed reads the users Teams rejected in the last week, with the last
+// rejection's time. An unreadable value counts as none.
 func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
 	kept, err := s.store.Kept(ctx, missedKey)
 	if err != nil {
@@ -553,6 +556,8 @@ func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
 	if kept != "" && json.Unmarshal([]byte(kept), &people) != nil {
 		clear(people)
 	}
+	now := s.now()
+	maps.DeleteFunc(people, func(_ string, at time.Time) bool { return now.Sub(at) > week })
 	return people, nil
 }
 
@@ -565,16 +570,10 @@ func (s *Service) reached(ctx context.Context, person string, took bool) {
 	if _, counted := people[person]; err != nil || took && !counted {
 		return
 	}
-	now := s.now()
 	if took {
 		delete(people, person)
 	} else {
-		people[person] = now
-	}
-	for who, at := range people {
-		if now.Sub(at) > week {
-			delete(people, who)
-		}
+		people[person] = s.now()
 	}
 	for len(people) > mostMissed {
 		oldest := ""
@@ -601,17 +600,15 @@ func (s *Service) reached(ctx context.Context, person string, took bool) {
 // Missed returns the number of users Teams rejected in the last week and has
 // not accepted since.
 func (s *Service) Missed(ctx context.Context) int {
-	people, err := s.missed(ctx)
-	if err != nil {
-		return 0
-	}
-	count, now := 0, s.now()
-	for _, at := range people {
-		if now.Sub(at) <= week {
-			count++
-		}
-	}
-	return count
+	people, _ := s.missed(ctx)
+	return len(people)
+}
+
+// Rejected reports whether the person is one of the users Missed counts.
+func (s *Service) Rejected(ctx context.Context, person store.Person) bool {
+	people, _ := s.missed(ctx)
+	_, is := people[strings.ToLower(inTeams(person))]
+	return is
 }
 
 const (

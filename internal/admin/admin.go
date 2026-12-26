@@ -111,9 +111,10 @@ type Options struct {
 	Owed func()
 	// Teams reports whether notifications are sent in Teams. Missed returns
 	// the number of people for whom Teams rejected a notification in the
-	// last week.
+	// last week, and Rejected whether a person is one of them.
 	Teams     func() bool
 	Missed    func(context.Context) int
+	Rejected  func(context.Context, store.Person) bool
 	Passwords auth.Passwords
 	Settings  *settings.Live
 	// System passes requests to the job that runs as root.
@@ -147,6 +148,7 @@ type Handler struct {
 	owed      func()
 	teams     func() bool
 	missed    func(context.Context) int
+	rejected  func(context.Context, store.Person) bool
 	passwords auth.Passwords
 	// faulty names the directories whose last sync failed, as the alert
 	// text names them.
@@ -203,6 +205,7 @@ func New(o Options) (*Handler, error) {
 		owed:      o.Owed,
 		teams:     o.Teams,
 		missed:    o.Missed,
+		rejected:  o.Rejected,
 		passwords: o.Passwords,
 		// A sign-in counts under a name only after its address was allowed,
 		// and under at most two names (the one typed and the directory

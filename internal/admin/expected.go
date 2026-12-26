@@ -232,10 +232,10 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		return
 	}
 	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
-	// The notifier still tries a channel whose alert is raised, but the page
-	// promises no message through it.
+	// The notifier still tries a channel whose alert is raised, and Teams for
+	// a person it has rejected, but the page promises no message through it.
 	said, how := "Successfully registered the guest.", ""
-	mails, teams := byMail && !h.alerts.Raised(web.MailFailed), byTeams && !h.alerts.Raised(web.TeamsFailed)
+	mails, teams := byMail && !h.alerts.Raised(web.MailFailed), byTeams && !h.alerts.Raised(web.TeamsFailed) && !h.rejected(r.Context(), person)
 	switch {
 	case mails && teams:
 		how = "by email and in Teams"
