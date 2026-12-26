@@ -691,7 +691,7 @@ A broken system package cannot be rolled back automatically, because Alpine keep
 
 An alert appears as a code in `/healthz` and as a sentence in a banner on every Administrator page. The service log gets a line for each change, `an alert was raised` as an error and `an alert was cleared` as information, with the code in the field `alert`; where the service knows the cause, a line of its own names it. After a start, each alert that still stands is raised and logged again, and one that ended with the restart gets no line. Each change to the list is emailed to the alerts address while email is on ("Notifications"). A container that is down sends neither a line nor an email, so a monitor can watch `/healthz` without a code change. The alerts of the four destinations (`mail_failed`, `teams_failed`, `syslog_failed`, `sharepoint_failed`) are stored while raised, so a restart does not clear them.
 
-The service raises `disk_low` while less than 500 MB is free on the disk that holds the database. It measures the disk every minute, except during an update run, whose builds take up to 2 GB for some minutes. On a full disk every check-in and every sign-in is refused, while `/healthz`, which writes nothing, still answers with 200.
+The service raises `disk_low` while less than 500 MB is free on the disk that holds the database. It measures the disk every minute, except during an update run, whose builds take up to 2 GB for some minutes. A service that starts during a run therefore raises the alert only after it, and until then the alert counts as cleared. On a full disk every check-in and every sign-in is refused, while `/healthz`, which writes nothing, still answers with 200.
 
 ## Operations
 

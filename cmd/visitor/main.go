@@ -600,7 +600,8 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return db.ExpireSafetyCopies(now)
 		}},
 		// The builds of an update run take up to 2 GB for some minutes, so the
-		// alert stays as it is until the run has ended.
+		// alert stays as it is until the run has ended. A service that starts
+		// during one raises it only then: the build is still on the disk.
 		{Name: "check the free disk space", Run: func(_ context.Context, now time.Time) error {
 			if run := desk.Progress(desk.Look(), now); run.Busy && !run.Starting {
 				return nil
