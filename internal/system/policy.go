@@ -24,8 +24,8 @@ const (
 const FIPSRequired = "required"
 
 // ConfirmWithin is how long a change that may shut out the browser that
-// asked for it waits for that browser's confirmation, before the root job
-// restores the settings before it.
+// asked for it waits for a browser's confirmation over the new settings,
+// before the root job restores the settings before it.
 const ConfirmWithin = 3 * time.Minute
 
 // HTTPOff turns off the listener on port 80. The default, empty, redirects

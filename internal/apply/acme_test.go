@@ -382,11 +382,11 @@ func TestACMELooksAgainAtARefusedCertificateAfterAnHour(t *testing.T) {
 	}
 }
 
-// A certificate from the client waits while a change waits for its browser.
+// A certificate from the client waits while a change waits for a browser.
 // Installed meanwhile, it would join that change's journal, and undoing the
 // change would take the certificate out again with nothing to install it a
 // second time.
-func TestACMEInstallWaitsWhileAChangeWaitsForItsBrowser(t *testing.T) {
+func TestACMEInstallWaitsWhileAChangeWaitsForABrowser(t *testing.T) {
 	t.Parallel()
 	b, ca := acmeBox(t)
 	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
@@ -405,7 +405,7 @@ func TestACMEInstallWaitsWhileAChangeWaitsForItsBrowser(t *testing.T) {
 	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
 	first := b.read(b.paths.Certificate)
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.read(b.paths.Certificate) != first || !b.desk.Status().ACME.Installed.IsZero() {
-		t.Errorf("while a change waited for its browser, the run ran %q; want no program and the issued certificate not installed", ran)
+		t.Errorf("while a change waited for a browser, the run ran %q; want no program and the issued certificate not installed", ran)
 	}
 	if err := b.desk.Confirm(pending.Serial); err != nil {
 		t.Fatal(err)

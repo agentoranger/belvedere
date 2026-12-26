@@ -288,7 +288,7 @@ func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) s
 }
 
 // settle finishes a change that a run before this one left: one that waits
-// for its confirmation is kept once the browser confirmed it, and undone
+// for its confirmation is kept once a browser confirmed it, and undone
 // once its deadline has passed; one that was interrupted is undone. The state
 // that an undo saves already says that the change is not tried again.
 func (st *state) settle(ctx context.Context, p Paths, tools toolset, request system.Request, now time.Time) {
@@ -361,8 +361,8 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 		return "Failed to write the files of the web server: " + reason(err)
 	}
 	// A change that may shut out the browser that asked for it is kept only
-	// once that browser confirms it. So is every change made while an
-	// earlier one waits, unless no browser asked for it.
+	// once a browser confirms it over the new settings. So is every change
+	// made while an earlier one waits, unless no browser asked for it.
 	confirm := !unattended && (waiting || st.narrows(p, next, installed, chain))
 	e := st.expecting(p, choices, next, chain)
 	problem, down := place(ctx, p, tools, choices, bundle, e.Host)

@@ -1109,7 +1109,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		t.Errorf("requiring post-quantum key exchange: status %d, request %+v; want it saved with the notice to confirm: %s", w.Code, request, w.Body)
 	}
 
-	// The root job applied it and waits for this browser.
+	// The root job applied it and waits for a browser.
 	active := request
 	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock, Active: &active,
 		Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})

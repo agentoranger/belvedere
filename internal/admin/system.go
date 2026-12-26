@@ -46,8 +46,8 @@ type answer struct {
 	Problem string
 	When    string
 	Caddy   string
-	// Pending is a change in force that waits for this browser's
-	// confirmation until Until.
+	// Pending is a change in force that waits for a browser's confirmation
+	// until Until.
 	Pending *system.Pending
 	Until   string
 }

@@ -397,7 +397,7 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 		t.Error("the certificate copy for the service is not the new certificate, or the status has a problem")
 	}
 	// A self-signed certificate may not be trusted by the browser that
-	// installed it, so it is kept once that browser confirms it.
+	// installed it, so it is kept once a browser confirms it.
 	pending := b.desk.Status().Web.Pending
 	if pending == nil || pending.Serial != 1 {
 		t.Fatalf("the change that installed a self-signed certificate waits for %+v, want serial 1", pending)
