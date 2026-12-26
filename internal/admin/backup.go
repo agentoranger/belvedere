@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -119,10 +120,11 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 }
 
 // runBackup handles Back up now, the scheduled job, which also tests a new
-// destination.
+// destination. A browser that disconnects does not stop it: a copy that is cut
+// off leaves a broken file at the destination.
 func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
-	err := h.backup.Run(r.Context(), h.now())
+	err := h.backup.Run(context.WithoutCancel(r.Context()), h.now())
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):

@@ -261,8 +261,8 @@ func (f *fixture) plays(upn, name string, groups ...string) {
 }
 
 // program fakes the backups' programs: ssh-keygen writes its two key files,
-// a copy only returns its result.
-func (f *fixture) program(_ context.Context, _, program string, args ...string) ([]byte, error) {
+// a copy only returns its result, and is killed once its context has ended.
+func (f *fixture) program(ctx context.Context, _, program string, args ...string) ([]byte, error) {
 	f.programs = append(f.programs, program+" "+strings.Join(args, " "))
 	if strings.HasSuffix(program, "ssh-keygen") {
 		key := args[len(args)-1]
@@ -273,6 +273,9 @@ func (f *fixture) program(_ context.Context, _, program string, args ...string) 
 	}
 	if f.copying != nil {
 		f.copying()
+	}
+	if ctx.Err() != nil {
+		return nil, errors.New("signal: killed")
 	}
 	if f.copyFails != nil {
 		return []byte("Connection refused\n"), f.copyFails

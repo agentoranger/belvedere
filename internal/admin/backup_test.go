@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -12,9 +13,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/backup"
@@ -295,6 +298,29 @@ func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 
 // Back up now runs the scheduled job. A failed copy raises the alert; the
 // next success clears it.
+// An Administrator opens another page while a backup is copied. The copy goes
+// on: cut off, it would leave a broken file in place of the day's good one at
+// the destination, and the page would still name the earlier success.
+func TestBackupOutlivesThePageThatStartedIt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.save(session, sshForm)
+	for _, fails := range []error{nil, errors.New("exit status 255")} {
+		f.now = f.now.Add(time.Minute)
+		ctx, leave := context.WithCancel(t.Context())
+		f.copying, f.copyFails = leave, fails
+		f.request("POST", "/admin/backup/run", session, url.Values{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		leave()
+		if last := f.backups.Last(); !last.At.Equal(f.now) || last.OK != (fails == nil) || strings.Contains(last.Error, "killed") {
+			t.Errorf("the last backup after its page was left during the copy: %+v, want one from that time, successful: %v", last, fails == nil)
+		}
+		if raised := slices.Contains(f.alerts.List(), web.BackupFailed); raised != (fails != nil) {
+			t.Errorf("after the copy ended with the error %v, the alert for a failed backup is raised: %v", fails, raised)
+		}
+	}
+}
+
 func TestBackUpNow(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

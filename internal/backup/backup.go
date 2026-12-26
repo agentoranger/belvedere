@@ -511,8 +511,8 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 	settings := s.Settings()
 	name := fileName(now.In(s.zone()).Weekday())
 	err := s.backUp(ctx, settings, name)
-	// A run canceled by shutdown or a disconnected browser did not fail: no
-	// result is saved, and the backup is still due.
+	// A run canceled by shutdown did not fail: no result is saved, and the
+	// backup is still due.
 	if err != nil && ctx.Err() != nil {
 		return err
 	}
