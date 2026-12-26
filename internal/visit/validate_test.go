@@ -57,6 +57,7 @@ func TestNormalizeRejectsInvalidFields(t *testing.T) {
 		{"an email without a domain", "email", func(f *Form) { f.Email = "jane" }},
 		{"an email with a dot only in the local part", "email", func(f *Form) { f.Email = "jane.doe@localhost" }},
 		{"an email without a dot in the domain", "email", func(f *Form) { f.Email = "jane@localhost" }},
+		{"an email with a doubled dot", "email", func(f *Form) { f.Email = "jane..doe@example.com" }},
 		{"an email with an invisible control character", "email", func(f *Form) { f.Email = "jane\u202e@example.com" }},
 		{"an email with invalid UTF-8", "email", func(f *Form) { f.Email = "jane\xff@example.com" }},
 		{"an email longer than MaxEmail", "email", func(f *Form) { f.Email = strings.Repeat("a", MaxEmail) + "@example.com" }},

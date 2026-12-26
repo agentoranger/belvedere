@@ -179,8 +179,21 @@ func visitScene(t *testing.T) {
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	time.Sleep(200 * time.Millisecond)
 	b.screen("about")
-	if valid := b.Do(`['jane@acme', 'jane@acme.example', ''].map((typed) => { const field = document.querySelector('#about form').elements.email; field.value = typed; return field.checkValidity(); }).join(' ')`); valid != "false true true" {
-		t.Errorf("the email field takes jane@acme, jane@acme.example and no address as %v, want false true true", valid)
+	if valid := b.Do(`['jane@acme', 'jane..doe@acme.example', 'jane.doe@acme.example', ''].map((typed) => { const field = document.querySelector('#about form').elements.email; field.value = typed; return field.checkValidity(); }).join(' ')`); valid != "false false true true" {
+		t.Errorf("the email field takes jane@acme, jane..doe@acme.example, jane.doe@acme.example and no address as %v, want false false true true", valid)
+	}
+	// Next on the on-screen keyboard arrives as Enter. It leads to the next
+	// field, also to an optional one, and submits nothing.
+	b.Do(`document.querySelector('#about form').elements.name.focus()`)
+	for _, next := range []string{"company", "email", "host", "purpose"} {
+		for _, half := range []string{"keyDown", "keyUp"} {
+			if err := b.Call("Input.dispatchKeyEvent", map[string]any{"type": half, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if focused := b.Do(`document.activeElement.name`); focused != next {
+			t.Errorf("Next on the keyboard leads to the field %v, want %s", focused, next)
+		}
 	}
 	b.fill("Jane Doe", "Acme", "Sam Host", "Meeting")
 	b.screen("agreement")
@@ -344,7 +357,7 @@ func agreementScene(t *testing.T) {
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
 	b.screen("about")
-	b.fill("Mid Flight", "", "Sam Host", "An audit")
+	b.fill("Dr. Mid Flight", "", "Rivera, Jordan M.", "An audit")
 	b.screen("agreement")
 	b.Wait("the I agree button to be enabled for the fourth NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	pending := &gate{make(chan struct{}), make(chan struct{})}
@@ -381,6 +394,10 @@ func agreementScene(t *testing.T) {
 	b.Wait("the I agree button to be enabled after scrolling to the end of the fifth NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")
+	// Each of the two names brings its own period.
+	if title, text := b.Text("#done-title"), b.Text("#done-text"); title != "Thank you, Dr." || text != "You are checked in to see Rivera, Jordan M." {
+		t.Errorf("the Done screen shows the title %q and the text %q, want \"Thank you, Dr.\" and \"You are checked in to see Rivera, Jordan M.\"", title, text)
+	}
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Mid Flight"}); len(visits) != 1 || visits[0].NDAVersion != 5 {
 		t.Errorf("visits of the guest after the check-in under the fifth NDA text: %+v, want 1 visit with NDA version 5", visits)
 	}
@@ -392,38 +409,61 @@ func agreementScene(t *testing.T) {
 	f.intact()
 }
 
-// An Undo whose answer never arrives, as when the tablet loses its network:
-// the service undid the check-out, and the page, which cannot know, must not
-// say that the guest remains checked out. The connection stays open past the
-// Done screen's own time (10 seconds, here 1), which must not start the
-// page over unanswered. Only the first request is held: Chromium sends the
-// request again on each connection it kept open.
+// An Undo without the service's answer: it never arrives, as when the tablet
+// loses its network, or the web server answers in its place, as when the
+// service went away. The service undid the check-out, and the page, which
+// cannot know, must not say that the guest remains checked out. The
+// connection stays open past the Done screen's own time (10 seconds, here 1),
+// which must not start the page over unanswered. Only the first request is
+// held: Chromium sends the request again on each connection it kept open.
+//
+// The check-out before it is held as well: a guest who could go back would
+// miss the goodbye and the Undo.
 func undoScene(t *testing.T) {
 	f := setup(t)
 	var held sync.Once
+	var gateway atomic.Bool
+	tapped := make(chan struct{})
+	release := sync.OnceFunc(func() { close(tapped) })
 	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/checkout/undo") {
 			f.handler.ServeHTTP(httptest.NewRecorder(), r)
+			if gateway.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			held.Do(func() { time.Sleep(1500 * time.Millisecond) })
 			panic(http.ErrAbortHandler) // closes the connection with no response
 		}
+		if strings.HasSuffix(r.URL.Path, "/checkout") {
+			<-tapped
+		}
 		f.handler.ServeHTTP(w, r)
 	}))
+	t.Cleanup(release) // a scene that fails here must not leave the server waiting
 	f.checkIn(1, "Jane Doe")
-	b.Click(`[data-go=checkout]`)
-	b.screen("checkout")
-	b.Wait("one name in the check-out list", `document.querySelectorAll('#checkout .names button').length === 1`, 3*time.Second)
-	b.Click("#checkout .names button")
-	b.screen("done")
-	b.Click("#undo")
-	b.Wait("the Done screen to show the result of the undo", `document.querySelector('#done-title').textContent !== 'Goodbye, Jane.'`, 5*time.Second)
-	const unconfirmed = "The undo could not be confirmed.|Please open Check out. If your name is listed, you are still checked in."
-	if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != unconfirmed {
-		t.Errorf("after an undo that got no response the Done screen shows %q, want %q", shown, unconfirmed)
-	}
-	visits, err := f.store.Visits(t.Context(), store.Filter{})
-	if err != nil || len(visits) != 1 || visits[0].State != store.StateOpen {
-		t.Fatalf("stored visits after the undo whose answer was lost: %+v, error %v; want the one visit, open", visits, err)
+	for _, answer := range []string{"no response", "an answer of the web server"} {
+		gateway.Store(answer != "no response")
+		b.home()
+		b.Click(`[data-go=checkout]`)
+		b.screen("checkout")
+		b.Wait("the one name in the check-out list", `document.querySelector('#checkout .names button')?.textContent === 'Jane D.'`, 3*time.Second)
+		b.Click("#checkout .names button")
+		if held := b.Do(`document.querySelector('#checkout .names').inert && document.querySelector('#checkout .actions').inert`); held != true && answer == "no response" {
+			t.Error("while the check-out is pending, the names or Back can still be tapped")
+		}
+		release()
+		b.screen("done")
+		b.Click("#undo")
+		b.Wait("the Done screen to show the result of the undo", `document.querySelector('#done-title').textContent !== 'Goodbye, Jane.'`, 5*time.Second)
+		const unconfirmed = "The undo could not be confirmed.|Please open Check out. If your name is listed, you are still checked in."
+		if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != unconfirmed {
+			t.Errorf("after an undo that got %s the Done screen shows %q, want %q", answer, shown, unconfirmed)
+		}
+		visits, err := f.store.Visits(t.Context(), store.Filter{})
+		if err != nil || len(visits) != 1 || visits[0].State != store.StateOpen {
+			t.Fatalf("stored visits after an undo that got %s: %+v, error %v; want the one visit, open", answer, visits, err)
+		}
 	}
 	// The list the page points to shows the name again.
 	b.home()
@@ -526,9 +566,10 @@ func expectedScene(t *testing.T) {
 	f.intact()
 }
 
-// A list with a search box: a full name finds its entry, a late answer to an
-// earlier request changes nothing, and an answer that cannot be read leaves
-// the list usable.
+// A list with a search box: a full name finds its entry, also one typed
+// without its accent, while the box keeps its place; a list that cannot be
+// loaded says so, a late answer to an earlier request changes nothing, and an
+// answer that cannot be read leaves the list usable.
 func namesScene(t *testing.T) {
 	f := setup(t)
 	// held, when set, holds the next request for the list at the server, which
@@ -550,10 +591,12 @@ func namesScene(t *testing.T) {
 		}
 		f.handler.ServeHTTP(w, r)
 	}))
-	for n := range 12 {
+	for n := range 9 {
 		f.expect("NYC", 0, fmt.Sprintf("Guest%d Zed", n))
 	}
-	f.expect("NYC", 0, "Jane Doe")
+	for _, name := range []string{"Jane Doe", "Zoë Quinn", "Łukasz Nowak", "Guðþór Pálsson"} {
+		f.expect("NYC", 0, name)
+	}
 	list := func(what string) {
 		t.Helper()
 		b.Click(`[data-go=expected]`)
@@ -563,11 +606,29 @@ func namesScene(t *testing.T) {
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	list("thirteen names and the search box")
-	// The entry reads "Jane D."; the guest types the whole name.
-	b.Do(`(() => { const search = document.querySelector('#expected input'); search.value = 'Jane Doe'; search.dispatchEvent(new Event('input', { bubbles: true })); })()`)
-	if found := b.Do(`[...document.querySelectorAll('#expected .names button:not([hidden])')].map((button) => button.textContent).join('|')`); found != "Jane D." {
-		t.Errorf("the search for Jane Doe shows %q, want the one entry \"Jane D.\"", found)
+	place := `document.querySelector('#expected input').getBoundingClientRect().top`
+	top := b.Do(place)
+	// The entries read "Jane D." and "Zoë Q."; the guests type the whole name.
+	for typed, want := range map[string]string{"Jane Doe": "Jane D.", "Zoe Quinn": "Zoë Q.", "zoë": "Zoë Q.", "LUKASZ": "Łukasz N.", "łuk": "Łukasz N.", "Gudthor": "Guðþór P."} {
+		b.Do(`(() => { const search = document.querySelector('#expected input'); search.value = '` + typed + `'; search.dispatchEvent(new Event('input', { bubbles: true })); })()`)
+		if found := b.Do(`[...document.querySelectorAll('#expected .names button:not([hidden])')].map((button) => button.textContent).join('|')`); found != want {
+			t.Errorf("the search for %s shows %q, want the one entry %q", typed, found, want)
+		}
+		if now := b.Do(place); now != top {
+			t.Errorf("the search for %s moves its box from %v to %v pixels below the top of the window, want it to stay", typed, top, now)
+		}
 	}
+
+	// The list cannot be loaded: only Back is left on the screen.
+	b.Click(`#expected [data-go=about]`)
+	b.screen("about")
+	refused := &gate{make(chan struct{}), make(chan struct{})}
+	close(refused.release)
+	held.Store(refused)
+	b.Click(`[data-go=expected]`)
+	b.screen("expected")
+	b.Wait("the notice that the names could not be loaded", `document.querySelector('#notice').textContent === 'The names could not be loaded. Please go back and try again.'`, 3*time.Second)
+	b.uncovered("expected")
 
 	// The first request is held; the guest goes back and opens the list
 	// again, which is answered; then the first one fails.

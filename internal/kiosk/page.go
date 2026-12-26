@@ -57,7 +57,7 @@ type attentionPage struct {
 // enrollMessages are the failed-enrollment messages. Every invalid code gets
 // the same one, whatever the reason.
 var enrollMessages = map[string]string{
-	"failed": "Invalid enrollment code. Request a new code and try again.",
+	"failed": "Invalid enrollment code. Check the code and try again, or generate a new one on the Kiosks page.",
 	"wait":   fmt.Sprintf("Too many attempts. Try again in %d minutes.", enrollmentWindow/time.Minute),
 }
 

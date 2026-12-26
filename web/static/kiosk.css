@@ -86,8 +86,8 @@ small,
    show on an accent background. */
 .icon {
   flex: none;
-  inline-size: 1.5em;
-  block-size: 1.5em;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
 }
 
 .primary .icon {
@@ -142,7 +142,6 @@ button {
 /* The uploaded logo is shown as it is, untouched by the look. */
 .logo {
   display: block;
-  inline-size: auto;
   max-inline-size: 100%;
   block-size: clamp(4rem, 16vmin, 8rem);
   margin-inline: auto;
@@ -199,27 +198,17 @@ button {
     min-block-size: 9rem;
     font-size: 1.5rem;
   }
-
-  & .choices .icon {
-    inline-size: 3.5rem;
-    block-size: 3.5rem;
-  }
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
-  justify-content: space-between;
+  justify-content: center;
 
   & .primary {
     flex: 1 1 12rem;
   }
-
-  &:has(> :only-child) {
-    justify-content: center;
-  }
-
 }
 
 /* The buttons while their request is pending. */
@@ -414,6 +403,13 @@ legend {
     min-block-size: 4.5rem;
     font-size: 1.25rem;
   }
+}
+
+/* A screen with a search box starts at the top: the box keeps its place as
+   the list shrinks, and the names found stay above the on-screen keyboard. */
+section:has(> input:not([hidden])) {
+  align-self: stretch;
+  justify-content: start;
 }
 
 #attention,

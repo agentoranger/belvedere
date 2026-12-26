@@ -55,7 +55,7 @@ func TestUnenrolledDeviceGetsEnrollmentPage(t *testing.T) {
 		}
 	}
 	messages := map[string]string{
-		"/?enroll=failed": "Invalid enrollment code",
+		"/?enroll=failed": "Invalid enrollment code. Check the code and try again, or generate a new one on the Kiosks page.",
 		"/?enroll=wait":   "Too many attempts. Try again in 10 minutes.",
 		"/?enroll=other":  "",
 	}

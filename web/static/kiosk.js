@@ -43,6 +43,12 @@ let expected = ''; // the id of the expected guest the form was filled in from
 let checkedOut = null; // the id of the visit the Done screen can undo
 
 const firstName = (name) => name.trim().split(/\s+/)[0];
+// Names are searched without their accents: "Zoe" finds "Zoë". The letters
+// listed are mapped, because Unicode does not take them apart.
+const LETTERS = { ł: 'l', ø: 'o', đ: 'd', ð: 'd', ı: 'i',
+  æ: 'ae', œ: 'oe', ß: 'ss', þ: 'th' };
+const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  .replace(/[^ -~]/g, (letter) => LETTERS[letter] ?? letter);
 
 function say(text) {
   notice.textContent = text;
@@ -154,7 +160,8 @@ async function renewAgreement() {
   return true;
 }
 
-function problem(result) {
+// text says what to do when the answer names no reason.
+function problem(result, text = TRY_AGAIN) {
   const reason = result.data?.error;
   if (reason === 'unenrolled') {
     location.reload();
@@ -167,7 +174,7 @@ function problem(result) {
   } else if (reason === 'rate_limited') {
     say('Please wait a moment, then try again.');
   } else {
-    say(TRY_AGAIN);
+    say(text);
   }
 }
 
@@ -197,6 +204,13 @@ function proceed() {
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   proceed();
+});
+
+// Next on the tablet's keyboard arrives as Enter, which would submit the form.
+form.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.target.enterKeyHint !== 'next') return;
+  event.preventDefault();
+  event.target.closest('label').nextElementSibling.control.focus();
 });
 
 // I agree is enabled once the end of the text has been on screen.
@@ -238,8 +252,8 @@ agree.addEventListener('click', async () => {
 // twelve. Open visits that share a label also show their check-in time.
 let listing = 0; // counts the lists asked for
 async function listNames(screen, path, key, tap) {
-  const parts = ['input', '.names', '.lead'];
-  const [search, names, nobody] = parts.map((s) => screens.get(screen).querySelector(s));
+  const parts = ['input', '.names', '.lead', '.actions'];
+  const [search, names, nobody, actions] = parts.map((s) => screens.get(screen).querySelector(s));
   search.value = '';
   search.hidden = true;
   nobody.hidden = true;
@@ -251,7 +265,7 @@ async function listNames(screen, path, key, tap) {
   names.replaceChildren();
   if (current !== screen) return;
   if (!result.ok) {
-    problem(result);
+    problem(result, 'The names could not be loaded. Please go back and try again.');
     return;
   }
   const people = result.data[key];
@@ -261,16 +275,16 @@ async function listNames(screen, path, key, tap) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label(p);
-    button.dataset.find = label(p).toLowerCase();
+    button.dataset.find = plain(label(p));
     if (p.at && shared.get(label(p)).length > 1) {
       const since = document.createElement('small');
       since.textContent = `since ${p.at}`;
       button.append(since);
     }
     button.addEventListener('click', async () => {
-      names.inert = true;
+      names.inert = actions.inert = true; // no second tap and no way back while it is pending
       await tap(p);
-      names.inert = false;
+      names.inert = actions.inert = false;
     });
     names.append(button);
   }
@@ -282,7 +296,7 @@ async function listNames(screen, path, key, tap) {
 // a guest who types their full name still finds their entry.
 for (const search of document.querySelectorAll('input[type=search]')) {
   search.addEventListener('input', () => {
-    const wanted = firstName(search.value).toLowerCase();
+    const wanted = plain(firstName(search.value));
     for (const button of search.nextElementSibling.children) {
       button.hidden = !button.dataset.find.includes(wanted);
     }
@@ -321,10 +335,11 @@ async function fillIn(guest) {
   }
 }
 
-// The Done screen; after a check-out it offers Undo for a few seconds.
+// The Done screen; after a check-out it offers Undo for a few seconds. A name
+// that ends a sentence can bring its own period or comma ("Dr.", "Doe,").
 function finish(title, text, undoable = null) {
-  $('#done-title').textContent = title;
-  $('#done-text').textContent = text;
+  $('#done-title').textContent = title.replace(/[.,]+$/, '.');
+  $('#done-text').textContent = text.replace(/[.,]+$/, '.');
   checkedOut = undoable;
   undo.hidden = !undoable;
   clearTimeout(undoTimer);
@@ -342,9 +357,9 @@ undo.addEventListener('click', async () => {
   clearTimeout(idleTimer);
   const result = await call('POST', `/api/visits/${checkedOut}/checkout/undo`);
   if (current !== 'done') return;
-  // No response leaves the outcome unknown: the server may have undone it.
+  // Without the service's answer the outcome is unknown: it may have undone it.
   const [title, text] = result.ok ? ['Check-out undone.', 'You are still checked in.']
-    : result.status ? ['Unable to undo the check-out.', 'You remain checked out.']
+    : result.data?.error ? ['Unable to undo the check-out.', 'You remain checked out.']
       : ['The undo could not be confirmed.', UNCONFIRMED];
   finish(title, text);
 });
