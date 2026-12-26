@@ -5,13 +5,13 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -790,14 +790,27 @@ func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	}
 }
 
+// late is a connection whose writes return a moment after the other side has
+// what they wrote, as on a busy computer.
+type late struct{ net.Conn }
+
+func (l late) Write(data []byte) (int, error) {
+	n, err := l.Conn.Write(data)
+	time.Sleep(5 * time.Millisecond)
+	return n, err
+}
+
 // A message that Microsoft took whole may be sent although no answer says so.
-// One that it turned away or that never reached it is not. What is written to
-// a connection kept from an earlier call may reach nobody, so no message goes
-// over one. Microsoft Graph speaks HTTP/2, a server in between may not.
+// One that it turned away, that never reached it, or that something in between
+// answered is not. What is written to a connection kept from an earlier call
+// may reach nobody, so no message goes over one, nor over HTTP/2, which
+// Microsoft Graph offers: there it can be turned away after it was written.
+// The message is larger than what Go keeps in a buffer, as all that the service
+// sends are, so its answer can be here before its last write returns.
 func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 	t.Parallel()
 	const mail, token, mailbox = "/sendMail", "/token", "visitors@example.com"
-	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\nNothing more.\r\n")
+	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 200))
 	taken := make(chan struct{})
 	silent := func(_ http.ResponseWriter, r *http.Request) {
 		taken <- struct{}{}
@@ -838,7 +851,8 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		{"is not answered", mail, silent, true},
 		{"is taken before the connection breaks off", mail, brokenOff, true},
 		{"is accepted in an answer that breaks off", mail, torn(http.StatusAccepted), true},
-		{"is answered with a page", mail, page(http.StatusOK), true},
+		{"is accepted in an answer with a page", mail, page(http.StatusAccepted), true},
+		{"is answered with a page", mail, page(http.StatusOK), false},
 		{"is answered with a redirect and a page", mail, page(http.StatusFound), false},
 		{"is answered with a choice of addresses and a page", mail, page(http.StatusMultipleChoices), false},
 		{"is answered with 504", mail, status(http.StatusGatewayTimeout), true},
@@ -849,72 +863,77 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		{"waits for a token that never comes", token, silent, false},
 		{"waits for a token that is answered with 504", token, status(http.StatusGatewayTimeout), false},
 	}
-	for protocol, second := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
-		f := setup(t, true)
-		f.provider.Mailboxes = map[string]bool{mailbox: true}
-		tenant := f.provider.Handler()
-		// now is the index of the running test, or -1 while everything answers.
-		var now atomic.Int32
-		f.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			i := now.Load()
-			if i < 0 || !strings.HasSuffix(r.URL.Path, tests[i].path) {
-				tenant.ServeHTTP(w, r)
-				return
-			}
-			if r.Proto != protocol {
-				t.Errorf("the request came over %s, want %s", r.Proto, protocol)
-			}
-			_, _ = io.Copy(io.Discard, r.Body)
-			tests[i].reply(w, r)
-		}), second)
-		for i, tt := range tests {
-			// A new token, whose request leaves its connection open.
-			now.Store(-1)
-			if err := f.service.Check(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if tt.path == token {
-				f.service.forget()
-			}
-			now.Store(int32(i))
-			ctx, giveUp := context.WithCancel(t.Context())
-			// The server can have the whole message before the service's own
-			// hook, which runs before this one, has noted that it went out.
-			// The channel has room for every request of the call, also one
-			// that nobody waits for.
-			written := make(chan struct{}, 4)
-			traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-				GotConn: func(got httptrace.GotConnInfo) {
-					if got.Reused && tt.path == mail {
-						t.Errorf("%s: a message that %s went over the connection of an earlier call", protocol, tt.name)
-					}
-				},
-				WroteRequest: func(httptrace.WroteRequestInfo) { written <- struct{}{} },
-			})
-			go func() {
-				select {
-				case <-taken:
-					<-written
-				case <-ctx.Done():
-				}
-				giveUp()
-			}()
-			err := f.service.SendMail(traced, mailbox, message)
-			giveUp()
-			if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed != tt.unconfirmed || !errors.Is(err, ErrUnavailable) {
-				t.Errorf("%s: a message that %s: error %v, unconfirmed %v; want ErrUnavailable, unconfirmed %v", protocol, tt.name, err, unconfirmed, tt.unconfirmed)
-			}
+	f := setup(t, true)
+	f.provider.Mailboxes = map[string]bool{mailbox: true}
+	tenant := f.provider.Handler()
+	// now is the index of the running test, or -1 while everything answers.
+	var now atomic.Int32
+	f.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := now.Load()
+		if i < 0 || !strings.HasSuffix(r.URL.Path, tests[i].path) {
+			tenant.ServeHTTP(w, r)
+			return
 		}
-		// With a token at hand, it is the message that nobody takes.
+		if want := map[string]string{mail: "HTTP/1.1", token: "HTTP/2.0"}[tests[i].path]; r.Proto != want {
+			t.Errorf("the request to %s came over %s, want %s", tests[i].path, r.Proto, want)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		tests[i].reply(w, r)
+	}), true)
+	transport := f.idp.Client().Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		return late{conn}, err
+	}
+	f.service = f.open()
+	for i, tt := range tests {
+		// A new token, whose request leaves its connection open.
 		now.Store(-1)
-		if _, err := f.service.Token(t.Context()); err != nil {
+		if err := f.service.Check(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		f.idp.Close()
-		err := f.service.SendMail(t.Context(), mailbox, message)
-		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) {
-			t.Errorf("%s: a message while nothing answers at Microsoft's address: error %v, unconfirmed %v; want ErrUnavailable, not unconfirmed", protocol, err, unconfirmed)
+		if tt.path == token {
+			f.service.forget()
 		}
+		now.Store(int32(i))
+		ctx, giveUp := context.WithCancel(t.Context())
+		// The server can have the whole message before the service's own hook,
+		// which runs before this one, has noted that it went out. The channel
+		// has room for every request of the call, also one that nobody waits
+		// for.
+		written := make(chan struct{}, 4)
+		traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(got httptrace.GotConnInfo) {
+				if got.Reused && tt.path == mail {
+					t.Errorf("a message that %s went over the connection of an earlier call", tt.name)
+				}
+			},
+			WroteRequest: func(httptrace.WroteRequestInfo) { written <- struct{}{} },
+		})
+		go func() {
+			select {
+			case <-taken:
+				<-written
+			case <-ctx.Done():
+			}
+			giveUp()
+		}()
+		err := f.service.SendMail(traced, mailbox, message)
+		giveUp()
+		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed != tt.unconfirmed || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("a message that %s: error %v, unconfirmed %v; want ErrUnavailable, unconfirmed %v", tt.name, err, unconfirmed, tt.unconfirmed)
+		}
+	}
+	// With a token at hand, it is the message that nobody takes.
+	now.Store(-1)
+	if _, err := f.service.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.idp.Close()
+	err := f.service.SendMail(t.Context(), mailbox, message)
+	if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a message while nothing answers at Microsoft's address: error %v, unconfirmed %v; want ErrUnavailable, not unconfirmed", err, unconfirmed)
 	}
 }
 
@@ -929,9 +948,9 @@ func (e *ending) Close() error {
 	return e.Conn.Close()
 }
 
-// A dial outlasts the message that gave it up. Over HTTP/2 its connection then
-// waits, unused, for the next message, which would count as taken once it was
-// written, although the connection may have broken by then. So it is closed.
+// A dial outlasts the message that gave it up. Its connection does not wait for
+// the next message, which would count as taken once it was written, although
+// the connection may have broken by then: it is closed.
 func TestConnectionTooLateForItsMessageIsClosed(t *testing.T) {
 	t.Parallel()
 	const mailbox = "visitors@example.com"
@@ -984,140 +1003,59 @@ func TestConnectionTooLateForItsMessageIsClosed(t *testing.T) {
 	}
 }
 
-// breaking is a connection that breaks once it was given left bytes.
+// breaking is a connection that breaks once it has taken left writes.
 type breaking struct {
 	net.Conn
 	left int
 }
 
 func (b *breaking) Write(data []byte) (int, error) {
-	if b.left -= len(data); b.left < 0 {
+	if b.left--; b.left < 0 {
+		b.Conn.Close()
 		return 0, errors.New("the connection broke")
 	}
 	return b.Conn.Write(data)
 }
 
-// A message whose connection breaks while it is written was not taken: no
-// server acts on a part of a request.
+// A message whose connection breaks while it is written, down to the last
+// part, was not taken: no server acts on a part of a request. This one is as
+// large as the smallest that the service sends.
 func TestMessageCutOffWhileItIsWrittenIsNotUnconfirmed(t *testing.T) {
 	t.Parallel()
 	const mailbox = "visitors@example.com"
-	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 2000))
-	for protocol, second := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
-		f := setup(t, true)
-		f.provider.Mailboxes = map[string]bool{mailbox: true}
-		f.serve(f.provider.Handler(), second)
-		transport := f.idp.Client().Transport.(*http.Transport)
-		dial := transport.DialContext
-		// Once the message is sent, its connection takes the TLS handshake,
-		// the request's head and a part of the message.
-		var sending atomic.Bool
-		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			conn, err := dial(ctx, network, address)
-			if err != nil || !sending.Load() {
-				return conn, err
-			}
-			return &breaking{conn, 10_000}, nil
-		}
-		f.service = f.open()
-		if _, err := f.service.Token(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		sending.Store(true)
-		err := f.service.SendMail(t.Context(), mailbox, message)
-		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) || !strings.HasSuffix(err.Error(), "the connection broke") {
-			t.Errorf("%s: a message whose connection breaks while it is written: error %v, unconfirmed %v; want ErrUnavailable for that reason, not unconfirmed", protocol, err, unconfirmed)
-		}
-	}
-}
-
-// refuse takes one HTTP/2 request whole, answers that it was not processed, and
-// counts it.
-func refuse(conn net.Conn, refused *atomic.Int32) {
-	defer conn.Close()
-	// Each side begins with its settings, the client after a fixed preface.
-	if _, err := io.CopyN(io.Discard, conn, int64(len("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))); err != nil {
-		return
-	}
-	_, _ = conn.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0})
-	// A frame's head is its length in three bytes, its type, its flags and
-	// its stream in four bytes.
-	head := make([]byte, 9)
-	for {
-		if _, err := io.ReadFull(conn, head); err != nil {
-			return
-		}
-		if _, err := io.CopyN(io.Discard, conn, int64(head[0])<<16|int64(head[1])<<8|int64(head[2])); err != nil {
-			return
-		}
-		if head[3] == 0 && head[4]&1 != 0 {
-			// The end of the body: RST_STREAM with REFUSED_STREAM.
-			refused.Add(1)
-			_, _ = conn.Write(slices.Concat([]byte{0, 0, 4, 3, 0}, head[5:], []byte{0, 0, 0, 7}))
-		}
-	}
-}
-
-// A server that refuses an HTTP/2 request says that it did not process it, and
-// Go then makes the request again by itself, as often as it is refused. A
-// message that was refused so was not taken, although it was written whole each
-// time: not if it then finds no other connection, and not after the three
-// attempts that it has.
-func TestMessageRefusedUnreadIsNotUnconfirmed(t *testing.T) {
-	t.Parallel()
-	const mailbox = "visitors@example.com"
+	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 200))
 	f := setup(t, true)
+	f.provider.Mailboxes = map[string]bool{mailbox: true}
 	f.serve(f.provider.Handler(), true)
-	refusing, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: f.idp.TLS.Certificates, NextProtos: []string{"h2"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { refusing.Close() })
-	var refused atomic.Int32
-	go func() {
-		for {
-			conn, err := refusing.Accept()
-			if err != nil {
-				return
-			}
-			go refuse(conn, &refused)
-		}
-	}()
 	transport := f.idp.Client().Transport.(*http.Transport)
 	dial := transport.DialContext
-	// Once the message is sent, as many connections as are left lead to the
-	// server that refuses it, and there is no other.
-	var sending atomic.Bool
+	// left is what the message's connection takes, or -1 for the token's.
 	var left atomic.Int32
+	left.Store(-1)
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if !sending.Load() {
-			return dial(ctx, network, address)
+		conn, err := dial(ctx, network, address)
+		if err != nil || left.Load() < 0 {
+			return conn, err
 		}
-		if left.Add(-1) < 0 {
-			return nil, errors.New("no connection")
-		}
-		return dial(ctx, network, refusing.Addr().String())
+		return &breaking{conn, int(left.Load())}, nil
 	}
 	f.service = f.open()
 	if _, err := f.service.Token(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	sending.Store(true)
-	for _, tt := range []struct {
-		connections int32
-		reason      string
-	}{
-		{1, "no connection"},
-		// Last, since the dial for an attempt that is not made can end later.
-		{3, "the request was refused unread three times"},
-	} {
-		left.Store(tt.connections)
-		refused.Store(0)
-		err := f.service.SendMail(t.Context(), mailbox, []byte("Subject: A test\r\n\r\nNothing more.\r\n"))
-		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) || !strings.HasSuffix(err.Error(), tt.reason) || refused.Load() != tt.connections {
-			t.Errorf("a message to a server that refuses it unread, which %d connections reach: error %v, unconfirmed %v, refused %d times; want ErrUnavailable with the reason %q, not unconfirmed, and refused over each", tt.connections, err, unconfirmed, refused.Load(), tt.reason)
+	for writes := range 50 {
+		left.Store(int32(writes))
+		err := f.service.SendMail(t.Context(), mailbox, message)
+		sent := len(f.provider.Mail())
+		// Two writes are the TLS handshake, and the message takes several.
+		if err == nil && sent == 1 && writes > 3 {
+			return
+		}
+		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || sent != 0 || !errors.Is(err, ErrUnavailable) || !strings.HasSuffix(err.Error(), "the connection broke") {
+			t.Fatalf("a message whose connection breaks after %d writes: error %v, unconfirmed %v, messages sent %d; want ErrUnavailable for that reason, not unconfirmed, and none sent", writes, err, unconfirmed, sent)
 		}
 	}
+	t.Error("no message was sent over a connection that takes 49 writes")
 }
 
 // An address may hold characters that end a path or start a query; it
@@ -1527,8 +1465,9 @@ func TestAnswerOfAtMost4MiBIsRead(t *testing.T) {
 }
 
 // The client for emails keeps the limits of the one for every other call: its
-// time limit and proxy, no redirect, which would take the email and the token
-// to another host, and an answer cut one byte after 4 MiB. It speaks HTTP/2.
+// time limit and proxy, a certificate that the system trusts, no redirect,
+// which would take the email and the token to another host, and an answer cut
+// one byte after 4 MiB. It speaks HTTP/1.1 to a server that offers HTTP/2.
 func TestClientForEmailsKeepsTheLimits(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1539,6 +1478,7 @@ func TestClientForEmailsKeepsTheLimits(t *testing.T) {
 		_, _ = w.Write(make([]byte, maxAnswer+2))
 	}))
 	server.EnableHTTP2 = true
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	every := newClient()
@@ -1547,7 +1487,10 @@ func TestClientForEmailsKeepsTheLimits(t *testing.T) {
 	if client.Timeout != every.Timeout || every.Timeout == 0 || transport.Proxy == nil {
 		t.Errorf("the client for emails has a time limit of %v and a proxy setting %v, want %v and one", client.Timeout, transport.Proxy != nil, every.Timeout)
 	}
-	transport.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig
+	if _, err := client.Get(server.URL); !certs.Untrusted(err) {
+		t.Errorf("a server whose certificate no trusted CA issued, through the client for emails: error %v, want the certificate rejected", err)
+	}
+	transport.TLSClientConfig.RootCAs = server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	for path, want := range map[string]int{"/moved": http.StatusFound, "/": http.StatusOK} {
 		answer, err := client.Get(server.URL + path)
 		if err != nil {
@@ -1555,8 +1498,8 @@ func TestClientForEmailsKeepsTheLimits(t *testing.T) {
 		}
 		body, err := io.ReadAll(answer.Body)
 		answer.Body.Close()
-		if err != nil || answer.StatusCode != want || answer.Proto != "HTTP/2.0" || want == http.StatusOK && len(body) != maxAnswer+1 {
-			t.Errorf("%s through the client for emails: status %d over %s, %d bytes, error %v; want %d over HTTP/2.0, and of more than 4 MiB one byte beyond them", path, answer.StatusCode, answer.Proto, len(body), err, want)
+		if err != nil || answer.StatusCode != want || answer.Proto != "HTTP/1.1" || want == http.StatusOK && len(body) != maxAnswer+1 {
+			t.Errorf("%s through the client for emails: status %d over %s, %d bytes, error %v; want %d over HTTP/1.1, and of more than 4 MiB one byte beyond them", path, answer.StatusCode, answer.Proto, len(body), err, want)
 		}
 	}
 }

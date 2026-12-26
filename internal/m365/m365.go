@@ -294,7 +294,9 @@ func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
 
 // unshared returns a client with the limits of the one given, but which makes
 // a connection for each request and closes it after the answer: no email is
-// written to one that broke unnoticed (see graph).
+// written to one that broke unnoticed (see graph). It speaks HTTP/1.1. Over
+// HTTP/2 a server can turn a request away after it was written, and Go then
+// makes it again by itself or fails as if the server had taken it.
 func unshared(client *http.Client) *http.Client {
 	kept := client.Transport
 	if limited, is := kept.(capped); is {
@@ -307,10 +309,12 @@ func unshared(client *http.Client) *http.Client {
 	}
 	own := shared.Clone()
 	own.DisableKeepAlives = true
-	// A dial outlasts an email that gives up, and over HTTP/2 its connection
-	// then waits for the next email. It may do so for a second, while it is as
-	// good as a new one.
-	own.IdleConnTimeout = time.Second
+	own.Protocols = new(http.Protocols)
+	own.Protocols.SetHTTP1(true)
+	if own.TLSClientConfig != nil {
+		// The copy still offers HTTP/2 to the server.
+		own.TLSClientConfig.NextProtos = nil
+	}
 	mailer := *client
 	mailer.Transport = capped{own}
 	return &mailer

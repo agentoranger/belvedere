@@ -95,8 +95,9 @@ var ErrOff = errors.New("email is off")
 type Failure struct {
 	// Recipient is true if only this message or its recipient was refused
 	// and the delivery path works; if false, nothing can be sent until fixed.
-	// Unconfirmed is true if the server took the whole message and gave no
-	// answer: it may have delivered it, so sending it again may deliver a copy.
+	// Unconfirmed is true if the server took the whole message and did not
+	// confirm it: it may have delivered it, so sending it again may deliver a
+	// copy.
 	Recipient   bool
 	Unconfirmed bool
 	// Words describes the failure for an Administrator. It may quote the

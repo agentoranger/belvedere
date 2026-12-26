@@ -319,7 +319,8 @@ func (s *Service) refusal(status int, header http.Header, code, detail string) e
 }
 
 // send makes one request and decodes the response body, which is JSON or
-// empty. It returns the response's status and headers.
+// empty. It returns the response's status and headers, and the status also
+// with the error of a 2xx whose body cannot be read.
 func send(client *http.Client, request *http.Request, into any) (int, http.Header, error) {
 	response, err := client.Do(request)
 	if err != nil {
@@ -344,7 +345,7 @@ func send(client *http.Client, request *http.Request, into any) (int, http.Heade
 	// For a redirect or an error with an unreadable body, the status code
 	// alone gives the reason.
 	if err != nil && response.StatusCode < 300 {
-		return 0, nil, unavailable(err)
+		return response.StatusCode, nil, unavailable(err)
 	}
 	return response.StatusCode, response.Header, nil
 }

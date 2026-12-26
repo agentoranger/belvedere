@@ -56,27 +56,16 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	// whole is true once an email was written to its connection. Microsoft
 	// then has it, although no answer may say so, since the connection was
 	// made for it: one kept from an earlier call may have broken unnoticed,
-	// and what is written to it reaches nobody.
+	// and what is written to it reaches nobody. Go calls a request written
+	// while up to 4 KB of it may wait in a buffer. An email is larger, and
+	// the end of a larger one goes out without the buffer.
 	var whole atomic.Bool
 	switch body := body.(type) {
 	case nil:
 		sent = bytes.NewReader(nil)
 	case plain:
 		sent, kind, client = bytes.NewReader(body), "text/plain", s.mailer
-		attempts := 0
-		limited, giveUp := context.WithCancelCause(ctx)
-		defer giveUp(nil)
-		ctx = httptrace.WithClientTrace(limited, &httptrace.ClientTrace{
-			// A server can refuse an HTTP/2 request that it did not process.
-			// Go then makes it again over another connection, at once and as
-			// often as it is refused: without a limit the email's time would
-			// end within an attempt, and the email count as taken.
-			GetConn: func(string) {
-				whole.Store(false)
-				if attempts++; attempts > 3 {
-					giveUp(errors.New("the request was refused unread three times"))
-				}
-			},
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 			WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
 		})
 	default:
@@ -107,7 +96,10 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	raw := json.RawMessage{}
 	status, headers, err := send(client, request, &raw)
 	switch {
-	case err != nil && whole.Load():
+	case err != nil && (status == http.StatusAccepted || status == 0 && whole.Load()):
+		// An acceptance that breaks off, which can be here before whole is
+		// set, or no answer. An unreadable answer with any other status is not
+		// Microsoft's.
 		return &Unconfirmed{err}
 	case err != nil:
 		return err
