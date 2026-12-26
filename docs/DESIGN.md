@@ -170,7 +170,7 @@ Check-out takes two taps and under five seconds.
 
 - The list shows the site's open visits for today, most recent first, by first name and last initial. Over 12 visits, a search box filters the list by the first word typed, with or without its accents, so a guest who types a full name finds the entry. It never shows a company, a host or a full last name. Anyone in the lobby can check out any visit open today.
 - Tapping a name checks the visit out at once. The Done screen offers Undo for 5 seconds, or until the guest leaves it; the server accepts the undo only from the same kiosk within 15 seconds, as a `check_out_undone` event. The screen cannot be left while the undo is pending, and an undo that the service does not answer is displayed as unconfirmed, with where to look, never as failed.
-- A Host or an Administrator can close an open visit from the staff pages, as a `staff_check_out` event that records who did it.
+- A Host or an Administrator can close an open visit from the staff pages, as a `staff_check_out` event; who did it is in the service's log.
 - The service closes a visit with an `auto_close` event if it is still open at midnight in its site's time zone, or when its site is removed. Neither close is ever shown as a guest's check-out.
 
 ### Expected guests
