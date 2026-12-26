@@ -161,8 +161,10 @@ type Service struct {
 	// fault is the error that Fault returns. A save clears it.
 	fault error
 
-	// unconfirmed is the count that Unconfirmed returns.
+	// unconfirmed is the count that Unconfirmed returns, and tried is what
+	// Tried returns.
 	unconfirmed atomic.Int32
+	tried       atomic.Bool
 }
 
 // Open loads the stored settings, or starts with email off.
@@ -363,15 +365,17 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	err := s.send(ctx, to, letter)
 	failed, _ := errors.AsType[*Failure](err)
 	switch {
-	case err != nil && errors.Is(ctx.Err(), context.Canceled):
-		// The caller left, as a browser that closes the page of the test
-		// message. The server had no time to answer, so this says nothing
-		// about it.
+	case failed != nil && failed.Recipient, err != nil && errors.Is(ctx.Err(), context.Canceled):
+		// This says nothing about the server: the address alone was rejected,
+		// or the caller left, as a browser that closes the page of the test
+		// message, and the server had no time to answer.
+		return err
 	case failed != nil && failed.Unconfirmed:
 		s.unconfirmed.Add(1)
-	case failed == nil || !failed.Recipient:
+	default:
 		s.unconfirmed.Store(0)
 	}
+	s.tried.Store(true)
 	return err
 }
 
@@ -380,6 +384,12 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 // left before the answer, neither counts nor ends the row.
 func (s *Service) Unconfirmed() int {
 	return int(s.unconfirmed.Load())
+}
+
+// Tried reports whether, since the service started, a message has counted in
+// the row or ended it. Until one has, nothing is known of the server.
+func (s *Service) Tried() bool {
+	return s.tried.Load()
 }
 
 func (s *Service) send(ctx context.Context, to string, letter Letter) error {

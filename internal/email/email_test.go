@@ -1175,6 +1175,40 @@ func TestUnconfirmedMessagesInARowAreCounted(t *testing.T) {
 	}
 }
 
+// After a start nothing is known of the server until a message is confirmed, is
+// not confirmed, or fails as every message does. An address rejected alone and
+// a caller that leaves say nothing about it.
+func TestServerIsUnknownUntilAMessageHasAResult(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, settings := f.server(smtptest.StartTLS)
+	server.Refuse("gone@example.com", "550 5.1.1 No such user")
+	if err := f.mail.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	for _, tt := range []struct {
+		what, refusal string
+		mute          bool
+	}{
+		{"is confirmed", "", false},
+		{"is not confirmed", "", true},
+		{"fails as every message does", "554 5.7.1 Relaying denied", false},
+	} {
+		f.mail = f.open()
+		server.Mute(tt.mute)
+		server.RefuseAll(tt.refusal)
+		rejected, abandoned := f.mail.Send(t.Context(), "gone@example.com", arrived), f.mail.Send(left, "sam@example.com", arrived)
+		if rejected == nil || abandoned == nil || f.mail.Tried() {
+			t.Errorf("after a start, a message whose address is rejected and one whose caller has left: errors %v and %v, Tried %v; want both errors and false", rejected, abandoned, f.mail.Tried())
+		}
+		if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !f.mail.Tried() {
+			t.Errorf("after a message that %s: error %v, Tried false, want true", tt.what, err)
+		}
+	}
+}
+
 // over is a context that ends, for the reason err, as its message has a result.
 type over struct {
 	context.Context

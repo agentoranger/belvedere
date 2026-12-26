@@ -78,6 +78,10 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 			t.Errorf("%s after a start that could not load its settings does not contain %q: %s", path, wants[path], page)
 		}
 	}
+	// The settings raised the email alert, so its text names no restart.
+	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") {
+		t.Errorf("the text of the email delivery alert after a start that could not load the settings: %q, want that no email is sent", words)
+	}
 	// A rejected save leaves the line and the alert that no log is forwarded;
 	// a stored save removes them.
 	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), line) || !f.alerts.Raised(web.SyslogFailed) {

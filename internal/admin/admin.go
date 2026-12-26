@@ -495,8 +495,9 @@ type view struct {
 }
 
 // alertWords holds the banner text for each alert code except the directory
-// sync alert, whose text names the directory. AlertSays has a second text for
-// the email alert, for emails that are sent and not confirmed.
+// sync alert, whose text names the directory. AlertSays has two more texts for
+// the email alert: for emails that are sent and not confirmed, and for an
+// alert from before a restart, until an email shows which of the two it is.
 var alertWords = map[string]string{
 	web.ChainBroken:               "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.",
 	web.UpdateFailed:              "The last update failed. See the Updates page.",
@@ -521,6 +522,10 @@ func (h *Handler) AlertSays(code string) string {
 	switch {
 	case code == web.MailFailed && h.mail.Unconfirmed() > 0:
 		return "The mail server does not confirm emails. They may not arrive. Send a test email on the Notifications page for details."
+	case code == web.MailFailed && !h.mail.Tried() && h.mail.Fault() == nil:
+		// Raised without an email since the start, and not for settings that
+		// did not load.
+		return "Email delivery failed or was not confirmed before the service restarted. Emails may not arrive. Send a test email on the Notifications page for details."
 	case code != web.DirectoryFailed:
 		return cmp.Or(alertWords[code], code)
 	}

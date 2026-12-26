@@ -136,11 +136,13 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		t.Errorf("a page request sent an email directly: %+v; want no message at the SMTP server", server.Messages())
 	}
 
-	// The delivery alert is on every page, in an alert email's words.
+	// The delivery alert is on every page, in an alert email's words. Raised
+	// while no email had a result yet, it is from before a restart, and it can
+	// stand for either of the two things that raise it.
 	f.alerts.Set(web.MailFailed, true)
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
-	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") || !strings.Contains(page, words) {
-		t.Errorf("the text of the email delivery alert is %q; it lacks the expected prefix or is not shown on the Notifications page: %s", words, page)
+	if words := f.admin.AlertSays(web.MailFailed); words != "Email delivery failed or was not confirmed before the service restarted. Emails may not arrive. Send a test email on the Notifications page for details." || !strings.Contains(page, words) {
+		t.Errorf("the text of the email delivery alert after a restart is %q; it is not the expected one or not shown on the Notifications page: %s", words, page)
 	}
 	// A server that takes emails and confirms none gets each one all the same,
 	// so the banner does not say that none is sent.
