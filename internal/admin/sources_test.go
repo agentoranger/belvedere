@@ -369,11 +369,6 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	other, otherAuthority, err := ldaptest.Start()
-	if err != nil {
-		t.Fatal(err)
-	}
-	other.Close()
 
 	// The settings are saved whatever the sources return; one notice reports
 	// both the save and a source's failure.
@@ -388,10 +383,12 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	// Nobody listens on port 1. The port of a server that this test closed
+	// could by now belong to another test's.
 	for want, edit := range map[string]func(url.Values){
 		"the server rejected the Bind DN or Bind password":                   func(v url.Values) { v.Set("ldap_password", "not the password") },
-		"the server&#39;s certificate is not issued by the configured CA":    func(v url.Values) { v.Set("ldap_ca", otherAuthority) },
-		"the server is unreachable or rejected the connection":               func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
+		"the server&#39;s certificate is not issued by the configured CA":    func(v url.Values) { v.Set("ldap_ca", mustAuthority(t)) },
+		"the server is unreachable or rejected the connection":               func(v url.Values) { v.Set("ldap_port", "1") },
 		"the server&#39;s certificate is not issued by the configured CA or": func(v url.Values) { v.Set("ldap_host", "localhost") },
 	} {
 		body := save(http.StatusBadGateway, edit)
