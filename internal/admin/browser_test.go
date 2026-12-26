@@ -1206,6 +1206,7 @@ func usersRows(t *testing.T, b *browsertest.Browser) {
 	service := &unsteady{Handler: f.handler}
 	server := httptest.NewTLSServer(service)
 	t.Cleanup(server.Close)
+	t.Cleanup(server.CloseClientConnections) // Close would wait for an answer that a failed test still holds
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
 	// sent lists each row's form fields, sorted, one row per line.
@@ -1349,6 +1350,7 @@ func unansweredPost(t *testing.T, b *browsertest.Browser) {
 	service := &unsteady{Handler: f.handler}
 	server := httptest.NewTLSServer(service)
 	t.Cleanup(server.Close)
+	t.Cleanup(server.CloseClientConnections) // as in usersRows
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
 
