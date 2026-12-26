@@ -198,6 +198,13 @@ func (b *Busy) Error() string {
 	return fmt.Sprintf("Microsoft returned %d %s", b.Status, b.Code)
 }
 
+// Unconfirmed is the error of a request that Microsoft 365 took whole and did
+// not say what became of, so it may have been carried out. It wraps
+// ErrUnavailable and has the text of the failure alone.
+type Unconfirmed struct{ error }
+
+func (u *Unconfirmed) Unwrap() error { return u.error }
+
 // Unanswered words an ErrUnavailable for a page. A throttle or an outage of
 // Microsoft's own is an answer, and saying none would send an Administrator
 // to look for a network fault.

@@ -133,7 +133,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// delivered it, so the page does not say the send failed.
 	server.Mute(true)
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"lee@example.com"}}); code != http.StatusGatewayTimeout ||
-		!strings.Contains(body, `role="alert">The test email was sent to lee@example.com, but the SMTP server did not confirm it. Check whether it arrives.`) {
+		!strings.Contains(body, `role="alert">The test email was sent to lee@example.com, but the mail server did not confirm it. Check whether it arrives.`) {
 		t.Errorf("sending a test email to an SMTP server that does not confirm it: status %d, body %s; want 504 and the alert that the server did not confirm it", code, body)
 	}
 	server.Mute(false)

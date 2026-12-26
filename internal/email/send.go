@@ -29,7 +29,10 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 		return nil
 	}
 	refused, isRefused := errors.AsType[*m365.Refused](err)
+	_, unconfirmed := errors.AsType[*m365.Unconfirmed](err)
 	switch {
+	case unconfirmed:
+		return &Failure{Unconfirmed: true, cause: err, Words: "Microsoft did not confirm the message. It may have been delivered."}
 	case errors.Is(err, m365.ErrNotSetUp):
 		return &Failure{Words: "the " + m365.Unregistered, cause: err}
 	case isRefused && refused.Registration:

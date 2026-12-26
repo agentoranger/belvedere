@@ -498,6 +498,11 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 	if reflect.DeepEqual(n, w.last) {
 		return true
 	}
+	// The message before this one was taken, and with it came the request to
+	// wait with the next.
+	if !w.gate.Open() {
+		return false
+	}
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
 	err := w.gate.Deliver(ctx, func(ctx context.Context) error { return w.send(ctx, to, n) })
 	switch {

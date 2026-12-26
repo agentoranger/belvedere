@@ -1281,8 +1281,9 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 }
 
 // Microsoft Graph refuses one message or its recipient with 400, 413 or 422,
-// and the next message may still go. Any other refusal concerns them all:
-// taken for one message's, it would skip and lose each message in turn.
+// and the next message may still go, as after a 504, with which a message may
+// have been sent. Anything else concerns them all: taken for one message's,
+// it would skip and lose each message in turn.
 func TestGraphRefusalOfOneMessageDoesNotBlockTheNext(t *testing.T) {
 	t.Parallel()
 	// The tenant's Exchange Online refuses every message with this status.
@@ -1303,24 +1304,24 @@ func TestGraphRefusalOfOneMessageDoesNotBlockTheNext(t *testing.T) {
 	if err := f.mail.Save(Settings{Way: Graph, From: mailbox}, ""); err != nil {
 		t.Fatal(err)
 	}
+	const rejected, returned = "Microsoft Graph rejected the message (Some_Code).", "Microsoft Graph returned Some_Code."
 	for _, tt := range []struct {
-		status int
-		alone  bool
+		status             int
+		alone, unconfirmed bool
+		words              string
 	}{
-		{http.StatusBadRequest, true},
-		{http.StatusRequestEntityTooLarge, true},
-		{http.StatusUnprocessableEntity, true},
-		{http.StatusConflict, false},
-		{http.StatusGone, false},
+		{http.StatusBadRequest, true, false, rejected},
+		{http.StatusRequestEntityTooLarge, true, false, rejected},
+		{http.StatusUnprocessableEntity, true, false, rejected},
+		{http.StatusConflict, false, false, returned},
+		{http.StatusGone, false, false, returned},
+		{http.StatusServiceUnavailable, false, false, "Microsoft returned an error (503). Try again later."},
+		{http.StatusGatewayTimeout, false, true, "Microsoft did not confirm the message. It may have been delivered."},
 	} {
 		status.Store(int32(tt.status))
 		failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
-		words := "Microsoft Graph returned Some_Code."
-		if tt.alone {
-			words = "Microsoft Graph rejected the message (Some_Code)."
-		}
-		if failed.Recipient != tt.alone || failed.Words != words {
-			t.Errorf("a message that Microsoft Graph refuses with the status %d: failure %+v; want Recipient %v and the Words %q", tt.status, failed, tt.alone, words)
+		if failed.Recipient != tt.alone || failed.Unconfirmed != tt.unconfirmed || failed.Words != tt.words {
+			t.Errorf("a message that Microsoft Graph answers with the status %d: failure %+v; want Recipient %v, Unconfirmed %v and the Words %q", tt.status, failed, tt.alone, tt.unconfirmed, tt.words)
 		}
 	}
 }

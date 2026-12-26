@@ -332,21 +332,19 @@ func (s *Service) send(request *http.Request, into any) (int, http.Header, error
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer+1))
-	if err != nil {
-		return 0, nil, unavailable(err)
-	}
-	if len(body) > maxAnswer {
-		return 0, nil, unavailable(fmt.Errorf("a response larger than %d bytes", maxAnswer))
-	}
-	if body = bytes.TrimSpace(body); len(body) > 0 {
-		if err := json.Unmarshal(body, into); err != nil {
-			// For an error response with an unreadable body, the status
-			// code alone gives the reason.
-			if response.StatusCode >= 400 {
-				return response.StatusCode, response.Header, nil
-			}
-			return 0, nil, unavailable(fmt.Errorf("a response that is not JSON: %w", err))
+	switch {
+	case err != nil:
+	case len(body) > maxAnswer:
+		err = fmt.Errorf("a response larger than %d bytes", maxAnswer)
+	case len(bytes.TrimSpace(body)) > 0:
+		if err = json.Unmarshal(body, into); err != nil {
+			err = fmt.Errorf("a response that is not JSON: %w", err)
 		}
+	}
+	// For an error response with an unreadable body, the status code alone
+	// gives the reason.
+	if err != nil && response.StatusCode < 400 {
+		return 0, nil, unavailable(err)
 	}
 	return response.StatusCode, response.Header, nil
 }

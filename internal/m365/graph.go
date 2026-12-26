@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 // Person is a user in the tenant, with the fields the registration reads.
@@ -62,6 +64,14 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		}
 		sent = bytes.NewReader(text)
 	}
+	// Microsoft has the whole request, although no answer says so, if it was
+	// written over a connection made for it. One kept from an earlier call
+	// may have broken unnoticed, and what is written to it reaches nobody.
+	var fresh, whole atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn:      func(got httptrace.GotConnInfo) { fresh.Store(!got.Reused) },
+		WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
+	})
 	request, err := http.NewRequestWithContext(ctx, method, target, sent)
 	if err != nil {
 		return err
@@ -82,7 +92,10 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	}
 	raw := json.RawMessage{}
 	status, headers, err := s.send(request, &raw)
-	if err != nil {
+	switch {
+	case err != nil && fresh.Load() && whole.Load():
+		return &Unconfirmed{err}
+	case err != nil:
 		return err
 	}
 	if status < 200 || status > 299 {
@@ -91,7 +104,12 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		if status == http.StatusUnauthorized {
 			s.forget()
 		}
-		return s.refusal(status, headers, answer.Error.Code, answer.Error.Message)
+		err := s.refusal(status, headers, answer.Error.Code, answer.Error.Message)
+		if status == http.StatusGatewayTimeout {
+			// The gateway passed the request on and gave up waiting.
+			return &Unconfirmed{err}
+		}
+		return err
 	}
 	if into == nil || len(raw) == 0 {
 		return nil
@@ -170,6 +188,7 @@ func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) 
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
 	base64.StdEncoding.Encode(encoded, message)
 	// Escaping keeps the address one path segment even with / ? # or %; a
-	// name with an @ is never a dot segment.
-	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)
+	// name with an @ is never a dot segment. The connection is not kept, as
+	// the next message needs a new one to be known as taken (see graph).
+	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil, "Connection", "close")
 }

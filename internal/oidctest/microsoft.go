@@ -251,7 +251,7 @@ func refuseGraph(w http.ResponseWriter, code int, word, why string) {
 	answer(w, code, map[string]any{"error": map[string]string{"code": word, "message": why}})
 }
 
-// unwell answers a call to Teams or SharePoint as a service in trouble
+// unwell answers a call to one of the services as a service in trouble
 // does, and reports whether it did: while Stalled it never answers, and
 // while out it refuses the call with the status and code given, with
 // RetryAfter if it is set.
@@ -434,7 +434,9 @@ func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.sent = append(p.sent, Sent{Mailbox: mailbox, To: to.Address, Message: message})
 	p.mu.Unlock()
-	w.WriteHeader(http.StatusAccepted)
+	if !p.unwell(w, r, p.Late, http.StatusGatewayTimeout, "UnknownError") {
+		w.WriteHeader(http.StatusAccepted)
+	}
 }
 
 // Activity is a notification that Teams accepted for a user.

@@ -72,6 +72,9 @@ type Provider struct {
 	// message.
 	Mailboxes     map[string]bool
 	Undeliverable string
+	// Late makes Microsoft Graph return 504 Gateway Timeout, while it is
+	// true, for each message that Exchange Online sends.
+	Late bool
 	// Installed lists the users, by lower-case user principal name, for whom
 	// the registration's Teams app is installed.
 	Installed map[string]bool
@@ -83,10 +86,10 @@ type Provider struct {
 	Sites   []*Site
 	Down    bool
 	DownFor string
-	// RetryAfter, if set, is the Retry-After header of the answers of Busy
-	// and Down. Stalled makes Teams and SharePoint accept each call and
-	// never answer it, until the caller gives up; a handler still waiting
-	// reads it while a test sets it, so it is atomic.
+	// RetryAfter, if set, is the Retry-After header of the answers of Busy,
+	// Down and Late. Stalled makes Exchange Online, Teams and SharePoint
+	// accept each call and never answer it, until the caller gives up; a
+	// handler still waiting reads it while a test sets it, so it is atomic.
 	RetryAfter string
 	Stalled    atomic.Bool
 

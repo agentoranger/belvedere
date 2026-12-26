@@ -62,9 +62,6 @@ func setup(t *testing.T, credential bool) *fixture {
 	}
 	f.provider.Now = func() time.Time { return f.now }
 	f.provider.Permissions = []string{oidctest.UserReadBasicAll, oidctest.GroupMemberReadAll}
-	f.idp = httptest.NewTLSServer(f.provider.Handler())
-	t.Cleanup(f.idp.Close)
-	f.provider.Base = f.idp.URL
 	if credential {
 		pair, err := oidctest.Credential()
 		if err != nil {
@@ -78,11 +75,23 @@ func setup(t *testing.T, credential bool) *fixture {
 		}
 		f.provider.Certificate = func() []byte { return pair }
 	}
+	f.serve(f.provider.Handler(), false)
+	return f
+}
+
+// serve starts the tenant with these routes, over HTTP/2 if second, and
+// enters the registration in it.
+func (f *fixture) serve(routes http.Handler, second bool) {
+	f.t.Helper()
+	f.idp = httptest.NewUnstartedServer(routes)
+	f.idp.EnableHTTP2 = second
+	f.idp.StartTLS()
+	f.t.Cleanup(f.idp.Close)
+	f.provider.Base = f.idp.URL
 	f.service = f.open()
 	if err := f.service.Save(Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: f.provider.Login(), Graph: f.provider.Graph(), Teams: f.provider.Teams()}); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	return f
 }
 
 // open loads the data directory as the service does at startup.
@@ -775,6 +784,110 @@ func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	}
 	if f.provider.Asked("mail") != asked || len(f.provider.Mail()) != 1 {
 		t.Errorf("the mailbox names that are no addresses sent %d requests to Exchange Online, want 0 and no new message", f.provider.Asked("mail")-asked)
+	}
+}
+
+// A message that Microsoft took whole may be sent although no answer says so.
+// One that it turned away or that never reached it is not, and what is written
+// to a connection kept from an earlier call may reach nobody. Microsoft Graph
+// speaks HTTP/2, a server in between may not.
+func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	const mail, token, mailbox = "/sendMail", "/token", "visitors@example.com"
+	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\nNothing more.\r\n")
+	taken := make(chan struct{})
+	silent := func(_ http.ResponseWriter, r *http.Request) {
+		taken <- struct{}{}
+		<-r.Context().Done()
+	}
+	brokenOff := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	// torn breaks off within the body of an answer.
+	torn := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(code)
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+	}
+	tests := []struct {
+		name string
+		// path ends the address that answers; the others answer as usual.
+		path  string
+		reply http.HandlerFunc
+		// kept sends the message over the connection of an earlier call.
+		kept, unconfirmed bool
+	}{
+		{"is not answered", mail, silent, false, true},
+		{"is not answered on a connection kept from an earlier call", mail, silent, true, false},
+		{"is taken before the connection breaks off", mail, brokenOff, false, true},
+		{"is accepted in an answer that breaks off", mail, torn(http.StatusAccepted), false, true},
+		{"is answered with 504", mail, status(http.StatusGatewayTimeout), false, true},
+		{"is answered with 504 on a connection kept from an earlier call", mail, status(http.StatusGatewayTimeout), true, true},
+		{"is answered with 500", mail, status(http.StatusInternalServerError), false, false},
+		{"is answered with 503", mail, status(http.StatusServiceUnavailable), false, false},
+		{"is answered with a 503 that breaks off", mail, torn(http.StatusServiceUnavailable), false, false},
+		{"is answered with 429", mail, status(http.StatusTooManyRequests), false, false},
+		{"waits for a token that never comes", token, silent, false, false},
+		{"waits for a token that is answered with 504", token, status(http.StatusGatewayTimeout), false, false},
+	}
+	for protocol, second := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
+		f := setup(t, true)
+		f.provider.Mailboxes = map[string]bool{mailbox: true}
+		tenant := f.provider.Handler()
+		// now is the index of the running test, or -1 while everything answers.
+		var now atomic.Int32
+		f.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			i := now.Load()
+			if i < 0 || !strings.HasSuffix(r.URL.Path, tests[i].path) {
+				tenant.ServeHTTP(w, r)
+				return
+			}
+			if r.Proto != protocol {
+				t.Errorf("the request came over %s, want %s", r.Proto, protocol)
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			tests[i].reply(w, r)
+		}), second)
+		for i, tt := range tests {
+			// A new token, whose request leaves its connection open.
+			now.Store(-1)
+			if err := f.service.Check(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.kept {
+				f.idp.Client().CloseIdleConnections()
+				// A message's own connection is not kept for the next one.
+				if err := f.service.SendMail(t.Context(), mailbox, message); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.path == token {
+				f.service.forget()
+			}
+			now.Store(int32(i))
+			ctx, giveUp := context.WithCancel(t.Context())
+			go func() {
+				select {
+				case <-taken:
+				case <-ctx.Done():
+				}
+				giveUp()
+			}()
+			err := f.service.SendMail(ctx, mailbox, message)
+			giveUp()
+			if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed != tt.unconfirmed || !errors.Is(err, ErrUnavailable) {
+				t.Errorf("%s: a message that %s: error %v, unconfirmed %v; want ErrUnavailable, unconfirmed %v", protocol, tt.name, err, unconfirmed, tt.unconfirmed)
+			}
+		}
+		f.idp.Close()
+		err := f.service.SendMail(t.Context(), mailbox, message)
+		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: a message while nothing answers at Microsoft's address: error %v, unconfirmed %v; want ErrUnavailable, not unconfirmed", protocol, err, unconfirmed)
+		}
 	}
 }
 
