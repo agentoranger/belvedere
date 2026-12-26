@@ -135,7 +135,9 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 // result, with 200 for a clean sync, 409 while another sync runs, and 502
 // otherwise.
 func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
-	read, err := h.ReadDirectory(ctx)
+	// It goes on when the browser leaves: the settings saved are in force,
+	// and the next sync is due up to a day later.
+	read, err := h.ReadDirectory(context.WithoutCancel(ctx))
 	if err != nil {
 		web.Note(ctx, slog.String("directory_error", err.Error()))
 	}
@@ -519,8 +521,8 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 			found.Suggested = append(found.Suggested, SitePeople{Site: site.Code, People: len(people)})
 		}
 	}
-	// A canceled sync (a shutdown, or a browser that left the page) found no
-	// directory failing, so the alert stays as the last complete sync set it.
+	// A sync canceled by a shutdown found no directory failing, so the alert
+	// stays as the last complete sync set it.
 	if err := ctx.Err(); err != nil {
 		return found, err
 	}

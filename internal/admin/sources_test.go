@@ -1054,8 +1054,54 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	}
 }
 
-// A sync canceled by a browser leaving the page learns nothing: the alert
-// stays as the last complete sync set it.
+// An Administrator opens another page while the directories are read. The
+// sync goes on: the settings saved are in force, and the next sync that would
+// bring the lists in line with them is due a day later.
+func TestDirectorySyncOutlivesThePageThatStartedIt(t *testing.T) {
+	t.Parallel()
+	f, faults := failing(t)
+	server, session := f.directory()
+	const staff = "CN=New York Staff,OU=Groups," + base
+	entries := append(directoryEntries(), ldaptest.Group(staff), person("grace", "Grace Hopper", staff))
+	server.Set(entries...)
+	form := f.directoryForm(server.Port(), mustAuthorityOf(t, f))
+	form.Set("ldap_suggest_NYC", staff)
+	// leaving sends a request whose browser leaves once the first directory
+	// was read.
+	leaving := func(target string, form url.Values) {
+		t.Helper()
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		faults.After("SELECT i.user_id, i.subject", leave)
+		f.request("POST", target, session, form, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	}
+	suggested := func(after, want string) {
+		t.Helper()
+		if names, err := f.store.Suggestions(t.Context(), "NYC"); err != nil || strings.Join(names, "; ") != want {
+			t.Errorf("suggestions for NYC after %s, the page left meanwhile: %q, error %v, want %q", after, names, err, want)
+		}
+	}
+	leaving("/admin/sources", form)
+	suggested("a save that names a suggestion group", "Grace Hopper")
+	server.Set(append(entries, person("katherine", "Katherine Johnson", staff))...)
+	leaving("/admin/users", url.Values{"action": {"sync"}})
+	suggested("a sync that finds a new member", "Grace Hopper; Katherine Johnson")
+	form.Set("ldap_suggest_NYC", "")
+	form.Set("ldap_password", "")
+	leaving("/admin/sources", form)
+	suggested("a save that clears the suggestion group", "")
+	if slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("alerts after syncs that succeeded: %v, want no web.DirectoryFailed", f.alerts.List())
+	}
+	server.Close()
+	leaving("/admin/sources", url.Values{"action": {"sync"}})
+	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("alerts after a sync that did not reach Active Directory, the page left meanwhile: %v, want web.DirectoryFailed", f.alerts.List())
+	}
+}
+
+// A sync that the service's stop cuts off learns nothing: the alert stays as
+// the last complete sync set it.
 func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
