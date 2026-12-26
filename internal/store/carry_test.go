@@ -133,6 +133,14 @@ func TestRestoreAndResetCopyEveryColumn(t *testing.T) {
 	if was, is := wholeRows(t, old, "kiosk"), wholeRows(t, restored, "kiosk"); was != is {
 		t.Errorf("the restore did not copy every column of the kiosk row. A column is missing in tablets or keepTablets:\nwas %sis  %s", was, is)
 	}
+	// So is one that the snapshot does not have.
+	unknown := open(t)
+	if err := unknown.keepTablets(ctx, tablets); err != nil {
+		t.Fatal(err)
+	}
+	if was, is := wholeRows(t, old, "kiosk"), wholeRows(t, unknown, "kiosk"); was != is {
+		t.Errorf("the restore did not copy every column of a kiosk that the snapshot does not have. A column is missing in keepTablets:\nwas %sis  %s", was, is)
+	}
 
 	// A reset keeps a site and a setting unchanged. The only site must have
 	// position 1.

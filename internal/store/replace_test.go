@@ -96,6 +96,19 @@ func stage(t *testing.T, s *Store, path string) error {
 	return s.StageRestore(t.Context(), file, admin)
 }
 
+// restore returns the database after a restore of the snapshot at path.
+func restore(t *testing.T, s *Store, path string, at time.Time) *Store {
+	t.Helper()
+	if err := stage(t, s, path); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if replaced, err := ApplyPending(t.Context(), s.path, at); err != nil || replaced == nil {
+		t.Fatalf("ApplyPending: replacement %+v, error %v, want a replacement and no error", replaced, err)
+	}
+	return reopen(t, s.path)
+}
+
 // beside lists the database's folder, except the database's own files.
 func beside(t *testing.T, s *Store) []string {
 	t.Helper()
@@ -902,12 +915,12 @@ func TestRestoreKeepsCurrentKioskEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The revoked tablet's browser enrolled again as the second tablet.
-	_, second := enrolled(t, f.Store, "STL", "Dock", key, later)
+	dock, second := enrolled(t, f.Store, "STL", "Dock", key, later)
 	if _, _, err := f.CreateKiosk(ctx, "STL", "Spare", later); err != nil {
 		t.Fatal(err)
 	}
 	// One more tablet was enrolled since the snapshot, after the others.
-	_, third := enrolled(t, f.Store, "STL", "Gate", nil, later)
+	gate, third := enrolled(t, f.Store, "STL", "Gate", nil, later.Add(time.Second))
 	if err := stage(t, f.Store, path); err != nil {
 		t.Fatal(err)
 	}
@@ -920,14 +933,14 @@ func TestRestoreKeepsCurrentKioskEnrollment(t *testing.T) {
 	if _, err := s.KioskByToken(ctx, f.token); !errors.Is(err, ErrNotFound) {
 		t.Errorf("KioskByToken for the kiosk that was revoked after the snapshot: error %v, want ErrNotFound", err)
 	}
-	if k, err := s.KioskByToken(ctx, second); err != nil || k.Site != "STL" || k.Label != "Dock" || !bytes.Equal(k.Key, key) {
-		t.Errorf("KioskByToken for the kiosk that was enrolled after the snapshot: %+v, error %v, want the site STL, the label Dock and the browser's key", k, err)
+	if k, err := s.KioskByToken(ctx, second); err != nil || k.ID != dock.ID || k.Site != "STL" || k.Label != "Dock" || !bytes.Equal(k.Key, key) {
+		t.Errorf("KioskByToken for the kiosk that was enrolled after the snapshot: %+v, error %v, want the number %d, the site STL, the label Dock and the browser's key", k, err, dock.ID)
 	}
 	if k, err := s.KioskByKey(ctx, key); err != nil || k.Label != "Dock" {
 		t.Errorf("KioskByKey after the restore: %+v, error %v, want the kiosk with the label Dock", k, err)
 	}
-	if k, err := s.KioskByToken(ctx, third); err != nil || k.Label != "Gate" {
-		t.Errorf("KioskByToken for the second kiosk that was enrolled after the snapshot: %+v, error %v, want the kiosk with the label Gate", k, err)
+	if k, err := s.KioskByToken(ctx, third); err != nil || k.ID != gate.ID || k.Label != "Gate" {
+		t.Errorf("KioskByToken for the second kiosk that was enrolled after the snapshot: %+v, error %v, want the kiosk with the number %d and the label Gate", k, err, gate.ID)
 	}
 	if list, err := s.Kiosks(ctx); err != nil || len(list) != 3 {
 		t.Errorf("kiosks after the restore: %+v, error %v, want 3", list, err)
@@ -937,40 +950,119 @@ func TestRestoreKeepsCurrentKioskEnrollment(t *testing.T) {
 	}
 }
 
+// A tablet revoked here stays so, whichever snapshots are restored after
+// another, and one in use is one tablet still. The first may not know the
+// tablet, or have given its number to another, so that it gets a new one, and
+// the second is from before the change. In each the tablet has a twin: a form
+// sent twice registers a tablet twice within a second.
+func TestLaterRestoreFindsKioskAgain(t *testing.T) {
+	t.Parallel()
+	key := bytes.Repeat([]byte{7}, 32)
+	const revokedBefore, revokedBetween, newCookie = "revoked before both", "revoked between them", "given a new cookie between them"
+	for _, own := range []bool{true, false} {
+		for _, change := range []string{revokedBefore, revokedBetween, newCookie} {
+			first := "a snapshot of another installation"
+			if own {
+				first = "an older snapshot"
+			}
+			t.Run(change+", first "+first, func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				s, theirs := open(t), open(t)
+				enrolled(t, s, "NYC", "Lobby", nil, t0)
+				early := snapshot(t, s)
+				if !own {
+					for i := range 3 {
+						enrolled(t, theirs, "PIT", "Lobby", nil, t0.Add(time.Duration(i)*time.Second))
+					}
+					early = snapshot(t, theirs)
+				}
+				later := t0.Add(time.Minute)
+				if _, _, err := s.CreateKiosk(ctx, "STL", "Gate", later); err != nil {
+					t.Fatal(err)
+				}
+				gate, token := enrolled(t, s, "STL", "Gate", key, later)
+				late := snapshot(t, s)
+
+				revoke := func(id int64) {
+					t.Helper()
+					if err := s.RevokeKiosk(ctx, id, later.Add(time.Minute)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if change == revokedBefore {
+					revoke(gate.ID)
+				}
+				s = restore(t, s, early, later.Add(time.Hour))
+				if change != revokedBefore {
+					k, err := s.KioskByToken(ctx, token)
+					if err != nil || (k.ID == gate.ID) != own {
+						t.Fatalf("the tablet after the first restore: %+v, error %v; want it enrolled, and its number still %d: %v", k, err, gate.ID, own)
+					}
+					if change == revokedBetween {
+						revoke(k.ID)
+					} else if token, err = s.Reenroll(ctx, k.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				s = restore(t, s, late, later.Add(2*time.Hour))
+
+				_, byToken := s.KioskByToken(ctx, token)
+				_, byKey := s.KioskByKey(ctx, key)
+				if change == newCookie {
+					if byToken != nil || byKey != nil {
+						t.Errorf("the tablet in use after the second restore: by its token, error %v, by its key, error %v, want no error", byToken, byKey)
+					}
+				} else if !errors.Is(byToken, ErrNotFound) || !errors.Is(byKey, ErrNotFound) {
+					t.Errorf("the revoked tablet after the second restore: by its token, error %v, by its key, error %v, want ErrNotFound for both", byToken, byKey)
+				}
+				list, err := s.Kiosks(ctx)
+				list = slices.DeleteFunc(list, func(k Kiosk) bool { return k.Site != "STL" || k.EnrolledAt.IsZero() })
+				if err != nil || len(list) != 1 || list[0].RevokedAt.IsZero() != (change == newCookie) {
+					t.Errorf("the tablet's rows after the second restore: %+v, error %v, want one, revoked: %v", list, err, change != newCookie)
+				}
+			})
+		}
+	}
+}
+
 // Another installation numbers its tablets independently: the local tablet
-// gets a new number, and the snapshot's keeps the one its events use.
+// gets a new number where the snapshot's has its own, which its events use.
 func TestRestoreFromOtherInstallationKeepsBothKiosks(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	elsewhere := setup(t)
-	elsewhere.checkIn(t, 1, "Ada Lovelace", t0)
-	path := snapshot(t, elsewhere.Store)
+	for name, first := range map[string]struct {
+		site string
+		at   time.Time
+	}{
+		"registered at another time": {"NYC", t0.Add(time.Hour)},
+		"registered at another site": {"PIT", t0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			elsewhere := setup(t)
+			elsewhere.checkIn(t, 1, "Ada Lovelace", t0)
+			path := snapshot(t, elsewhere.Store)
 
-	here := open(t)
-	_, code, err := here.CreateKiosk(ctx, "NYC", "Lobby", t0.Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := here.Enroll(ctx, code, nil, t0.Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stage(t, here, path); err != nil {
-		t.Fatal(err)
-	}
-	here.Close()
-	if _, err := ApplyPending(ctx, here.path, t0.Add(2*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-
-	s := reopen(t, here.path)
-	theirs, err := s.KioskByToken(ctx, elsewhere.token)
-	if err != nil || theirs.ID != elsewhere.kiosk.ID {
-		t.Errorf("KioskByToken for the snapshot's kiosk: %+v, error %v, want the ID it has in the snapshot", theirs, err)
-	}
-	ours, err := s.KioskByToken(ctx, token)
-	if err != nil || ours.ID == theirs.ID {
-		t.Errorf("KioskByToken for the kiosk that was enrolled in this installation: %+v, error %v, want an ID other than the ID of the snapshot's kiosk", ours, err)
+			here := open(t)
+			lobby, token := enrolled(t, here, first.site, "Lobby", nil, first.at)
+			if lobby.ID != elsewhere.kiosk.ID {
+				t.Fatalf("the two installations' first kiosks have the numbers %d and %d, want one number", lobby.ID, elsewhere.kiosk.ID)
+			}
+			dock, second := enrolled(t, here, "NYC", "Dock", nil, t0.Add(time.Hour+time.Minute))
+			s := restore(t, here, path, t0.Add(2*time.Hour))
+			theirs, err := s.KioskByToken(ctx, elsewhere.token)
+			if err != nil || theirs.ID != elsewhere.kiosk.ID {
+				t.Errorf("KioskByToken for the snapshot's kiosk: %+v, error %v, want the ID it has in the snapshot", theirs, err)
+			}
+			ours, err := s.KioskByToken(ctx, token)
+			if err != nil || ours.ID == theirs.ID || ours.Label != "Lobby" {
+				t.Errorf("KioskByToken for the kiosk that was enrolled in this installation: %+v, error %v, want the label Lobby and an ID other than the ID of the snapshot's kiosk", ours, err)
+			}
+			if k, err := s.KioskByToken(ctx, second); err != nil || k.ID != dock.ID || k.Label != "Dock" {
+				t.Errorf("KioskByToken for the kiosk whose number the snapshot does not have: %+v, error %v, want the label Dock and the ID %d, as before", k, err, dock.ID)
+			}
+		})
 	}
 }
 
@@ -1025,28 +1117,17 @@ func TestRestoreCompletedBySecondStartKeepsKioskKey(t *testing.T) {
 func TestRestoreOfSnapshotThatEndsWithRestoreEvent(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	restore := func(s *Store, path string, at time.Time) *Store {
-		t.Helper()
-		if err := stage(t, s, path); err != nil {
-			t.Fatal(err)
-		}
-		s.Close()
-		if replaced, err := ApplyPending(ctx, s.path, at); err != nil || replaced == nil {
-			t.Fatalf("ApplyPending: replacement %+v, error %v, want a replacement and no error", replaced, err)
-		}
-		return reopen(t, s.path)
-	}
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
 	first := snapshot(t, f.Store)
 
 	// This snapshot ends with a restore event.
-	f.Store = restore(f.Store, first, t0.Add(time.Hour))
+	f.Store = restore(t, f.Store, first, t0.Add(time.Hour))
 	second := snapshot(t, f.Store)
 	saved := headOf(t, f.Store)
 	f.checkIn(t, 2, "Grace Hopper", t0.Add(2*time.Hour))
 	old := headOf(t, f.Store)
-	s := restore(f.Store, second, t0.Add(3*time.Hour))
+	s := restore(t, f.Store, second, t0.Add(3*time.Hour))
 	if ev := lastEvent(t, s); ev.Type != visit.Restore || ev.Seq != saved.Seq+1 || ev.PrevHash != saved.Hash || ev.ReplacedHead != old.Hash {
 		t.Errorf("the last event after the second restore: %+v, want a restore event appended to the snapshot's chain (after event %d) that records the replaced chain head %s", ev, saved.Seq, old.Hash)
 	}
@@ -1065,10 +1146,10 @@ func TestRestoreOfSnapshotThatEndsWithRestoreEvent(t *testing.T) {
 	}
 
 	// Over empty databases both restores replace the same head.
-	once := restore(open(t), first, t0.Add(time.Hour))
+	once := restore(t, open(t), first, t0.Add(time.Hour))
 	again := snapshot(t, once)
 	saved = headOf(t, once)
-	twice := restore(open(t), again, t0.Add(2*time.Hour))
+	twice := restore(t, open(t), again, t0.Add(2*time.Hour))
 	if ev := lastEvent(t, twice); ev.Type != visit.Restore || ev.Seq != saved.Seq+1 || ev.PrevHash != saved.Hash || ev.ReplacedHead != visit.GenesisHash {
 		t.Errorf("the last event after the second restore over an empty database: %+v, want a restore event appended to the snapshot's chain (after event %d) that records the chain head of an empty database", ev, saved.Seq)
 	}

@@ -303,9 +303,11 @@ type tablet struct {
 	key any
 }
 
+// tablets lists every tablet, the highest number first, so that one which
+// gets a new number in keepTablets takes none that a later one still has.
 func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT id, site, label, created_at, code_hash, code_expires_at,
-		token_hash, enrolled_at, revoked_at, device_key FROM kiosk ORDER BY id`)
+		token_hash, enrolled_at, revoked_at, device_key FROM kiosk ORDER BY id DESC`)
 	return collect(rows, err, func(row scanner) (tablet, error) {
 		var t tablet
 		err := row.Scan(&t.id, &t.site, &t.label, &t.created, &t.codeHash, &t.codeExpires, &t.tokenHash, &t.enrolled, &t.revoked, &t.key)
@@ -315,10 +317,12 @@ func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 
 // keepTablets copies the current tablets into a restored database, so a
 // restore forces no re-enrollment and revives no revoked tablet. A tablet
-// the snapshot also has takes its current state; one enrolled since is
-// added under a new id, as the snapshot's events may use its id for another
-// tablet. One only the snapshot has stays, minus any key a browser here
-// holds: a key belongs to the row that browser's cookie names.
+// the snapshot also has takes its current state. One it does not have is
+// added if it was ever enrolled, also a revoked one, which a later restore
+// could revive otherwise; it keeps its number unless the snapshot has
+// another tablet under it, which its events may name. One only the snapshot
+// has stays, minus any key a browser here holds: a key belongs to the row
+// that browser's cookie names.
 func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range list {
@@ -327,18 +331,21 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ? AND token_hash IS NOT ?`, t.key, t.tokenHash); err != nil {
 				return err
 			}
-			// Same tablet: same id, site and creation time.
+			// Same tablet: same site and creation time, and the same number
+			// or, where an earlier restore changed that, the same time of
+			// enrollment.
 			same, err := changed(tx.ExecContext(ctx, `UPDATE OR IGNORE kiosk
 				SET label = ?, code_hash = ?, code_expires_at = ?, token_hash = ?, enrolled_at = ?, revoked_at = ?, device_key = ?
-				WHERE id = ? AND site = ? AND created_at = ?`,
-				t.label, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.key, t.id, t.site, t.created))
+				WHERE site = ? AND created_at = ? AND (id = ? OR enrolled_at = ?)`,
+				t.label, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.key, t.site, t.created, t.id, t.enrolled))
 			if err != nil {
 				return err
 			}
-			// Of the other tablets, only one in use gets a row.
-			if same == 0 && t.tokenHash.Valid && !t.revoked.Valid {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kiosk (site, label, token_hash, created_at, enrolled_at, device_key)
-					VALUES (?, ?, ?, ?, ?, ?)`, t.site, t.label, t.tokenHash, t.created, t.enrolled, t.key); err != nil {
+			if same == 0 && t.enrolled.Valid {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kiosk
+					(id, site, label, created_at, code_hash, code_expires_at, token_hash, enrolled_at, revoked_at, device_key)
+					VALUES ((SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM kiosk WHERE id = ?1)), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					t.id, t.site, t.label, t.created, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.key); err != nil {
 					return err
 				}
 			}
