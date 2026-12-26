@@ -900,7 +900,7 @@ func BenchmarkScheduler(b *testing.B) {
 			b.StartTimer()
 			purged, err := s.Purge(b.Context(), cutoff, t0)
 			b.StopTimer()
-			if purged != purgeAtOnce || err == nil || !strings.Contains(err.Error(), "a reader blocked it") {
+			if purged != purgeAtOnce || err == nil || !strings.Contains(err.Error(), "as behind a reader") {
 				b.Fatalf("Purge beside a long reader: purged %d, error %v, want %d and the checkpoint blocked", purged, err, purgeAtOnce)
 			}
 			release()

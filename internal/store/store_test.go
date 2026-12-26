@@ -547,8 +547,9 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	}
 	began := time.Now()
 	purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
-	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owed() {
-		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and an error that contains \"a reader blocked it\"", purged, owed(), err)
+	const words = "checkpoint after the purge: not finished within 250ms, as behind a reader, and due again at the next run"
+	if purged != 1 || err == nil || err.Error() != words || !owed() {
+		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and the error %q", purged, owed(), err, words)
 	}
 	if waited := time.Since(began); waited > 2*time.Second {
 		t.Errorf("Purge while a reader holds a transaction open took %v, with every check-in waiting behind it; want it to give up within %v", waited, purgeWait)

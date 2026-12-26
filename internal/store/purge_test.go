@@ -194,7 +194,7 @@ func TestPurgeDuringCheckInsTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 			n, err := f.purge(ctx, before, t0, 5)
 			// A checkpoint a reader blocked is retried by the next run; what
 			// the run purged still counts.
-			if err != nil && !strings.Contains(err.Error(), "a reader blocked it") {
+			if err != nil && !strings.Contains(err.Error(), "as behind a reader") {
 				if ctx.Err() == nil {
 					t.Error(err)
 				}

@@ -74,8 +74,8 @@ func TestPurgeErasureIsOwedAcrossARestart(t *testing.T) {
 	if _, err := f.write.Exec("PRAGMA busy_timeout = 100"); err != nil {
 		t.Fatal(err)
 	}
-	if purged, err := f.Purge(ctx, before, t0); purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owes(f.Store) {
-		t.Fatalf("Purge while a reader holds a snapshot: purged %d, error %v, checkpoint owed %v, want 1, an error that a reader blocked it, and owed", purged, err, owes(f.Store))
+	if purged, err := f.Purge(ctx, before, t0); purged != 1 || err == nil || !strings.Contains(err.Error(), "as behind a reader") || !owes(f.Store) {
+		t.Fatalf("Purge while a reader holds a snapshot: purged %d, error %v, checkpoint owed %v, want 1, an error that names a reader, and owed", purged, err, owes(f.Store))
 	}
 	if !bytes.Contains(onDisk(t, f.path), []byte("Purged Guest")) {
 		t.Fatal("the purged name is not on disk while the checkpoint is owed, so the test proves nothing about the checkpoint")
@@ -94,8 +94,8 @@ func TestPurgeErasureIsOwedAcrossARestart(t *testing.T) {
 	if _, err := s.write.Exec("PRAGMA busy_timeout = 100"); err != nil {
 		t.Fatal(err)
 	}
-	if purged, err := s.Purge(ctx, before, t0); purged != 0 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owes(s) {
-		t.Errorf("Purge after the restart while the reader is still there: purged %d, error %v, owed %v, want 0, an error that a reader blocked it, and owed", purged, err, owes(s))
+	if purged, err := s.Purge(ctx, before, t0); purged != 0 || err == nil || !strings.Contains(err.Error(), "as behind a reader") || !owes(s) {
+		t.Errorf("Purge after the restart while the reader is still there: purged %d, error %v, owed %v, want 0, an error that names a reader, and owed", purged, err, owes(s))
 	}
 	if err := snapshot.Rollback(); err != nil {
 		t.Fatal(err)

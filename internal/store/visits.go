@@ -542,8 +542,8 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 		heldUp, err = true, nil
 	}
 	if err == nil && heldUp {
-		// The checkpoint is still owed; the next run retries it.
-		err = errors.New("a reader blocked it")
+		// A slow disk looks the same. The checkpoint is still owed.
+		err = fmt.Errorf("not finished within %v, as behind a reader, and due again at the next run", purgeWait)
 	}
 	if err != nil {
 		return purged, fmt.Errorf("checkpoint after the purge: %w", err)
