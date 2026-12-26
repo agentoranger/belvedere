@@ -129,14 +129,23 @@ type way struct {
 	// only: a check-in or a save also starts a run, and two can fall within
 	// one timeout or throttling answer. missed: failed in this run; held:
 	// the gate was closed; works: what this run's walk reported; last: the
-	// message last sent, to lastTo.
+	// message last sent, until it is recorded as sent.
 	minute bool
 	misses int
 	missed bool
 	held   bool
 	works  bool
-	lastTo string
 	last   notice
+}
+
+// recorded passes on the result of recording what was sent. Once that is
+// recorded, an equal message is about something else: the same alert raised
+// again, or another guest of that name.
+func (w *way) recorded(err error) error {
+	if err == nil {
+		w.last = notice{}
+	}
+	return err
 }
 
 // notice is one notification, in the form for each channel.
@@ -306,9 +315,12 @@ func (s *Service) forget(ctx context.Context, keys ...string) error {
 func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.store.ForgetArrivals(ctx, now.Add(-remembered)); err != nil {
-		return err
-	}
+	// The deletion comes last: a full disk refuses it, and what is due goes
+	// out all the same.
+	return errors.Join(s.sendDue(ctx, now, minute), s.store.ForgetArrivals(ctx, now.Add(-remembered)))
+}
+
+func (s *Service) sendDue(ctx context.Context, now time.Time, minute bool) error {
 	// Concurrently, so a channel slow to fail does not delay the other.
 	failed := make([]error, len(s.ways))
 	var walks sync.WaitGroup
@@ -404,7 +416,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 					return false, place.Keep(ctx, place.Seq)
 				}
 			}
-			if err := place.Keep(kept, a.Seq); err != nil {
+			if err := w.recorded(place.Keep(kept, a.Seq)); err != nil {
 				return false, err
 			}
 		}
@@ -423,7 +435,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 		if !s.send(ctx, w, w.reach(e.Person), s.scheduled(e), slog.String("expected", e.ID), slog.String("site", e.Site)) {
 			return false, nil
 		}
-		if err := s.store.Told(kept, w.name, e.ID, now); err != nil {
+		if err := w.recorded(s.store.Told(kept, w.name, e.ID, now)); err != nil {
 			return false, err
 		}
 	}
@@ -447,7 +459,11 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 	if len(raised) > 0 {
 		now = strings.Join(raised, ",")
 	}
-	if told == now || told != "" && !minute {
+	if told == now {
+		// An alert whose email was not recorded may have ended since.
+		return mail.recorded(nil)
+	}
+	if told != "" && !minute {
 		return nil
 	}
 	if to != "" && told != "" {
@@ -460,7 +476,7 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 		}
 	}
 	// As in walk, stored even during a stop.
-	return s.store.Keep(context.WithoutCancel(ctx), alertsKey, now)
+	return mail.recorded(s.store.Keep(context.WithoutCancel(ctx), alertsKey, now))
 }
 
 // unconfirmed reports whether a mail server took a whole message and gave
@@ -480,16 +496,16 @@ func (s *Service) raised() []string {
 // names the recipient, and logs a channel's failure once, when its alert is
 // raised.
 func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
-	// On a full disk, what was sent cannot be recorded as sent, and every run
-	// would send it again.
-	if to == w.lastTo && reflect.DeepEqual(n, w.last) {
+	// Sent already, and not recorded as sent, as on a full disk, where every
+	// run would send it again.
+	if reflect.DeepEqual(n, w.last) {
 		return true
 	}
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
 	err := w.gate.Deliver(ctx, func(ctx context.Context) error { return w.send(ctx, to, n) })
 	switch {
 	case err == nil:
-		w.lastTo, w.last = to, n
+		w.last = n
 		w.misses = 0
 		s.alerts.Set(w.failed, false)
 		s.logger.InfoContext(ctx, "a notification was sent", about...)
@@ -500,6 +516,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		return false
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.
+		w.last = n
 		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again",
 			append(about, slog.String(w.fault, err.Error()))...)
 		return true
