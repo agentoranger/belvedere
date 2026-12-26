@@ -207,7 +207,8 @@ func (s *Store) Verify(ctx context.Context, recorded *Head) (Report, error) {
 	if !*report.Recorded {
 		keep = fmt.Sprintf("%d %s", recorded.Seq, recorded.Hash)
 	}
-	if err := s.Keep(ctx, missingHead, keep); err != nil {
+	// A caller that leaves now is no problem of the record.
+	if err := s.Keep(context.WithoutCancel(ctx), missingHead, keep); err != nil {
 		report.problem("Failed to keep the recorded chain head for later checks: %v", err)
 	}
 	return report, nil

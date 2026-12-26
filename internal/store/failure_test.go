@@ -695,6 +695,42 @@ func TestVerifyReportsAKeptHeadItCannotReadOrStore(t *testing.T) {
 	}
 }
 
+// The browser leaves when the chain is verified and the head it entered is
+// not stored yet. That is no problem of the record, and a head the chain
+// lacks is kept all the same: only later checks can reveal it again.
+func TestVerifyKeepsTheHeadWhenTheBrowserLeaves(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		hash     string
+		problems int
+	}{
+		"a head of the chain":    {"", 0},
+		"a head the chain lacks": {strings.Repeat("f", 64), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, faults := breakable(t)
+			f := fit(t, s)
+			f.checkIn(t, 1, "Jane Doe", t0)
+			head := headOf(t, s)
+			if test.hash != "" {
+				head.Hash = test.hash
+			}
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			// The walk's last read, before the head is stored.
+			faults.After("FROM nda_version", leave)
+			report, err := f.Verify(ctx, &head)
+			if err != nil || len(report.Problems) != test.problems {
+				t.Errorf("Verify whose caller left at its end: problems %q, error %v, want %d problems and no error", report.Problems, err, test.problems)
+			}
+			if later, err := f.Verify(t.Context(), nil); err != nil || len(later.Problems) != test.problems {
+				t.Errorf("the next Verify, without a head of its own: problems %q, error %v, want %d problems", later.Problems, err, test.problems)
+			}
+		})
+	}
+}
+
 // database/sql lets RowsAffected fail. No operation may take that for "no
 // row changed" and report a wrong code or nothing found.
 func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
