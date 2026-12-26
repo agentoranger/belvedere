@@ -1030,8 +1030,9 @@ func TestMessageCutOffWhileItIsWrittenIsNotUnconfirmed(t *testing.T) {
 	}
 }
 
-// refuse takes one HTTP/2 request whole and answers that it was not processed.
-func refuse(conn net.Conn) {
+// refuse takes one HTTP/2 request whole, answers that it was not processed, and
+// counts it.
+func refuse(conn net.Conn, refused *atomic.Int32) {
 	defer conn.Close()
 	// Each side begins with its settings, the client after a fixed preface.
 	if _, err := io.CopyN(io.Discard, conn, int64(len("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))); err != nil {
@@ -1050,14 +1051,17 @@ func refuse(conn net.Conn) {
 		}
 		if head[3] == 0 && head[4]&1 != 0 {
 			// The end of the body: RST_STREAM with REFUSED_STREAM.
+			refused.Add(1)
 			_, _ = conn.Write(slices.Concat([]byte{0, 0, 4, 3, 0}, head[5:], []byte{0, 0, 0, 7}))
 		}
 	}
 }
 
 // A server that refuses an HTTP/2 request says that it did not process it, and
-// Go then makes the request again by itself. A message that was refused so and
-// finds no other connection was not taken, although it was written whole once.
+// Go then makes the request again by itself, as often as it is refused. A
+// message that was refused so was not taken, although it was written whole each
+// time: not if it then finds no other connection, and not after the three
+// attempts that it has.
 func TestMessageRefusedUnreadIsNotUnconfirmed(t *testing.T) {
 	t.Parallel()
 	const mailbox = "visitors@example.com"
@@ -1068,22 +1072,27 @@ func TestMessageRefusedUnreadIsNotUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { refusing.Close() })
+	var refused atomic.Int32
 	go func() {
-		if conn, err := refusing.Accept(); err == nil {
-			refuse(conn)
+		for {
+			conn, err := refusing.Accept()
+			if err != nil {
+				return
+			}
+			go refuse(conn, &refused)
 		}
 	}()
 	transport := f.idp.Client().Transport.(*http.Transport)
 	dial := transport.DialContext
-	// Once the message is sent, the first connection leads to the server that
-	// refuses it, and there is no second one.
+	// Once the message is sent, as many connections as are left lead to the
+	// server that refuses it, and there is no other.
 	var sending atomic.Bool
-	var dials atomic.Int32
+	var left atomic.Int32
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if !sending.Load() {
 			return dial(ctx, network, address)
 		}
-		if dials.Add(1) > 1 {
+		if left.Add(-1) < 0 {
 			return nil, errors.New("no connection")
 		}
 		return dial(ctx, network, refusing.Addr().String())
@@ -1093,9 +1102,20 @@ func TestMessageRefusedUnreadIsNotUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	sending.Store(true)
-	err = f.service.SendMail(t.Context(), mailbox, []byte("Subject: A test\r\n\r\nNothing more.\r\n"))
-	if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) || dials.Load() != 2 {
-		t.Errorf("a message that is refused unread and then finds no connection: error %v, unconfirmed %v, connections tried %d; want ErrUnavailable, not unconfirmed, 2", err, unconfirmed, dials.Load())
+	for _, tt := range []struct {
+		connections int32
+		reason      string
+	}{
+		{1, "no connection"},
+		// Last, since the dial for an attempt that is not made can end later.
+		{3, "the request was refused unread three times"},
+	} {
+		left.Store(tt.connections)
+		refused.Store(0)
+		err := f.service.SendMail(t.Context(), mailbox, []byte("Subject: A test\r\n\r\nNothing more.\r\n"))
+		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) || !strings.HasSuffix(err.Error(), tt.reason) || refused.Load() != tt.connections {
+			t.Errorf("a message to a server that refuses it unread, which %d connections reach: error %v, unconfirmed %v, refused %d times; want ErrUnavailable with the reason %q, not unconfirmed, and refused over each", tt.connections, err, unconfirmed, refused.Load(), tt.reason)
+		}
 	}
 }
 

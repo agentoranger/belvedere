@@ -63,10 +63,20 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		sent = bytes.NewReader(nil)
 	case plain:
 		sent, kind, client = bytes.NewReader(body), "text/plain", s.mailer
-		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		attempts := 0
+		limited, giveUp := context.WithCancelCause(ctx)
+		defer giveUp(nil)
+		ctx = httptrace.WithClientTrace(limited, &httptrace.ClientTrace{
 			// A server can refuse an HTTP/2 request that it did not process.
-			// Go then makes it again over another connection.
-			GetConn:      func(string) { whole.Store(false) },
+			// Go then makes it again over another connection, at once and as
+			// often as it is refused: without a limit the email's time would
+			// end within an attempt, and the email count as taken.
+			GetConn: func(string) {
+				whole.Store(false)
+				if attempts++; attempts > 3 {
+					giveUp(errors.New("the request was refused unread three times"))
+				}
+			},
 			WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
 		})
 	default:
