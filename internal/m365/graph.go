@@ -25,7 +25,8 @@ type Person struct {
 // maxPages bounds the pages read for one list, beyond any list Graph returns.
 const maxPages = 100
 
-// plain is a request body sent as text/plain instead of JSON.
+// plain is the request body of an email: text/plain, where every other one is
+// JSON.
 type plain []byte
 
 // graph makes one Graph call with the registration's token. A path target is
@@ -51,12 +52,20 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		return unavailable(errors.New("the next page of a list is not on Microsoft Graph"))
 	}
 	var sent *bytes.Reader
-	kind := "application/json"
+	kind, client := "application/json", s.client
+	// whole is true once an email was written to its connection. Microsoft
+	// then has it, although no answer may say so, since the connection was
+	// made for it: one kept from an earlier call may have broken unnoticed,
+	// and what is written to it reaches nobody.
+	var whole atomic.Bool
 	switch body := body.(type) {
 	case nil:
 		sent = bytes.NewReader(nil)
 	case plain:
-		sent, kind = bytes.NewReader(body), "text/plain"
+		sent, kind, client = bytes.NewReader(body), "text/plain", s.mailer
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
+		})
 	default:
 		text, err := json.Marshal(body)
 		if err != nil {
@@ -64,14 +73,6 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		}
 		sent = bytes.NewReader(text)
 	}
-	// Microsoft has the whole request, although no answer says so, if it was
-	// written over a connection made for it. One kept from an earlier call
-	// may have broken unnoticed, and what is written to it reaches nobody.
-	var fresh, whole atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn:      func(got httptrace.GotConnInfo) { fresh.Store(!got.Reused) },
-		WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
-	})
 	request, err := http.NewRequestWithContext(ctx, method, target, sent)
 	if err != nil {
 		return err
@@ -91,9 +92,9 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		} `json:"error"`
 	}
 	raw := json.RawMessage{}
-	status, headers, err := s.send(request, &raw)
+	status, headers, err := send(client, request, &raw)
 	switch {
-	case err != nil && fresh.Load() && whole.Load():
+	case err != nil && whole.Load():
 		return &Unconfirmed{err}
 	case err != nil:
 		return err
@@ -188,7 +189,6 @@ func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) 
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
 	base64.StdEncoding.Encode(encoded, message)
 	// Escaping keeps the address one path segment even with / ? # or %; a
-	// name with an @ is never a dot segment. The connection is not kept, as
-	// the next message needs a new one to be known as taken (see graph).
-	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil, "Connection", "close")
+	// name with an @ is never a dot segment.
+	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)
 }

@@ -176,12 +176,10 @@ func TestEmailInterruptedByAStopIsSentAfterTheRestart(t *testing.T) {
 	f := setup(t)
 	f.graph()
 	f.deliver()
-	// With a token at hand, the one request of the delivery is the email, and
-	// it goes over a connection made for it.
+	// With a token at hand, the one request of the delivery is the email.
 	if _, err := f.m365.Token(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f.m365.Client().CloseIdleConnections()
 	f.arrive("NYC", "Ada One", "Somebody Typed", "")
 	f.tenant.Stalled.Store(true)
 	var written atomic.Bool

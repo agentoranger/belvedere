@@ -228,8 +228,8 @@ type credential struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Client makes the requests to Microsoft 365. If nil, the service makes
-	// its own.
+	// Client makes the requests to Microsoft 365, those for emails through a
+	// copy of it. If nil, the service makes its own.
 	Client *http.Client
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
@@ -239,6 +239,8 @@ type Options struct {
 type Service struct {
 	root   *os.Root
 	client *http.Client
+	// mailer sends the emails, each over a connection of its own.
+	mailer *http.Client
 	now    func() time.Time
 
 	// saving is held while a registration file is written. asking is full
@@ -290,12 +292,37 @@ func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
 	return response, err
 }
 
+// unshared returns a client with the limits of the one given, but which makes
+// a connection for each request and closes it after the answer: no email is
+// written to one that broke unnoticed (see graph).
+func unshared(client *http.Client) *http.Client {
+	kept := client.Transport
+	if limited, is := kept.(capped); is {
+		kept = limited.RoundTripper
+	}
+	shared, is := kept.(*http.Transport)
+	if !is {
+		// A test that answers without a connection.
+		return client
+	}
+	own := shared.Clone()
+	own.DisableKeepAlives = true
+	// A dial outlasts an email that gives up, and over HTTP/2 its connection
+	// then waits for the next email. It may do so for a second, while it is as
+	// good as a new one.
+	own.IdleConnTimeout = time.Second
+	mailer := *client
+	mailer.Transport = capped{own}
+	return &mailer
+}
+
 // Open loads the stored registration, or starts with none.
 func Open(o Options) (*Service, error) {
 	s := &Service{root: o.Root, client: o.Client, now: o.Now, asking: make(chan struct{}, 1)}
 	if s.client == nil {
 		s.client = newClient()
 	}
+	s.mailer = unshared(s.client)
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -388,8 +415,8 @@ func (s *Service) Save(settings Settings) error {
 	return nil
 }
 
-// Client returns the HTTP client that makes every call to Microsoft, so that
-// a sign-in through Entra ID uses it too.
+// Client returns the HTTP client that makes every call to Microsoft except
+// for emails, so that a sign-in through Entra ID uses it too.
 func (s *Service) Client() *http.Client {
 	return s.client
 }

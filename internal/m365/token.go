@@ -268,7 +268,7 @@ func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (st
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
 	}
-	status, header, err := s.send(request, &answer)
+	status, header, err := send(s.client, request, &answer)
 	switch {
 	case err != nil:
 		return "", 0, err
@@ -320,8 +320,8 @@ func (s *Service) refusal(status int, header http.Header, code, detail string) e
 
 // send makes one request and decodes the response body, which is JSON or
 // empty. It returns the response's status and headers.
-func (s *Service) send(request *http.Request, into any) (int, http.Header, error) {
-	response, err := s.client.Do(request)
+func send(client *http.Client, request *http.Request, into any) (int, http.Header, error) {
+	response, err := client.Do(request)
 	if err != nil {
 		// The error includes the request URL, which can contain a person's
 		// directory name. Keep the cause and drop the URL.
