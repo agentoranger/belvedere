@@ -1259,7 +1259,8 @@ func TestLetsEncryptCard(t *testing.T) {
 	// Installed and served: the card says where the active certificate is from.
 	f.rootAnswers("", served)
 	request := f.system.Request()
-	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour),
+	passed := request.ACME.For(at, request.Serial)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour), Tested: &passed,
 		Certificate: certs.Describe(served.Leaf, nil).Fingerprint, Uninstalled: "The issued certificate is not for kiosk.example.com alone."}})
 	body = page()
 	for _, want := range []string{"<dt>Installed</dt>", "<dt>Next attempt</dt>",
@@ -1277,7 +1278,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	if strings.Contains(body, follows) {
 		t.Error("the page is refreshed although the ACME client does not run")
 	}
-	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: true}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: true, Tested: &passed}})
 	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>Running</dd>") {
 		t.Errorf("while the ACME client runs, the page is not refreshed, or does not say so: %s", body)
 	}
@@ -1292,6 +1293,21 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	if f.system.Request().Serial <= request.Serial {
 		t.Error("the buttons saved nothing")
+	}
+	// The root job orders nothing until a test of the choices has passed, so
+	// the card neither names a next attempt nor takes a request for one.
+	failed, other := passed, passed
+	failed.Problem, other.Name = "The name server refused the update.", "other.example.com"
+	for name, tested := range map[string]*system.ACMERun{"failed": &failed, "was of another hostname": &other, "is missing": nil} {
+		serial := f.system.Request().Serial
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Next: f.now.Add(23 * time.Hour), Tested: tested}})
+		if body := page(); strings.Contains(body, "<dt>Next attempt</dt>") || !strings.Contains(body, "<dt>Status</dt><dd>On</dd>") {
+			t.Errorf("the card when the last test %s: want the status On and no next attempt: %s", name, body)
+		}
+		w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to renew the certificate: no test of these settings has passed. Select Save and test.") || f.system.Request().Serial != serial {
+			t.Errorf("renewing when the last test %s: %d, want 400, the reason and nothing requested: %s", name, w.Code, w.Body)
+		}
 	}
 	// The CA names a newer agreement than the accepted one: the box is not
 	// ticked, or saving the card would accept a text nobody read.
