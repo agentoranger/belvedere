@@ -110,7 +110,7 @@ func command(words []string, root bool) (string, bool) {
 // the update run uses the others.
 var longer = map[string][2]int{
 	"system watch": {0, 0}, "system verify": {0, 1}, "system module": {1, 1},
-	"caddy release": {0, 1}, "caddy unchanged": {0, 0}, "caddy newest": {1, 1}, "caddy compatible": {1, 1}, "caddy own": {1, 1},
+	"caddy release": {0, 1}, "caddy unchanged": {0, 1}, "caddy newest": {1, 1}, "caddy compatible": {1, 1}, "caddy own": {1, 1},
 }
 
 // known reports whether the words are a whole line, so that a mistyped one is
@@ -134,7 +134,7 @@ func usage() {
 
 The update run starts these as visitor-build, in the folder where it builds Caddy:
        visitor caddy release [RUNNING]   the release to build
-       visitor caddy unchanged           whether the running build still has the newest modules
+       visitor caddy unchanged [visitor] Caddy's modules, or the service's, and whether one has a newer release
        visitor caddy newest VERSION      the newest modules
        visitor caddy compatible VERSION  the newest that compile, when those did not
        visitor caddy own VERSION         the modules that the release names itself

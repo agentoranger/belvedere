@@ -157,7 +157,7 @@ type kiosk struct {
 func (p proxy) kiosk() *kiosk {
 	k := &kiosk{t: p.t, shown: &strings.Builder{}}
 	k.chooser = chooser{
-		folder: p.t.TempDir(), running: p.t.TempDir(), failed: filepath.Join(p.t.TempDir(), "failed.caddy"),
+		folder: p.t.TempDir(), running: p.t.TempDir(), service: p.t.TempDir(), failed: filepath.Join(p.t.TempDir(), "failed.caddy"),
 		out: k.shown, now: time.Date(2026, 12, 25, 3, 0, 0, 0, time.UTC),
 		// Nothing vouches for the made-up modules, and nothing leaves this
 		// computer. The module folder can be deleted afterwards.
@@ -420,7 +420,7 @@ func TestReleaseDuringAChoiceIsNews(t *testing.T) {
 		t.Errorf("with a release since the choice, the record holds\n%swant\n%s", got, want)
 	}
 	k.built()
-	if _, problem := k.ask("unchanged"); !strings.HasSuffix(problem, " v2.2.0 example.com/plain v1.3.0 v1.1.0") {
+	if _, problem := k.ask("unchanged"); problem != "there is a newer release: example.com/plain v1.3.0 v1.1.0" {
 		t.Errorf("the next night: %q, want the release named", problem)
 	}
 }
@@ -472,14 +472,60 @@ func TestNewerModulesAreNoticedWithoutTheirSource(t *testing.T) {
 		"with a module held back a week ahead of the clock": held.Add(-13*24*time.Hour - 4*time.Hour),
 	} {
 		k.now = now
-		if _, problem := k.ask("unchanged"); !strings.HasSuffix(problem, " v2.2.0 example.com/young v1.3.0 v1.1.0") {
+		if _, problem := k.ask("unchanged"); problem != "there is a newer release: example.com/young v1.3.0 v1.1.0" {
 			t.Errorf("%s: %q, want that module named", when, problem)
 		}
 	}
 	k.now = held
 	p.number("example.com/plain", "v1.3.0", "", "const Number = 1")
-	if _, problem := k.ask("unchanged"); !strings.HasSuffix(problem, " v2.2.0 example.com/plain v1.3.0 v1.1.0") {
+	if _, problem := k.ask("unchanged"); problem != "there is a newer release: example.com/plain v1.3.0 v1.1.0" {
 		t.Errorf("after a module's next release: %q, want it named", problem)
+	}
+}
+
+// The list says of each module what is newest, whether the next build takes
+// that, and which project the module proxy names. Caddy's own release is none
+// of its modules': whatever there is, it is no reason to build. The service's
+// modules are listed in the same way.
+func TestModulesAreListed(t *testing.T) {
+	t.Parallel()
+	p := upstream(t)
+	k := p.kiosk()
+	k.wants("a first build", "newest v2.2.0", newest(), "2026-12-25 "+k.golang+" v2.2.0 example.com/young v1.3.0 v1.1.0")
+	k.built()
+	p.caddy("v2.3.0", "")
+	p.put("example.com/quic", "v0.2.0.info", `{"Version": "v0.2.0", "Origin": {"VCS": "git", "URL": "https://git.example.com/quic", "Subdir": "go"}}`)
+	p.put("example.com/user", "v1.1.0.info", `{"Version": "v1.1.0", "Origin": {"VCS": "git", "URL": "https://git.example.com/user"}}`)
+	const list = `example.com/plain v1.1.0 - - - -
+example.com/quic v0.2.0 - - https://git.example.com/quic go
+example.com/untagged v0.0.0-20260101000000-aaaaaaaaaaaa - - - -
+example.com/user v1.1.0 - - https://git.example.com/user -
+example.com/young v1.1.0 v1.3.0 held - -
+` + Module + ` v2.2.0 v2.3.0 program - -
+`
+	if listed, problem := k.ask("unchanged"); listed != list || problem != "" {
+		t.Errorf("the modules of Caddy are\n%s%s\nwant\n%s", listed, problem, list)
+	}
+	p.number("example.com/plain", "v1.3.0", "", constant)
+	if listed, problem := k.ask("unchanged"); listed != strings.Replace(list, "plain v1.1.0 -", "plain v1.1.0 v1.3.0", 1) || problem == "" {
+		t.Errorf("with a newer release of one, they are\n%s%s", listed, problem)
+	}
+
+	if listed, problem := k.ask("unchanged visitor"); listed != "" || problem != "the running build does not name its modules" {
+		t.Errorf("without a build of the service: %q, %q, want that it does not name its modules", listed, problem)
+	}
+	for name, text := range map[string]string{inputsFile: "go-1.27.5-r0\ngo build .\nexample.com/young v1.0.0 h1:x=\nexample.com/plain v1.3.0 h1:x=\n", "go.sum": ""} {
+		if err := os.WriteFile(filepath.Join(k.service, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running := k.running
+	if listed, problem := k.ask("unchanged visitor"); listed != "example.com/plain v1.3.0 - - - -\nexample.com/young v1.0.0 v1.3.0 - - -\n" || problem != "there is a newer release: example.com/young v1.3.0 v1.0.0" {
+		t.Errorf("the modules of the service are\n%s%s", listed, problem)
+	}
+	k.running = running
+	if listed, problem := k.ask("unchanged again"); listed != "" || problem != `"again" is not a program that the update run builds` {
+		t.Errorf("another program: %q, %q, want it refused", listed, problem)
 	}
 }
 
@@ -497,7 +543,7 @@ func TestRetractedModulesAreLeft(t *testing.T) {
 	k.wants("before", "newest v2.2.0", taken, "2026-12-25"+young)
 	k.built()
 	p.number("example.com/plain", "v1.3.1", "\nretract [v1.3.0, v1.3.1]\n", "const Number = 1")
-	if _, problem := k.ask("unchanged"); !strings.HasSuffix(problem, " v2.2.0 example.com/plain retracted v1.3.0") {
+	if _, problem := k.ask("unchanged"); problem != "there is a newer release: example.com/plain retracted v1.3.0" {
 		t.Errorf("with a retracted module: %q, want it named", problem)
 	}
 	k.wants("after a module's release was retracted", "newest v2.2.0", newest(), "2026-12-25"+young)
@@ -812,7 +858,7 @@ func TestExitCode(t *testing.T) {
 func TestUpdateScriptKeepsTheFilesReadHere(t *testing.T) {
 	t.Parallel()
 	source := read(t, ".", "caddy.go")
-	for _, path := range []string{`"/usr/local/lib/caddy/current"`, `"/var/lib/visitor-update/failed.caddy"`} {
+	for _, path := range []string{`"/usr/local/lib/caddy/current"`, `"/usr/local/lib/visitor/current"`, `"/var/lib/visitor-update/failed.caddy"`} {
 		if !strings.Contains(source, path) {
 			t.Errorf("Main does not name %s", path)
 		}

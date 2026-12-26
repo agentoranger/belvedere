@@ -93,7 +93,7 @@ func TestCommandLine(t *testing.T) {
 		{"system module /usr/lib/go", true, "system"}, {"system module", true, refused}, {"system module /usr/lib/go again", true, refused},
 		{"caddy release", false, "caddy"}, {"caddy release v2.11.9", false, "caddy"}, {"caddy release v2.11.9 again", false, refused}, {"caddy release", true, refused},
 		{"caddy", false, refused}, {"caddy run", false, refused}, {"caddy newest", false, refused}, {"caddy newest v2.11.9", false, "caddy"}, {"caddy own v2.11.9", true, refused},
-		{"caddy own v2.11.9", false, "caddy"}, {"caddy unchanged", false, "caddy"}, {"caddy unchanged v2.11.9", false, refused}, {"caddy compatible v2.11.9", false, "caddy"}, {"caddy compatible v2.11.9 v2.11.8", false, refused},
+		{"caddy own v2.11.9", false, "caddy"}, {"caddy unchanged", false, "caddy"}, {"caddy unchanged visitor", false, "caddy"}, {"caddy unchanged visitor again", false, refused}, {"caddy compatible v2.11.9", false, "caddy"}, {"caddy compatible v2.11.9 v2.11.8", false, refused},
 	} {
 		got, ok := command(strings.Fields(test.line), test.root)
 		if !ok {

@@ -2,7 +2,8 @@
 // newest stable release of Caddy, with the newest release of every module
 // that it compiles with. The update run starts it as the user visitor-build,
 // in the folder that it then compiles without network, and it leaves there
-// upstream's own main.go, a go.mod and a go.sum.
+// upstream's own main.go, a go.mod and a go.sum. It also lists what the
+// modules of both programs have for newest releases.
 //
 // It only starts the go command, and no shell: what a module proxy answers
 // is never read as a command line.
@@ -94,6 +95,7 @@ var (
 type chooser struct {
 	folder  string    // the folder that is compiled
 	running string    // the running build's folder, with its go.sum and the files above
+	service string    // the same of the service's running build
 	failed  string    // the update run's record of builds that failed here
 	cache   string    // the module folder, which the update run made for this build alone
 	env     []string  // added to the environment of the go command
@@ -115,8 +117,8 @@ func Main(words []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	c := chooser{folder: ".", running: "/usr/local/lib/caddy/current", failed: "/var/lib/visitor-update/failed.caddy",
-		cache: os.Getenv("GOMODCACHE"), out: os.Stdout, now: time.Now()}
+	c := chooser{folder: ".", running: "/usr/local/lib/caddy/current", service: "/usr/local/lib/visitor/current",
+		failed: "/var/lib/visitor-update/failed.caddy", cache: os.Getenv("GOMODCACHE"), out: os.Stdout, now: time.Now()}
 	err := c.answer(ctx, words)
 	if err == nil {
 		return 0
@@ -131,7 +133,7 @@ func Main(words []string) int {
 // answer does what the words name:
 //
 //	release [RUNNING]   prints the release to build, after a line for each newer one that it skips
-//	unchanged           fails unless the running build still has the newest modules
+//	unchanged [visitor] lists the running build's modules (list), and fails if the next build would have a newer one
 //	newest VERSION      leaves that release with the newest modules, except those recorded as held back
 //	compatible VERSION  finds the modules to hold back, when the set that newest left does not compile
 //	own VERSION         leaves that release with the modules that it names itself
@@ -141,7 +143,12 @@ func (c *chooser) answer(ctx context.Context, words []string) error {
 		return err
 	}
 	c.golang = strings.TrimPrefix(strings.TrimSpace(golang), "go")
-	if len(words) > 1 {
+	if len(words) > 1 && words[0] == "unchanged" {
+		if words[1] != "visitor" {
+			return fmt.Errorf("%q is not a program that the update run builds", words[1])
+		}
+		c.running = c.service
+	} else if len(words) > 1 {
 		if c.version = words[1]; !stable.MatchString(c.version) {
 			return fmt.Errorf("%q is not a release of Caddy 2", c.version)
 		}
@@ -162,13 +169,13 @@ func (c *chooser) answer(ctx context.Context, words []string) error {
 	if words[0] == "release" {
 		return c.release(ctx)
 	}
+	if words[0] == "unchanged" {
+		return c.list(ctx)
+	}
 	// A choice starts from the modules of the running build, which are at hand,
 	// or if it is to be the release's own, from nothing but the release.
 	if words[0] != "own" {
 		c.start = c.modules()
-	}
-	if words[0] == "unchanged" {
-		return c.unchanged(ctx)
 	}
 	held, err := c.begin(ctx)
 	if err != nil {
@@ -719,24 +726,60 @@ func (c *chooser) tried(line string, before time.Time) bool {
 	return err == nil && info.ModTime().Before(before)
 }
 
-// unchanged fails if a choice made now for the release of the running build
-// could find more than that build has. It asks for no module's source.
-func (c *chooser) unchanged(ctx context.Context) error {
-	if c.version = c.start[Module]; c.version == "" {
+// list prints the modules of the running build, a line for each: the path, the
+// version, the newest release, what the next build does with that, and the
+// address of the module's project with its folder there, as the module proxy
+// names them. A dash stands for what there is none of. The next build takes a
+// newer release (a dash) unless it is held, as Caddy cannot be built with it
+// yet. Caddy's own (program) is chosen for itself. In place of the newest
+// release, retracted says that the author withdrew the one in use and left
+// none above it.
+//
+// list fails if the next build would take a newer release, or an older one in
+// place of one that is retracted. It asks for no module's source.
+func (c *chooser) list(ctx context.Context) error {
+	var modules []string
+	used := c.modules()
+	for _, module := range slices.Sorted(maps.Keys(used)) {
+		modules = append(modules, module+"@"+used[module])
+	}
+	if len(modules) == 0 {
 		return errors.New("the running build does not name its modules")
 	}
-	if err := c.require(); err != nil {
+	if err := c.write("go.mod", "module caddy\n"); err != nil {
 		return err
 	}
-	behind, err := c.behind(ctx, slices.Collect(maps.Keys(c.start)))
+	const format = "{{.Path}} {{.Version}} {{with .Update}}{{.Version}}{{else}}{{if .Retracted}}" + retracted + "{{else}}-{{end}}{{end}}" +
+		` {{with .Origin}}{{or .URL "-"}} {{or .Subdir "-"}}{{else}}- -{{end}}`
+	listed, err := c.run(ctx, append([]string{"list", "-m", "-u", "-f", format}, modules...)...)
 	if err != nil {
 		return err
 	}
-	known := c.held(c.running)
-	for _, line := range behind {
-		if known[line] == "" {
-			return errors.New("there is a newer release: " + line)
+	known, text, newer := c.held(c.running), "", ""
+	for line := range strings.Lines(listed) {
+		words := strings.Fields(line)
+		if len(words) != 5 {
+			return fmt.Errorf("the go command does not say what is newest of %q", line)
 		}
+		module, version, newest, state := words[0], words[1], words[2], "-"
+		if prerelease(newest) {
+			newest = "-"
+		}
+		switch {
+		case module == Module:
+			state = "program"
+		case known[strings.Join([]string{c.golang, used[Module], module, newest, version}, " ")] != "":
+			state = "held"
+		case newest != "-":
+			newer = cmp.Or(newer, module+" "+newest+" "+version)
+		}
+		text += strings.Join([]string{module, version, newest, state, words[3], words[4]}, " ") + "\n"
+	}
+	if _, err := io.WriteString(c.out, text); err != nil {
+		return err
+	}
+	if newer != "" {
+		return errors.New("there is a newer release: " + newer)
 	}
 	return nil
 }
