@@ -518,15 +518,16 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 	case errors.Is(err, email.ErrOff) || !w.on():
 		// Turned off meanwhile, which is no failure.
 		return false
+	case ctx.Err() != nil:
+		// Shutdown says nothing about the channel; it is sent after restart,
+		// also if the server has it and was given no time to confirm it.
+		return false
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.
 		w.last = n
 		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again",
 			append(about, slog.String(w.fault, err.Error()))...)
 		return true
-	case ctx.Err() != nil:
-		// Shutdown says nothing about the channel; it is sent after restart.
-		return false
 	case w.own(err):
 		s.logger.WarnContext(ctx, "a notification was rejected, and the next one is tried", append(about, slog.String(w.fault, err.Error()))...)
 		w.took(ctx, to, false)

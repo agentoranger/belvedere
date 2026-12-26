@@ -161,9 +161,14 @@ func (f *fixture) restart() {
 	}
 }
 
+// logged returns how often the log holds a message.
+func (f *fixture) logged(message string) int {
+	return strings.Count(f.logs.String(), `"msg":"`+message+`"`)
+}
+
 // failures returns how often the log says that a channel fails.
 func (f *fixture) failures() int {
-	return strings.Count(f.logs.String(), `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`)
+	return f.logged("a notification could not be sent, and none is sent until the problem is fixed")
 }
 
 // deliver runs the scheduler's per-minute job.
