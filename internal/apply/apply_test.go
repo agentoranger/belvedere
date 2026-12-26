@@ -875,8 +875,8 @@ func TestFirstRunInScheduledHourStartsNoRun(t *testing.T) {
 	b.scheduled(night.AddDate(0, 0, 1))
 }
 
-// The root job waits out the random delay of a scheduled run and then asks
-// the schedule again, so that none starts once automatic updates were turned
+// The root job asks the schedule in every run while a scheduled one waits out
+// its random delay, so that none starts once automatic updates were turned
 // off. Here the hour is late enough for a wait into the next day, which is
 // none of the schedule's.
 func TestScheduledRunWaitsOutItsDelay(t *testing.T) {
@@ -979,9 +979,10 @@ func TestScheduledRunWaitsOutItsDelay(t *testing.T) {
 }
 
 // A wait counts only while the schedule in force would have begun it. A
-// schedule that loses the day, gets a later hour or is turned off ends it, and
-// can then start a run on that day anew, as the Updates page says. Any other
-// change keeps the start that the page announced.
+// schedule that is turned off, loses the day or gets an hour that had not come
+// when the wait began ends it, and can then start a run on that day anew, as
+// the Updates page says. Any other change keeps the start that the page
+// announced.
 func TestWaitEndsWithTheScheduleThatBeganIt(t *testing.T) {
 	t.Parallel()
 	const friday, scheduled = "2026-12-11", "started visitor-update --scheduled"
@@ -996,26 +997,29 @@ func TestWaitEndsWithTheScheduleThatBeganIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// This kiosk was switched on at six, and its wait began then.
+	six := five.Add(time.Hour)
 	for name, c := range map[string]struct {
 		updates system.Updates
 		kept    bool
 	}{
-		"the same schedule": {on, true},
-		"no random delay":   {system.Updates{Automatic: true, Hour: 17, Days: on.Days}, true},
-		"an earlier hour":   {system.Updates{Automatic: true, Hour: 3, Delay: 120, Days: on.Days}, true},
-		"one more day":      {system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"fri", "sat", "sun"}}, true},
-		"a later hour":      {later, false},
-		"without this day":  {system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"sat"}}, false},
-		"turned off":        {off, false},
+		"the same schedule":            {on, true},
+		"no random delay":              {system.Updates{Automatic: true, Hour: 17, Days: on.Days}, true},
+		"an earlier hour":              {system.Updates{Automatic: true, Hour: 3, Delay: 120, Days: on.Days}, true},
+		"a later hour, which had come": {system.Updates{Automatic: true, Hour: 18, Delay: 120, Days: on.Days}, true},
+		"one more day":                 {system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"fri", "sat", "sun"}}, true},
+		"a later hour, which had not":  {later, false},
+		"without this day":             {system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"sat"}}, false},
+		"turned off":                   {off, false},
 	} {
 		date, due, ends := friday, until, scheduled
 		if !c.kept {
 			date, due, ends = "", time.Time{}, ""
 		}
 		b := newBox(t)
-		b.waits(on, five, until)
+		b.waits(on, six, until)
 		save(b, c.updates)
-		ran := b.run(five.Add(10 * time.Minute))
+		ran := b.run(six.Add(10 * time.Minute))
 		if status := b.desk.Status(); ran != "" || status.Scheduled != date || !status.Due.Equal(due) {
 			t.Errorf("%s, saved in the wait: ran %q with %+v; want no program, the date %q and the start at %v", name, ran, status, date, due)
 		}
@@ -1081,22 +1085,32 @@ func TestWaitEndsWithTheScheduleThatBeganIt(t *testing.T) {
 }
 
 // A run that could not start when its wait was over, because the container was
-// off or the start failed, is made up for until its day ends. The hour that a
-// wait past midnight has is in TestScheduledRunWaitsOutItsDelay.
+// off or the start failed, is made up for until its day ends, and after
+// midnight within an hour of the end of its wait. A wait that goes past
+// midnight is in TestScheduledRunWaitsOutItsDelay.
 func TestMissedRunIsMadeUpForOnItsDay(t *testing.T) {
 	t.Parallel()
 	const scheduled = "started visitor-update --scheduled"
 	five := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC) // a Friday
 	until, midnight := five.Add(80*time.Minute), five.Add(7*time.Hour)
+	late := midnight.Add(-10 * time.Minute)
 	on := system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"fri"}}
-	for back, want := range map[time.Time]string{midnight.Add(-time.Minute): scheduled, midnight: ""} {
+	for _, c := range []struct {
+		until, back time.Time
+		want        string
+	}{
+		{until, midnight.Add(-time.Minute), scheduled},
+		{until, midnight, ""},
+		{late, late.Add(59 * time.Minute), scheduled},
+		{late, late.Add(time.Hour), ""},
+	} {
 		b := newBox(t)
-		b.waits(on, five, until)
-		if ran := b.run(back); ran != want {
-			t.Errorf("the container is off until %v: ran %q, want %q", back, ran, want)
+		b.waits(on, c.until.Add(-80*time.Minute), c.until)
+		if ran := b.run(c.back); ran != c.want {
+			t.Errorf("a wait until %v, and the container is off until %v: ran %q, want %q", c.until, c.back, ran, c.want)
 		}
-		if ran := b.run(back.Add(time.Minute)); ran != "" {
-			t.Errorf("one minute after %v: ran %q, want no program", back, ran)
+		if ran := b.run(c.back.Add(time.Minute)); ran != "" {
+			t.Errorf("one minute after %v: ran %q, want no program", c.back, ran)
 		}
 	}
 
