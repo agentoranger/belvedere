@@ -190,9 +190,9 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 	for _, c := range []struct{ guest, visiting, said string }{
 		{"Ann One", "Alan Turing", "Successfully registered the guest. Alan Turing is notified in Teams now, and again when the guest checks in."},
 		{"Bob Two", "Grace Hopper", "Successfully registered the guest. Grace Hopper is notified in Teams now, and again when the guest checks in."},
-		{"Cat Three", "Mail Only", "Successfully registered the guest."},
+		{"Cat Three", "Mail Only", "Successfully registered the guest. Mail Only is not notified."},
 		{"Dan Four", "Admin Self", "Successfully registered the guest. You are notified in Teams when the guest checks in."},
-		{"Eve Five", "Somebody Else", "Successfully registered the guest."},
+		{"Eve Five", "Somebody Else", "Successfully registered the guest. Somebody Else is not notified."},
 	} {
 		if said := enter(c.guest, c.visiting); said != c.said {
 			t.Errorf("registering %s with the host %s, with only Teams enabled: the status message is %q", c.guest, c.visiting, said)
@@ -215,6 +215,17 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 	}
 	if teams, mail := owed(store.ByTeams), owed(store.ByMail); teams != "Ann One, Bob Two, Fay Six, Gus Seven" || mail != "Fay Six, Hal Eight" {
 		t.Errorf("with email and Teams enabled: pending Teams notifications for %q, pending email notifications for %q; want \"Ann One, Bob Two, Fay Six, Gus Seven\" and \"Fay Six, Hal Eight\"", teams, mail)
+	}
+
+	// While one channel fails, the other is still promised.
+	f.alerts.Set(web.TeamsFailed, true)
+	for _, c := range []struct{ guest, visiting, said string }{
+		{"Ivy Nine", "Alan Turing", "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in."},
+		{"Jon Ten", "Grace Hopper", "Successfully registered the guest. Notification delivery is failing, so Grace Hopper may not be notified."},
+	} {
+		if said := enter(c.guest, c.visiting); said != c.said {
+			t.Errorf("registering %s with the host %s, while Teams delivery fails: the status message is %q", c.guest, c.visiting, said)
+		}
 	}
 }
 

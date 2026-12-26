@@ -122,8 +122,8 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		t.Errorf("registering a guest for the Host who enters the guest: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want \"Successfully registered the guest. You are notified by email when the guest checks in.\", 2 and 1", said, f.told, f.owed)
 	}
 	for guest, visiting := range map[string]string{"Di Lane": "No Address", "Ed Wynn": "Somebody Else"} {
-		if said := enter(guest, visiting); said != "Successfully registered the guest." || f.told != 2 || f.owed != 1 {
-			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want \"Successfully registered the guest.\", 2 and 1", guest, visiting, said, f.told, f.owed)
+		if said := enter(guest, visiting); said != "Successfully registered the guest. "+visiting+" is not notified." || f.told != 2 || f.owed != 1 {
+			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want that the host is not notified, 2 and 1", guest, visiting, said, f.told, f.owed)
 		}
 	}
 	// Only one "guest scheduled" email is pending: entered with email on,
@@ -140,5 +140,10 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") || !strings.Contains(page, words) {
 		t.Errorf("the text of the email delivery alert is %q; it lacks the expected prefix or is not shown on the Notifications page: %s", words, page)
+	}
+	// A Host sees no alert, so the response does not promise an email either.
+	// The delivery is tried all the same: the server may work again.
+	if said := enter("Flo Rida", "Alan Turing"); said != "Successfully registered the guest. Notification delivery is failing, so Alan Turing may not be notified." || f.owed != 2 {
+		t.Errorf("registering a guest while email delivery fails: status message %q, deliveries started for a guest %d; want that Alan Turing may not be notified, and 2", said, f.owed)
 	}
 }

@@ -34,7 +34,8 @@
 {{else if .Form.Find}}<p class="note" role="status">{{if .People}}The Host field lists {{count (len .People) "matching person" "matching people"}}.{{else}}No people of the selected site match the Host text.{{end}}</p>
 {{end}}<dl>
   <dt>Visit date</dt><dd>Today to 90 days ahead.</dd>
-  <dt>Host</dt><dd>A name from the site's directory, or any other name, which is saved as entered.</dd>
+  <dt>Email</dt><dd>The guest's address, for the visit record. Nothing is sent to the guest.</dd>
+  <dt>Host</dt><dd>A name or email in the site's directory, or any other name without an @ sign, saved as entered.</dd>
   <dt>Find host</dt><dd>Lists the people of the selected site whose name, username, or email contains the Host text.</dd>
 </dl>
 {{else if .Unassigned}}

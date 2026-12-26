@@ -392,9 +392,20 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if code != http.StatusOK || e == nil || e.Host != "Grace Hopper" || e.Person != grace {
 		t.Errorf("entering a host by a name that only one person has: status %d, expected guest %+v; want 200 and the guest linked to Grace Hopper", code, e)
 	}
+	// A user principal name or an email address, which Find host searches as
+	// well.
+	for guest, typed := range map[string]string{"Bo Derek": "GRACE@example.com", "Bix Beiderbecke": "alan@example.com", "Bob Hope": "alan.turing@example.com"} {
+		want := alan
+		if typed == "GRACE@example.com" {
+			want = grace
+		}
+		if e, code, _ := enter(guest, typed); code != http.StatusOK || e == nil || e.Host != want.Name || e.Person != want {
+			t.Errorf("entering the host as %s: status %d, expected guest %+v; want 200 and the guest linked to %s", typed, code, e, want.Name)
+		}
+	}
 	// A shared name is rejected until one person is selected.
 	e, code, body = enter("Cy Young", "Alan Turing")
-	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC has that name. Select the host from the list.`) ||
+	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC matches the Host text. Select the host from the list.`) ||
 		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) || strings.Contains(body, found) {
 		t.Errorf("entering a host by a name that two people share: status %d, expected guest %+v, body %s; want 400, no guest stored, the alert alone, and the form as it was sent", code, e, body)
 	}
@@ -417,20 +428,21 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 		t.Errorf("entering a host of 120 characters that matches no one: status %d, expected guest %+v; want 400 and no guest stored", code, e)
 	}
 
-	// Text in the list's form (name and address) for another site's person
-	// or anyone else is rejected: as a plain name it would show an address
-	// on the tablet. The name alone is accepted.
+	// Text with an address in it, of another site's person or anyone else,
+	// is rejected: as a plain name it would show the address on the tablet.
+	// So are a listed person's name and address in another form than the
+	// list's. The name alone is accepted.
 	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "eve@example.com", Name: "Eve Elsewhere", Mail: "eve@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.local("both", store.RoleHost, "NYC", "STL")
 	both := f.as("both")
 	form := url.Values{"site": {"NYC"}, "day": {f.day(0)}, "name": {"Hal Roach"}, "host": {"eve elsewhere (EVE@example.com)"}, "purpose": {"A demonstration"}}
-	for _, host := range []string{"eve elsewhere (EVE@example.com)", "Nobody Listed (nobody@example.net)"} {
+	for _, host := range []string{"eve elsewhere (EVE@example.com)", "Nobody Listed (nobody@example.net)", "eve@example.com", "eve @example.com", "Grace Hopper <grace@example.com>"} {
 		form.Set("host", host)
 		if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusBadRequest ||
-			!strings.Contains(w.Body.String(), `role="alert">The selected host is not listed at NYC. Select a host at NYC, or enter the name only.`) {
-			t.Errorf("entering %q, written as the list shows a person, at a site that has nobody of that name: status %d, body %s; want 400 and the alert", host, w.Code, w.Body.String())
+			!strings.Contains(w.Body.String(), `role="alert">Host must be a person listed at NYC, or a name without an @ sign.`) {
+			t.Errorf("entering %q, which matches nobody at NYC: status %d, body %s; want 400 and the alert", host, w.Code, w.Body.String())
 		}
 	}
 	form.Set("host", "Jane Doe (Contractor)")
@@ -442,9 +454,15 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK {
 		t.Errorf("entering a person of another site by name only: status %d, want 200", w.Code)
 	}
-	// A person of both sites is accepted as the list shows them.
-	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "ldap:guid-grace", Name: "Grace Hopper", Mail: "grace@example.com"}}); err != nil {
+	// A person of both sites is accepted as the list shows them. An address
+	// that two people share is rejected until one of them is selected.
+	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "ldap:guid-grace", Name: "Grace Hopper", Mail: "grace@example.com"},
+		{Key: "ldap:guid-ann", Name: "Ann One", Mail: "desk@example.com"}, {Key: "ldap:guid-bob", Name: "Bob Two", Mail: "desk@example.com"}}); err != nil {
 		t.Fatal(err)
+	}
+	shared := url.Values{"site": {"STL"}, "day": {f.day(0)}, "name": {"Joan Crawford"}, "host": {"desk@example.com"}, "purpose": {"A demonstration"}}
+	if w := f.request("POST", "/admin/expected", both, shared); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">More than one person at STL matches the Host text. Select the host from the list.`) {
+		t.Errorf("entering an address that two people share: status %d, body %s; want 400 and the alert", w.Code, w.Body)
 	}
 	form.Set("name", "Ida Lupino")
 	form.Set("host", "Grace Hopper (grace@example.com)")
@@ -511,26 +529,5 @@ func TestExpectedGuestFormListsAtMost20People(t *testing.T) {
 	if body := w.Body.String(); w.Code != http.StatusBadRequest ||
 		!strings.Contains(body, `<datalist id="people"><option value="Person 03 (person03@example.com)"><option value="Person 03 (twin@example.com)"></datalist>`) {
 		t.Errorf("registering a guest for a name that two people share: status %d, body %s; want 400 and a list of the two", w.Code, body)
-	}
-}
-
-// Only text in the list's own form, a name and then an address in
-// parentheses, is refused as a person of another site. Anything else is a
-// plain name, as a guest may type one, and refusing it would turn away a
-// host whose name carries a note or a stray parenthesis.
-func TestHintedIsOnlyTheFormTheListWrites(t *testing.T) {
-	t.Parallel()
-	for host, want := range map[string]bool{
-		"Eve Elsewhere (eve@example.com)": true,
-		"Eve Elsewhere":                   false,
-		"Eve Elsewhere (Contractor)":      false,
-		"Eve Elsewhere (eve@example.com":  false,
-		"Eve Elsewhere eve@example.com)":  false,
-		"eve@example.com":                 false,
-		")":                               false,
-	} {
-		if got := hinted(host); got != want {
-			t.Errorf("hinted(%q) = %t, want %t", host, got, want)
-		}
 	}
 }

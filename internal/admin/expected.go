@@ -61,14 +61,15 @@ type expectedPage struct {
 // a list longer than a few lines is not read.
 const listedPeople = 20
 
-// pick finds the person a typed host refers to: the one whose listed text
-// matches, else the only one with that name. When people share the name and
-// have hints, nobody matches until one is selected, and several is true;
-// without hints none has an address to use, so the name stays plain text.
+// pick finds the person a typed host refers to: the one whose listed text,
+// user principal name or email address it is, else the only one with that
+// name. When people share it and have hints, nobody matches until one is
+// selected, and several is true; without hints none has an address to use,
+// so the name stays plain text.
 func pick(people []store.Person, typed string) (person store.Person, several bool) {
 	var listed, alike []store.Person
 	for _, p := range people {
-		if strings.EqualFold(typed, p.Listed()) {
+		if strings.EqualFold(typed, p.Listed()) || strings.EqualFold(typed, p.UPN) || strings.EqualFold(typed, p.Mail) {
 			listed = append(listed, p)
 		}
 		if strings.EqualFold(typed, p.Name) {
@@ -81,7 +82,7 @@ func pick(people []store.Person, typed string) (person store.Person, several boo
 	case len(listed) == 0 && len(alike) == 1:
 		return alike[0], false
 	}
-	return store.Person{}, len(listed) == 0 && len(alike) > 1
+	return store.Person{}, len(listed) == 0 && len(alike) > 1 || len(listed) > 1 && listed[0].Hint() != ""
 }
 
 // days returns the date range the form accepts for a site: today there, to
@@ -151,18 +152,6 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.Us
 	h.showExpected(w, r, user, http.StatusOK, "", nil)
 }
 
-// hinted reports whether a host is written as the form lists a person, with
-// an address in parentheses. Saved as a plain name, it would show that
-// address on the tablet.
-func hinted(host string) bool {
-	at := strings.LastIndex(host, " (")
-	if at < 0 || !strings.HasSuffix(host, ")") {
-		return false
-	}
-	_, ok := visit.Email(host[at+2 : len(host)-1])
-	return ok
-}
-
 // expectedFields maps each form field to the label that starts its error.
 var expectedFields = map[string]string{
 	"name":    "Guest name",
@@ -190,8 +179,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	known = known && user.Allows(form.Site)
 	// Text that matches one of the site's people names the person visited.
 	// Other text is kept as a plain name, as a guest may type one, unless it
-	// is written as the form lists a person: that person is another site's,
-	// and the address would show on the tablet.
+	// has an @: the tablet shows the host, and must not show an address.
 	host, person, several, unlisted := form.Host, store.Person{}, false, false
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
 		people, err := h.store.FindPeople(r.Context(), site.Code, typed, 0)
@@ -202,7 +190,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		if person, several = pick(people, typed); person.Name != "" {
 			host = person.Name
 		}
-		unlisted = person.Name == "" && !several && hinted(typed)
+		unlisted = person.Name == "" && strings.Contains(typed, "@")
 	}
 	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: host, Purpose: form.Purpose}.Ahead()
 	field, wrong := errors.AsType[*visit.FieldError](err)
@@ -210,9 +198,9 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	case !known:
 		problem = "Select one of your sites."
 	case several:
-		problem = "More than one person at " + site.Code + " has that name. Select the host from the list."
+		problem = "More than one person at " + site.Code + " matches the Host text. Select the host from the list."
 	case unlisted:
-		problem = "The selected host is not listed at " + site.Code + ". Select a host at " + site.Code + ", or enter the name only."
+		problem = "Host must be a person listed at " + site.Code + ", or a name without an @ sign."
 	case wrong:
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
@@ -252,22 +240,31 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		return
 	}
 	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
+	// The notifier still tries a channel whose alert is raised, but the page
+	// promises no message through it.
 	said, how := "Successfully registered the guest.", ""
+	mails, teams := byMail && !h.alerts.Raised(web.MailFailed), byTeams && !h.alerts.Raised(web.TeamsFailed)
 	switch {
-	case byMail && byTeams:
+	case mails && teams:
 		how = "by email and in Teams"
-	case byMail:
+	case mails:
 		how = "by email"
-	case byTeams:
+	case teams:
 		how = "in Teams"
 	}
+	if !self && (byMail || byTeams) {
+		h.owed()
+	}
 	switch {
+	case how == "" && (byMail || byTeams):
+		said += " Notification delivery is failing, so " + detail.Host + " may not be notified."
+	case how == "" && (h.mail.On() || h.teams()):
+		said += " " + detail.Host + " is not notified."
 	case how == "":
 	case self:
 		said += " You are notified " + how + " when the guest checks in."
 	default:
 		said += " " + person.Name + " is notified " + how + " now, and again when the guest checks in."
-		h.owed()
 	}
 	h.showExpected(w, r, user, http.StatusOK, said, nil)
 }
