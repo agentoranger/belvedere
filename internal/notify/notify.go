@@ -91,6 +91,8 @@ type Service struct {
 	// One delivery at a time.
 	mu   sync.Mutex
 	wake chan struct{}
+	// counting is held while the list of people Teams rejected changes.
+	counting sync.Mutex
 }
 
 // way is one notification channel.
@@ -570,6 +572,8 @@ func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
 // rejection raises no alert, since a Teams administrator chooses whom the
 // app is installed for; the count is how an Administrator learns of it.
 func (s *Service) reached(ctx context.Context, person string, took bool) {
+	s.counting.Lock()
+	defer s.counting.Unlock()
 	person = strings.ToLower(person)
 	people, err := s.missed(ctx)
 	if _, counted := people[person]; err != nil || took && !counted {
@@ -600,6 +604,12 @@ func (s *Service) reached(ctx context.Context, person string, took bool) {
 	if err := s.store.Keep(ctx, missedKey, text); err != nil {
 		s.logger.ErrorContext(ctx, "the list of people Teams rejected could not be stored", slog.String("error", err.Error()))
 	}
+}
+
+// Reached notes that Teams accepted the Notifications page's test for a
+// person, who then no longer counts as rejected.
+func (s *Service) Reached(ctx context.Context, person string) {
+	s.reached(ctx, person, true)
 }
 
 // Missed returns the number of users Teams rejected in the last week and has

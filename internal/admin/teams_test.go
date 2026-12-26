@@ -50,7 +50,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// App not installed: the response says so; the log keeps Microsoft's
 	// status code, not its error text.
 	code, body = post(test, session, nil)
-	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: the Teams app is not installed for this account.`) {
+	if code != http.StatusBadRequest || f.reached != "" || !strings.Contains(body, `role="alert">Failed to send the test notification: the Teams app is not installed for this account.`) {
 		t.Errorf("sending a test notification without the Teams app installed: status %d, body %s; want 400 and the alert that the Teams app is not installed for this account", code, body)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"notifications":"test notification"`) || !strings.Contains(logs, `"teams_error":"Microsoft returned 403 Forbidden"`) ||
@@ -61,7 +61,11 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// delivery alert.
 	f.provider.Installed = map[string]bool{me.UPN: true}
 	f.alerts.Set(web.TeamsFailed, true)
+	f.missed = 1
 	code, body = post(test, session, nil)
+	if f.reached != me.ID || strings.Contains(body, "Rejected by Teams") {
+		t.Errorf("after Teams accepted a test notification: accepted for %q, page %s; want it noted for the user's object ID, and the page without the user among the rejected", f.reached, body)
+	}
 	told := f.provider.Activities()
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully sent a test notification. Check Activity in Teams.`) || len(told) != 1 {
 		t.Fatalf("sending a test notification with the Teams app installed: status %d, activities %+v, body %s; want 200, the status \"Successfully sent a test notification. Check Activity in Teams.\" and one activity", code, told, body)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,6 +164,26 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	f.deliver()
 	if rejected() != [2]bool{true, false} {
 		t.Errorf("after Teams rejected a user with an object ID: Rejected for the two users %v, want it for that user", rejected())
+	}
+	// The page's test notification reached her.
+	f.service.Reached(ctx, ada.ID)
+	if rejected() != [2]bool{} || f.service.Missed(ctx) != 0 {
+		t.Errorf("after a test notification reached the user: Rejected for the two users %v, Missed %d; want nobody and 0", rejected(), f.service.Missed(ctx))
+	}
+}
+
+// The page's test notification may end while a delivery counts others.
+func TestRejectedPeopleAreCountedWhileOthersAre(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	const people = 20
+	var counting sync.WaitGroup
+	for i := range people {
+		counting.Go(func() { f.service.reached(t.Context(), fmt.Sprintf("person%d@example.com", i), false) })
+	}
+	counting.Wait()
+	if got := f.service.Missed(t.Context()); got != people {
+		t.Errorf("%d people whom Teams rejected at the same time: Missed %d, want %d", people, got, people)
 	}
 }
 
