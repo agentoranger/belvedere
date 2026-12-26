@@ -620,8 +620,9 @@ func delayed(minutes int) time.Duration {
 //
 // A scheduled run waits for its random delay here, not by itself, so that
 // none starts once the schedule was turned off, or moved to other days or a
-// later hour. One whose time passed while the container was off starts up to
-// an hour late, or not at all.
+// later hour. One that could not start when its wait was over, as while the
+// container was off, starts later on the same day. A wait that went past
+// midnight leaves it an hour, since the schedule may not name the new day.
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (failed string) {
 	// A saved serial exceeds the request's only when the count started
 	// again: the file was deleted (the way to recover from choices that lock
@@ -655,7 +656,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	case request.Check > st.Check:
 		due = []string{"--check"}
 		st.Check, st.Started = request.Check, now
-	case !unread && request.Updates.Automatic && !now.Before(st.Due) && now.Sub(st.Due) < time.Hour:
+	case !unread && !st.Due.IsZero() && !now.Before(st.Due) && (st.Scheduled == now.Format(time.DateOnly) || now.Sub(st.Due) < time.Hour):
 		due = []string{"--scheduled"}
 		st.Started, st.Updated, st.Due = now, now, time.Time{}
 	}

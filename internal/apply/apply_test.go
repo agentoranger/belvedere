@@ -1060,6 +1060,45 @@ func TestWaitEndsWithTheScheduleThatBeganIt(t *testing.T) {
 	}
 }
 
+// A run that could not start when its wait was over, because the container was
+// off or the start failed, is made up for until its day ends. The hour that a
+// wait past midnight has is in TestScheduledRunWaitsOutItsDelay.
+func TestMissedRunIsMadeUpForOnItsDay(t *testing.T) {
+	t.Parallel()
+	const scheduled = "started visitor-update --scheduled"
+	five := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC) // a Friday
+	until, midnight := five.Add(80*time.Minute), five.Add(7*time.Hour)
+	on := system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"fri"}}
+	for back, want := range map[time.Time]string{midnight.Add(-time.Minute): scheduled, midnight: ""} {
+		b := newBox(t)
+		b.waits(on, five, until)
+		if ran := b.run(back); ran != want {
+			t.Errorf("the container is off until %v: ran %q, want %q", back, ran, want)
+		}
+		if ran := b.run(back.Add(time.Minute)); ran != "" {
+			t.Errorf("one minute after %v: ran %q, want no program", back, ran)
+		}
+	}
+
+	b := newBox(t)
+	b.waits(on, five, until)
+	tools := b.tools()
+	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
+	for _, at := range []time.Time{until, until.Add(time.Minute), until.Add(3 * time.Hour)} {
+		err := run(context.Background(), b.paths, tools, at)
+		if status := b.desk.Status(); err == nil || status.Problem != "Failed to start the update: exec format error." {
+			t.Errorf("a start that fails at %v: error %v and %+v, want the failure in both", at, err, status)
+		}
+	}
+	later := until.Add(3*time.Hour + time.Minute)
+	if ran := b.run(later); ran != scheduled || b.desk.Status().Problem != "" {
+		t.Errorf("once a program can be started: ran %q with %+v, want %q and no problem", ran, b.desk.Status(), scheduled)
+	}
+	if ran := b.run(later.Add(time.Minute)); ran != "" {
+		t.Errorf("one minute after the start: ran %q, want no program", ran)
+	}
+}
+
 // The wait is a whole number of minutes up to the limit, each as likely, and
 // without a limit there is none.
 func TestDelayIsDrawnUpToItsLimit(t *testing.T) {
