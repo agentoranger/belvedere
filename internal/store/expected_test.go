@@ -121,6 +121,68 @@ func TestCheckInUsesExpectedGuestEmail(t *testing.T) {
 	}
 }
 
+// Several guests of one name are expected. A check-in uses the entry that it
+// names and no other, and one that names none uses none: found by its name, an
+// entry would give one guest the US person answer, the email address and the
+// host of another, and take the other off the list.
+func TestCheckInUsesOnlyTheEntryItNamesAmongNamesakes(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	sam, pat := Person{Name: "Sam Host", Mail: "sam@example.com"}, Person{Name: "Pat Host", Mail: "pat@example.com"}
+	enter := func(day string, host Person, email string, answer bool) Expected {
+		t.Helper()
+		e, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: day, Name: "Ada Lovelace", Company: "Analytical Engines", Email: email,
+			Host: host.Name, Person: host, Purpose: "Meeting", EnteredBy: "The here", USPerson: &answer}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	sams := enter("2026-12-10", sam, "one@example.org", true)
+	pats := enter("2026-12-10", pat, "two@example.org", false)
+	later := enter("2026-12-11", sam, "one@example.org", true)
+
+	// The first guest typed the form, for the host of an entry. The second
+	// comes from Pat's entry and has deleted its company from the form. The
+	// third names that entry too, and is asked for the answer it held.
+	second := detail(2, "Ada Lovelace")
+	second.Host, second.Company = pat.Name, ""
+	for _, in := range []struct {
+		detail   visit.Detail
+		entry    string
+		answered bool
+		want     error
+	}{
+		{detail(1, "Ada Lovelace"), "", true, nil},
+		{second, pats.ID, false, nil},
+		{detail(3, "Ada Lovelace"), pats.ID, false, ErrUnanswered},
+		{detail(3, "Ada Lovelace"), pats.ID, true, nil},
+	} {
+		if repeat, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.ID, in.entry, in.answered, t0); !errors.Is(err, in.want) || repeat {
+			t.Fatalf("check-in %s that names the entry %q, answered %v: repeat %v, error %v, want false and %v", in.detail.VisitID, in.entry, in.answered, repeat, err, in.want)
+		}
+	}
+
+	arrivals, err := f.Arrivals(ctx, 0, 10)
+	if err != nil || len(arrivals) != 3 {
+		t.Fatalf("Arrivals after three check-ins: %+v, error %v, want 3 arrivals", arrivals, err)
+	}
+	for i, want := range []struct {
+		company, email string
+		usPerson       bool
+		person         Person
+	}{{"Acme", "", true, Person{}}, {"", "two@example.org", false, pat}, {"Acme", "", true, Person{}}} {
+		v, err := f.Visit(ctx, arrivals[i].VisitID)
+		if d := v.Detail; err != nil || d.Company != want.company || d.Email != want.email || d.USPerson != want.usPerson || arrivals[i].Person != want.person {
+			t.Errorf("visit %d: details %+v, person to notify %+v, error %v, want %+v", i+1, d, arrivals[i].Person, err, want)
+		}
+	}
+	if left, err := f.ExpectedGuests(ctx, nil); err != nil || len(left) != 2 || left[0].ID != sams.ID || left[1].ID != later.ID {
+		t.Errorf("expected guests after the check-ins: %+v, error %v, want Sam's entries of both days", left, err)
+	}
+}
+
 func TestExpectedGuests(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

@@ -154,6 +154,62 @@ func TestKioskPage(t *testing.T) {
 	}
 }
 
+// A new agreement is published while the page is built, while the guest reads
+// it, and after a check-in whose answer the tablet did not get. A page shows
+// each text under its own number, and the visit keeps the version that its
+// check-in named first: otherwise the record would say that the guest accepted
+// a text they never saw.
+func TestVisitKeepsTheTextItsGuestAgreedTo(t *testing.T) {
+	t.Parallel()
+	f, faults := failing(t)
+	publish := func(text string) {
+		t.Helper()
+		if _, err := f.store.PublishNDA(t.Context(), text, "admin@example.com", f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The page's version number and the last paragraph of its text.
+	agreement := regexp.MustCompile(`(?s) data-nda="(\d+)".*<p>([^<]*)</p>\s*<span id="nda-end">`)
+	shows := func(when, want string) {
+		t.Helper()
+		code, body, _ := f.get("/", f.token)
+		got := "no agreement"
+		if found := agreement.FindStringSubmatch(body); found != nil {
+			got = found[1] + ": " + found[2]
+		}
+		if code != http.StatusOK || got != want {
+			t.Errorf("the page %s: status %d, version and text %q, want 200 and %q", when, code, got, want)
+		}
+	}
+	agree := func(when string, version int64, want int) {
+		t.Helper()
+		f.nda.ID = version // the version that visitBody names
+		if w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, f.visitBody("Jane Doe")); w.Code != want {
+			t.Errorf("the check-in that names version %d, %s: status %d, body %s, want %d", version, when, w.Code, w.Body, want)
+		}
+	}
+
+	faults.After("FROM nda_version ORDER BY id DESC", func() { publish("A second text.") })
+	shows("built while the second text was published", "1: Keep it confidential.")
+	agree("after it was replaced", 1, http.StatusConflict)
+	shows("loaded again", "2: A second text.")
+	agree("under the same id", 2, http.StatusCreated)
+	// The answer is lost, and a third text is published before the guest
+	// taps again.
+	publish("A third text.")
+	agree("sent again after it was replaced", 2, http.StatusOK)
+	agree("sent again once the tablet shows the third text", 3, http.StatusOK)
+
+	record, err := f.store.Record(t.Context(), storetest.VisitID(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Visit.NDAVersion != 2 || record.NDA.Body != "A second text." || len(record.Events) != 1 || f.arrivals != 1 {
+		t.Errorf("the visit: version %d with the text %q, %d events, %d check-ins reported; want version 2 with the second text, 1 event and 1 report",
+			record.Visit.NDAVersion, record.NDA.Body, len(record.Events), f.arrivals)
+	}
+}
+
 // The content security policy allows no inline script, style or event
 // handler, and the pages have none.
 func TestPagesHaveNoInlineContent(t *testing.T) {

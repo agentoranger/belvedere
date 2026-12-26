@@ -1,8 +1,10 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -171,4 +173,69 @@ func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 		}
 	}
 	intact(t, f.Store, int64(3+undone+closed), "after the race")
+}
+
+// What a check-in decides on still holds when it is stored: a request that
+// comes in between waits for it. Otherwise a visit could follow in the record
+// the text that replaced the one its guest accepted, and two guests could both
+// get the one answer that a host gave for one of them.
+func TestCheckInHoldsWhatItDecidesOnUntilItIsStored(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		read   string // the query after which the other request comes in
+		other  func(ctx context.Context, f fixture, entry string) error
+		want   error  // the other request's answer
+		record string // the types of all events, in order
+	}{
+		"a new agreement is published": {
+			"SELECT MAX(id) FROM nda_version",
+			func(ctx context.Context, f fixture, _ string) error {
+				_, err := f.PublishNDA(ctx, "A newer text.", "admin@example.com", t0)
+				return err
+			},
+			nil, "[publish check_in publish]",
+		},
+		"a second check-in names the same entry": {
+			"FROM expected_guest WHERE id = ? AND site = ? AND name = ?",
+			func(ctx context.Context, f fixture, entry string) error {
+				_, err := f.CheckIn(ctx, f.kiosk, detail(2, "Ada Lovelace"), f.nda.ID, entry, false, t0)
+				return err
+			},
+			ErrUnanswered, "[publish check_in]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, faults := breakable(t)
+			f := fit(t, s)
+			ctx, yes := t.Context(), true
+			entry, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-10", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here", USPerson: &yes}, t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var answer chan error // the other request's, once it is sent
+			faults.After(test.read, func() {
+				answer = make(chan error, 1)
+				waiting := s.write.Stats().WaitCount
+				go func() { answer <- test.other(ctx, f, entry.ID) }()
+				// Until it waits for the check-in or, if nothing holds it, is done.
+				for s.write.Stats().WaitCount == waiting && len(answer) == 0 {
+					runtime.Gosched()
+				}
+			})
+			if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, entry.ID, false, t0); err != nil || repeat {
+				t.Fatalf("the check-in: repeat %v, error %v, want it stored as a first request", repeat, err)
+			}
+			if answer == nil {
+				t.Fatalf("the check-in did not run the query %q", test.read)
+			}
+			if err := <-answer; !errors.Is(err, test.want) {
+				t.Errorf("the other request: error %v, want %v", err, test.want)
+			}
+			types, err := queryIDs(ctx, s.read, "SELECT type FROM event ORDER BY seq")
+			if got := fmt.Sprint(types); err != nil || got != test.record {
+				t.Errorf("the events after both requests: %s, error %v, want %s", got, err, test.record)
+			}
+		})
+	}
 }

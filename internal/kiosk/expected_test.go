@@ -143,6 +143,44 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 	}
 }
 
+// I am expected follows the calendar of the tablet's own site until its
+// midnight. By the day of UTC, or of another site, the guests of an evening
+// would not find their names, and the lobby would read those of the next day.
+func TestExpectedListFollowsItsOwnSitesDay(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.settings.SaveSite(t.Context(), "LAX", "", "America/Los_Angeles", ""); err != nil {
+		t.Fatal(err)
+	}
+	west := f.enrollFrom("LAX", "10.0.0.9")
+	// Each site expects a guest on the 10th and one on the 11th.
+	guests := map[string][]store.Expected{}
+	for _, site := range []string{"NYC", "LAX"} {
+		guests[site] = []store.Expected{f.expect(site, 0, "Ada Lovelace"), f.expect(site, 1, "Tom Morrow")}
+	}
+	// The last second of the 10th in Los Angeles, 2:59 AM in New York.
+	last := time.Date(2026, 12, 11, 7, 59, 59, 0, time.UTC)
+	for _, step := range []struct {
+		site, token string
+		now         time.Time
+		due         int // the guest of the day: 0 for the 10th, 1 for the 11th
+	}{{"NYC", f.token, last, 1}, {"LAX", west, last, 0}, {"LAX", west, last.Add(time.Second), 1}} {
+		f.now = step.now
+		if list, raw := f.expected(step.token); len(list) != 1 || list[0]["id"] != guests[step.site][step.due].ID {
+			t.Errorf("the expected list at %s at %s: %s, want only %s", step.site, step.now, raw, guests[step.site][step.due].Name)
+		}
+		for i, guest := range guests[step.site] {
+			want := http.StatusNotFound
+			if i == step.due {
+				want = http.StatusOK
+			}
+			if w := f.send("GET", "/api/expected/"+guest.ID, step.token, ""); w.Code != want {
+				t.Errorf("fetching %s, expected at %s on %s, at %s: status %d, body %s, want %d", guest.Name, step.site, guest.Day, step.now, w.Code, w.Body, want)
+			}
+		}
+	}
+}
+
 // The tablet never receives the email address the host entered; a check-in
 // without one stores the host's.
 func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {

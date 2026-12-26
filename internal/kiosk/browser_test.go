@@ -127,6 +127,8 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"expected guests":         expectedScene,
 		"a list of names":         namesScene,
 		"an undo with no answer":  undoScene,
+		"a check-in sent again":   resentScene,
+		"an entry that is gone":   goneScene,
 		"the Done button":         doneScene,
 		"the page reloads itself": reloadScene,
 	} {
@@ -477,6 +479,76 @@ func undoScene(t *testing.T) {
 	f.intact()
 }
 
+// A check-in that is stored, but whose answer is lost: the web server answers
+// in the service's place, as when the service goes away. The guest taps I agree
+// again, and then goes back and continues with the form unchanged. Every
+// attempt has the id of the first, by which the service knows that the visit
+// is stored: with a new one, each would store the guest again. Once the screen
+// has started over, the same details are another visit: under the first id it
+// would be taken for a repeat, and lost.
+func resentScene(t *testing.T) {
+	f := setup(t)
+	var mu sync.Mutex
+	var sent []string // the path of each check-in; the first two answers are lost
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			mu.Lock()
+			sent = append(sent, r.URL.Path)
+			lost := len(sent) <= 2
+			mu.Unlock()
+			if lost {
+				f.handler.ServeHTTP(httptest.NewRecorder(), r)
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+		}
+		f.handler.ServeHTTP(w, r)
+	}))
+	fill := func() {
+		t.Helper()
+		b.Click(`[data-go=about]`)
+		b.screen("about")
+		b.fill("Jane Doe", "Acme", "Sam Host", "Meeting")
+	}
+	agree := func() {
+		t.Helper()
+		b.screen("agreement")
+		b.Wait("the I agree button to be enabled (the NDA text fits the screen)", `!document.querySelector('#agree').disabled`, 3*time.Second)
+		b.Click("#agree")
+	}
+
+	fill()
+	for range 2 {
+		agree()
+		b.Wait("the notice to try again after a lost answer", `document.querySelector('#notice').textContent === 'The request could not be completed. Please try again.' && !document.querySelector('#agreement .actions').inert`, 5*time.Second)
+	}
+	b.Click(`#agreement [data-go=about]`)
+	b.screen("about")
+	b.Do(`document.querySelector('#about form').requestSubmit()`)
+	agree()
+	b.screen("done")
+	if text := b.Text("#done-text"); text != "You are checked in to see Sam Host." {
+		t.Errorf("after the third attempt the Done screen shows the text %q, want \"You are checked in to see Sam Host.\"", text)
+	}
+	// The guest comes again later and types the same.
+	b.Click(`#done [data-reset]`)
+	b.screen("welcome")
+	fill()
+	agree()
+	b.screen("done")
+
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 2 {
+		t.Errorf("stored visits after three attempts of one check-in and a second one with the same details: %+v, error %v, want two visits", visits, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 4 || sent[1] != sent[0] || sent[2] != sent[0] || sent[3] == sent[0] {
+		t.Errorf("the check-ins sent: %q, want three with one id and a fourth with another", sent)
+	}
+	f.intact()
+}
+
 // Done ends the last screen at once, after a check-in and after a check-out,
 // which then stands. It keeps its place when Undo goes.
 func doneScene(t *testing.T) {
@@ -651,6 +723,66 @@ func expectedScene(t *testing.T) {
 	b.screen("about")
 	b.Click(`#about [data-reset]`)
 	b.screen("welcome")
+	f.intact()
+}
+
+// An entry goes while its guest is at the tablet: the host removes it, or
+// another tablet uses it. A tap on the name then leads to the empty form. If
+// the entry held the answer to the US person question, the check-in is refused
+// and the form asks the guest after all: with the question still hidden, every
+// attempt would be refused, and the guest could not check in.
+func goneScene(t *testing.T) {
+	f := setup(t)
+	b := tablet(t, f, f.handler)
+	// enter registers a guest with the host's answer and opens the list.
+	enter := func() store.Expected {
+		t.Helper()
+		entry := f.expect("NYC", 0, "Grace Hopper", true)
+		b.home()
+		b.Click(`[data-go=about]`)
+		b.screen("about")
+		b.Click(`[data-go=expected]`)
+		b.screen("expected")
+		b.Wait("one name in the list of expected guests", `document.querySelectorAll('#expected .names button').length === 1`, 3*time.Second)
+		return entry
+	}
+	remove := func(entry store.Expected) {
+		t.Helper()
+		if err := f.store.RemoveExpected(t.Context(), entry.ID, store.User{Role: store.RoleAdministrator}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agree := func() {
+		t.Helper()
+		b.screen("agreement")
+		b.Wait("the I agree button to be enabled for the expected guest", `!document.querySelector('#agree').disabled`, 3*time.Second)
+		b.Click("#agree")
+	}
+
+	remove(enter())
+	b.Click("#expected .names button")
+	b.screen("about")
+	if notice := b.Text("#notice"); notice != "This name is no longer on the list. Please complete the form." {
+		t.Errorf("a tap on the name of an entry that is gone shows the notice %q, want \"This name is no longer on the list. Please complete the form.\"", notice)
+	}
+
+	entry := enter()
+	b.Click("#expected .names button")
+	b.screen("agreement")
+	remove(entry)
+	agree()
+	b.screen("about")
+	if notice, hidden := b.Text("#notice"), b.Do(`document.querySelector('#about fieldset').hidden || document.querySelector('#about fieldset').disabled`); notice != "An answer to the US person question is required." || hidden != false {
+		t.Errorf("a check-in whose entry is gone: the notice %q and the question hidden or disabled %v, want \"An answer to the US person question is required.\" and false", notice, hidden)
+	}
+	b.Click(`#about input[name=us_person][value=no]`)
+	b.Do(`document.querySelector('#about form').requestSubmit()`)
+	agree()
+	b.screen("done")
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 1 || visits[0].Detail.Name != "Grace Hopper" || visits[0].Detail.USPerson {
+		t.Errorf("stored visits: %+v, error %v, want one visit of Grace Hopper with the guest's own answer (not a US person)", visits, err)
+	}
 	f.intact()
 }
 

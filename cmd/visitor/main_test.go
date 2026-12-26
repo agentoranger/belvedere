@@ -1214,6 +1214,55 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 	}
 }
 
+// An expected guest's entry stays until its day is over at its own site. The
+// job runs every minute: one day too far, or by the day of another site, it
+// would delete the entries of guests who are still to come. They would not
+// find their names on the tablet, and the person picked for them would not be
+// told of their arrival.
+func TestJobKeepsExpectedGuestsUntilTheirSitesDayIsOver(t *testing.T) {
+	t.Parallel()
+	s := newScheduled(t)
+	ctx := t.Context()
+	for _, site := range [][2]string{{"LAX", "America/Los_Angeles"}, {"NYC", "America/New_York"}, {"TYO", "Asia/Tokyo"}} {
+		if err := s.live.SaveSite(ctx, site[0], "", site[1], ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, day := range []string{"2026-12-10", "2026-12-11"} {
+			guest := store.Expected{Site: site[0], Day: day, Name: "Ada Lovelace", Host: "Sam Host", Purpose: "A demonstration", EnteredBy: "Sam Host"}
+			if _, err := s.db.Expect(ctx, guest, time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, step := range []struct {
+		now  string
+		left string // the entries after the run: each one's site and day
+	}{
+		{"2026-12-10T14:59:59Z", "LAX 10, NYC 10, TYO 10, LAX 11, NYC 11, TYO 11"},
+		{"2026-12-10T15:00:00Z", "LAX 10, NYC 10, LAX 11, NYC 11, TYO 11"},
+		{"2026-12-11T04:59:59Z", "LAX 10, NYC 10, LAX 11, NYC 11, TYO 11"},
+		{"2026-12-11T05:00:00Z", "LAX 10, LAX 11, NYC 11, TYO 11"},
+		{"2026-12-11T07:59:59Z", "LAX 10, LAX 11, NYC 11, TYO 11"},
+		{"2026-12-11T08:00:00Z", "LAX 11, NYC 11, TYO 11"},
+	} {
+		now, err := time.Parse(time.RFC3339, step.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.run("remove the expected guests whose date has passed", now); err != nil {
+			t.Fatalf("the job at %s: %v", step.now, err)
+		}
+		guests, err := s.db.ExpectedGuests(ctx, nil)
+		var left []string
+		for _, e := range guests {
+			left = append(left, e.Site+" "+strings.TrimPrefix(e.Day, "2026-12-"))
+		}
+		if got := strings.Join(left, ", "); err != nil || got != step.left {
+			t.Errorf("the expected guests after the run at %s, by site and day: %q, error %v, want %q", step.now, got, err, step.left)
+		}
+	}
+}
+
 // Each alert follows what its job finds at every run, raised and cleared. A
 // job that could not do its work returns the error.
 func TestJobsRaiseAndClearAlerts(t *testing.T) {

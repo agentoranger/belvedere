@@ -177,6 +177,59 @@ func TestCheckInRetryIsIdempotent(t *testing.T) {
 	}
 }
 
+// The id alone makes a check-in a repeat: not the tablet, the site or the
+// agreement that it names, and not what became of the visit since, down to the
+// purge of its details. An answer can be lost, and the request then comes
+// again. If it were refused, or asked the guest once more, somebody who is
+// checked in would start over and be recorded twice.
+func TestRepeatedCheckInWritesNothingWhateverBecameOfTheVisit(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	id, evening := storetest.VisitID(1), midnight.Add(-3*time.Hour)
+	f.checkIn(t, 1, "Jane Doe", evening)
+	// The repeat has another name and no US person answer, and names an entry
+	// that has none: as a first check-in it would be refused.
+	entry, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-10", Name: "Someone Else", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		after string
+		do    func() error
+		state State
+	}{
+		{"the check-in", func() error { return nil }, StateOpen},
+		{"the check-out", func() error { return f.CheckOut(ctx, f.kiosk, id, evening, evening.Add(time.Hour)) }, StateCheckedOut},
+		{"the undo", func() error { return f.UndoCheckOut(ctx, f.kiosk, id, evening.Add(time.Hour+time.Second)) }, StateOpen},
+		{"a newer agreement", func() error {
+			_, err := f.PublishNDA(ctx, "A newer text.", "admin@example.com", evening.Add(2*time.Hour))
+			return err
+		}, StateOpen},
+		{"the midnight closure", func() error { _, err := f.AutoClose(ctx, f.kiosk.Site, midnight, midnight); return err }, StateClosedBySystem},
+		{"the purge of its details", func() error { _, err := f.Purge(ctx, t0, t0); return err }, StateClosedBySystem},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.after, err)
+		}
+		if v, err := f.Visit(ctx, id); err != nil || v.State != step.state {
+			t.Fatalf("the visit after %s: state %q, error %v, want %q", step.after, v.State, err, step.state)
+		}
+		before := everything(t, f.Store)
+		for _, k := range []Kiosk{f.kiosk, {ID: f.kiosk.ID + 1, Site: "PIT"}} {
+			repeat, err := f.CheckIn(ctx, k, detail(1, "Someone Else"), f.nda.ID, entry.ID, false, t0)
+			if err != nil || !repeat {
+				t.Errorf("the check-in sent again from %s after %s: repeat %v, error %v, want true and no error", k.Site, step.after, repeat, err)
+			}
+		}
+		if after := everything(t, f.Store); after != before {
+			t.Errorf("the check-ins sent again after %s changed the database:\nbefore:\n%s\nafter:\n%s", step.after, before, after)
+		}
+	}
+	// Two texts, and the visit's check-in, check-out, undo, close and purge.
+	intact(t, f.Store, 7, "after the repeated check-ins")
+}
+
 func TestCheckInRejectsStaleNDA(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
