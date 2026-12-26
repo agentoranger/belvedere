@@ -542,7 +542,15 @@ func doneScene(t *testing.T) {
 	}).join('; ')`); taps != "welcome: none, auto; about: none, auto; agreement: none, auto; expected: none, auto; checkout: none, auto; done: none, auto" {
 		t.Errorf("the buttons of each screen have the pointer-events, in its first moment and after it, %v; want none, then auto", taps)
 	}
-	b.Click(`#done [data-reset]`)
+	// Undo, tapped after Done and before the screen has gone, does nothing: its
+	// answer would bring the screen back over the next guest's.
+	if sent := b.Do(`(() => {
+		document.querySelector('#done [data-reset]').click();
+		document.querySelector('#undo').click();
+		return document.querySelector('#done .actions').inert;
+	})()`); sent != false {
+		t.Error("an Undo tapped after Done, before the screen has gone, is sent")
+	}
 	b.screen("welcome")
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 1 || visits[0].State != store.StateCheckedOut {
