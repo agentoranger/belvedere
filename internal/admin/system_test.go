@@ -1402,19 +1402,29 @@ func TestLetsEncryptCard(t *testing.T) {
 	if f.system.Request().Serial <= request.Serial {
 		t.Error("the buttons saved nothing")
 	}
-	// The root job orders nothing until a test of the choices has passed, so
-	// the card neither names a next attempt nor takes a request for one.
+	// The root job orders nothing until a test of the choices has passed, or
+	// while something it needs is missing, so the card neither names a next
+	// attempt nor takes a request for one.
+	const untested = "no test of these settings has passed. Select Save and test."
 	failed, other := passed, passed
 	failed.Problem, other.Name = "The name server refused the update.", "other.example.com"
-	for name, tested := range map[string]*system.ACMERun{"failed": &failed, "was of another hostname": &other, "is missing": nil} {
+	for name, tt := range map[string]struct {
+		tested      *system.ACMERun
+		ready, want string
+	}{
+		"the last test failed":                  {&failed, "", untested},
+		"the last test was of another hostname": {&other, "", untested},
+		"there was no test":                     {nil, "", untested},
+		"port 80 is closed since the last test": {&passed, "Port 80 is closed.", "the ACME client is not ready. Port 80 is closed."},
+	} {
 		serial := f.system.Request().Serial
-		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Next: f.now.Add(23 * time.Hour), Tested: tested}})
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Next: f.now.Add(23 * time.Hour), Tested: tt.tested, Ready: tt.ready}})
 		if body := page(); strings.Contains(body, "<dt>Next attempt</dt>") || !strings.Contains(body, "<dt>Status</dt><dd>On</dd>") {
-			t.Errorf("the card when the last test %s: want the status On and no next attempt: %s", name, body)
+			t.Errorf("the card when %s: want the status On and no next attempt: %s", name, body)
 		}
 		w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}})
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to renew the certificate: no test of these settings has passed. Select Save and test.") || f.system.Request().Serial != serial {
-			t.Errorf("renewing when the last test %s: %d, want 400, the reason and nothing requested: %s", name, w.Code, w.Body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to renew the certificate: "+tt.want) || f.system.Request().Serial != serial {
+			t.Errorf("renewing when %s: %d, want 400, the reason %q and nothing requested: %s", name, w.Code, tt.want, w.Body)
 		}
 	}
 	// The CA names a newer agreement than the accepted one: the box is not
@@ -1430,7 +1440,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"off"}}); w.Code != http.StatusOK || f.system.Request().ACME != (system.ACME{}) {
 		t.Errorf("turning off: %d %+v", w.Code, f.system.Request().ACME)
 	}
-	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}}); w.Code != http.StatusBadRequest {
-		t.Errorf("renewing while off: %d", w.Code)
+	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Let&#39;s Encrypt are not turned on.") {
+		t.Errorf("renewing while off: %d, want 400 and that reason: %s", w.Code, w.Body)
 	}
 }

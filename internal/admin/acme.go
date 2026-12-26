@@ -47,8 +47,9 @@ type acmeRun struct {
 func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.Info) acmeCard {
 	s := state.Status.ACME
 	card := acmeCard{ACME: state.Request.ACME, State: s, Succeeded: h.when(r, s.Succeeded), Installed: h.when(r, s.Installed)}
-	// Nothing is ordered until a test of the choices has passed.
-	if s.Tested.Passed(card.ACME) {
+	// Nothing is ordered until a test of the choices has passed, or while
+	// the root job lacks something it needs.
+	if s.Ready == "" && s.Tested.Passed(card.ACME) {
 		card.Next = h.when(r, s.Next)
 	}
 	card.Source = served != nil && s.Certificate != "" && served.Fingerprint == s.Certificate
@@ -120,12 +121,17 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		}
 		a.On = a.On || do == "on"
 	case "renew":
-		if !a.On {
-			h.reject(w, r, user, sent(), "Failed to renew the certificate: certificates from Let's Encrypt are not turned on.")
-			return
+		why := ""
+		switch reported := state.Status.ACME; {
+		case !a.On:
+			why = "certificates from Let's Encrypt are not turned on."
+		case !reported.Tested.Passed(a):
+			why = "no test of these settings has passed. Select Save and test."
+		case reported.Ready != "":
+			why = "the ACME client is not ready. " + reported.Ready
 		}
-		if !state.Status.ACME.Tested.Passed(a) {
-			h.reject(w, r, user, sent(), "Failed to renew the certificate: no test of these settings has passed. Select Save and test.")
+		if why != "" {
+			h.reject(w, r, user, sent(), "Failed to renew the certificate: "+why)
 			return
 		}
 	case "pause", "resume":
