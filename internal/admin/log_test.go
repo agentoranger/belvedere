@@ -69,7 +69,7 @@ func TestServiceLogPage(t *testing.T) {
 	if got := strings.Join(messages(body), "|"); got != raw+"|Kiosk <b> is quiet|request|request|the first shown" {
 		t.Errorf("the page lists the messages %s; want those of two weeks, the newest first", got)
 	}
-	for _, want := range []string{`name="from" value="2026-11-27"`, `name="to" value=""`, `<option value="" selected>All</option>`,
+	for _, want := range []string{`name="from" value="2026-11-27"`, `name="to" value=""`, `<option value="DEBUG">All</option>`, `<option value="" selected>All except page refreshes</option>`,
 		"<td>Dec 10, 2026, 11:59:57 AM</td>\n      <td>Info</td>", `<td class="due">Warning</td>`, `<td class="fail">Error</td>`,
 		`<small class="facts"><span>request=ABCDEFGHIJKL</span><span>route=GET /admin/{$}</span><span>status=200</span><span>duration=2.74ms</span><span>admin=Grace Hopper</span><span>user=1</span></small>`,
 		`<span>error=Code 49 &#34;Disk&#34;: &lt;full&gt;</span><span>stack=` + strings.Repeat("s", 294) + `...</span>`,
@@ -236,6 +236,52 @@ func TestServiceLogDownload(t *testing.T) {
 		}
 		if logs := f.logs.String(); !strings.Contains(logs, fmt.Sprintf(`"downloaded":%d,"error":"visitor.log-20261210.gz: `, found)) {
 			t.Errorf("the log of a download of %d lines with a damaged file lacks the reason: %s", found, logs)
+		}
+	}
+}
+
+// The page and its download leave out the pages' own refreshes until All is
+// chosen, and nothing else: not a page that a person opened, an action, a
+// download or an error, nor a text that reads like the mark.
+func TestServiceLogLeavesOutPageRefreshes(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	lines, marked := []string{logLine(f.now, "INFO", `a text with "refresh":true`, "")}, 0
+	for _, test := range []struct {
+		method, target, dest string
+		status               int
+		refresh              bool
+	}{
+		{"GET", "/admin/", "empty", http.StatusOK, true},
+		{"GET", "/admin/updates", "empty", http.StatusOK, true},
+		{"GET", "/admin/", "document", http.StatusOK, false},
+		{"GET", "/admin/", "", http.StatusOK, false},
+		{"POST", "/admin/setup/dismiss", "empty", http.StatusOK, false},
+		{"GET", "/admin/export.csv", "empty", http.StatusOK, false},
+		{"GET", "/admin/log?level=LOUD", "empty", http.StatusBadRequest, false},
+		{"GET", "/admin/visits/3f2b8c1e-5d4a-4f6b-9a7c-000000000009", "empty", http.StatusNotFound, false},
+	} {
+		f.logs.Reset()
+		w := f.request(test.method, test.target, session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", test.dest) })
+		line := strings.TrimSpace(f.logs.String())
+		if w.Code != test.status || strings.Contains(line, `"refresh":true`) != test.refresh {
+			t.Errorf("%s %s with Sec-Fetch-Dest %q: status %d, want %d, and its line marked as a refresh: %v: %s", test.method, test.target, test.dest, w.Code, test.status, test.refresh, line)
+		}
+		if lines = append(lines, line); test.refresh {
+			marked++
+		}
+	}
+	f.wrote("", lines...)
+	for level, want := range map[string]int{"": len(lines) - marked, "DEBUG": len(lines)} {
+		page := f.request("GET", "/admin/log?from=&level="+level, session, nil).Body.String()
+		link := regexp.MustCompile(`href="(/admin/log/download[^"]*)"`).FindStringSubmatch(page)
+		if link == nil {
+			t.Fatalf("the page has no link to the download: %s", page)
+		}
+		saved := f.request("GET", html.UnescapeString(link[1]), session, nil).Body.String()
+		if listed := len(messages(page)); listed != want || strings.Count(saved, "\n") != want {
+			t.Errorf("with the level %q, the page lists %d lines and its download has %d, want %d", level, listed, strings.Count(saved, "\n"), want)
 		}
 	}
 }

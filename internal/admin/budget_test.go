@@ -78,7 +78,8 @@ func TestHandlerTimeBudget(t *testing.T) {
 	administrator := f.signIn()
 	measure("GET /admin/", page(administrator, "/admin/"))
 	measure("GET /admin/visits", page(administrator, "/admin/visits"))
-	// Two weeks of a busy site's log. The page reads the newest file whole.
+	// Two weeks of a busy site's log, in which nine lines of ten are a page's
+	// own refresh. The page reads the two newest files whole.
 	for day := range 14 {
 		at, name := f.now.AddDate(0, 0, -day), ""
 		if day > 0 {
@@ -86,7 +87,11 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 		lines := make([]string, 5000)
 		for i := range lines {
-			lines[i] = logLine(at.Add(time.Duration(i-len(lines))*time.Second), "INFO", "request", `,"request":"ABCDEFGHIJKL","route":"GET /admin/{$}","status":200,"duration":2742531,"admin":"admin","user":1`)
+			refresh := ""
+			if i%10 > 0 {
+				refresh = `,"refresh":true`
+			}
+			lines[i] = logLine(at.Add(time.Duration(i-len(lines))*time.Second), "INFO", "request", `,"request":"ABCDEFGHIJKL","route":"GET /admin/{$}","status":200,"duration":2742531,"admin":"admin","user":1`+refresh)
 		}
 		f.wrote(name, lines...)
 	}

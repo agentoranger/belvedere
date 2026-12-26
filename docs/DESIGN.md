@@ -259,7 +259,7 @@ The Dashboard, Account, Visits and Expected pages are for Staff; every other pag
 | TLS Certificate | The active certificate beside how it is renewed (Let's Encrypt or by hand) and any pending CSR; then one way at a time to replace it: Let's Encrypt, import as PEM, DER or PKCS #12, a private key and CSR generated here, or self-signed |
 | Updates | The running release, the last update run and its output, the schedule, Update now, Check for updates |
 | Database | Properties, tuning, maintenance (check, checkpoint, optimize, compact), restart |
-| Service Log | The service's log, newest first, by date, level and text: the last two weeks until other dates are chosen. A download of every matching line |
+| Service Log | The service's log, newest first, by date, level and text: the last two weeks, without the staff pages' own refreshes, until the reader chooses otherwise. A download of every matching line |
 
 ### Configuration
 
@@ -450,7 +450,7 @@ The second factor:
 Sessions and the log:
 
 - Sessions are stored server-side by the hash of the session id, expire after 30 minutes idle and 8 hours absolute, and are carried in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Lax`. A session dated more than a minute ahead of the clock is none.
-- A page's own refresh request (marked by the browser in `Sec-Fetch-Dest`, which no script can set) is served but is not session activity, so an open page signs out after 30 minutes idle.
+- A page's own refresh request (marked by the browser in `Sec-Fetch-Dest`, which no script can set) is served but is not session activity, so an open page signs out after 30 minutes idle. Its line in the log has `"refresh":true`, unless the answer is an error or a redirect.
 - A session holds the user, the source and, for a directory's person, the role this sign-in gave. Every request rereads the user's sites and disabled flag, and a local account's role. A directory session ends when the user no longer has an account in that directory (as when the SIDs separate the accounts).
 - Every staff action and every sign-in, refused ones included, is logged with the user's identity in the request log, which records the route pattern, never the URL. A refused sign-in names an existing account; a name that matches no account is not logged. A rejected form is logged with its reason; a notice quoting a mail server or Microsoft is shown, not logged.
 - A download (the export, the service log or a snapshot) that the browser marks cross-site (`Sec-Fetch-Site`) is refused with 403.
@@ -721,7 +721,7 @@ How to meet them (**must**):
 - HTML is served `no-store`.
 - Caddy handles compression and HTTP/2; the Go service does neither. HTTP/3 is off by default: Chrome does not use it with a certificate from a private root, and enabling it would open UDP 443 for no benefit.
 - The check enforces the handler time, the time of the store's own methods (`TestStoreTimeBudget`) and the binary size as absolute budgets, with no stored baselines.
-- A search of the service log is outside the handler time, whether by text, by level or by date: it reads every line of the dates chosen, about a thousand in a millisecond. So is the Auditing page while lines wait for the collector, which it counts.
+- A search of the service log is outside the handler time, whether by text, by level or by date: it reads every line of the dates chosen, about a thousand in a millisecond. So is the Auditing page while lines wait for the collector, which it counts. The Service Log page, as it opens, is within it: it reads the newest files only until it has the 500 lines that it lists.
 - The check holds the query plan of every hot path (`TestHotPathPlans`): a plan that scans a table it should search, or sorts what an index already orders, fails it. The plans are the same on a fresh database and on one the Optimize task has analyzed.
 
 How they are measured (not part of the check: the builder is shared, and the numbers need a person to read them):

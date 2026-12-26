@@ -375,15 +375,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // the sign-in page, or answers an action with that page and the reason: a
 // redirect would drop it without a word. The user is loaded on every request,
 // so an Administrator's change to an account applies from its next request. A
-// script's background refresh (Sec-Fetch-Dest: empty, which no script can
-// set) is not session activity, so a page left open times out.
+// page's own refresh is not session activity, so a page left open times out.
 func (h *Handler) signedIn(route route) http.HandlerFunc {
 	needs, run := route.needs, route.run
 	return func(w http.ResponseWriter, r *http.Request) {
 		// An upload route's handler checks its own body.
 		form := r.Method == http.MethodPost && route.body == 0
 		session := h.store.Session
-		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty" {
+		if refreshes(r) {
 			session = h.store.Watching
 		}
 		user, err := session(r.Context(), web.Cookie(r, sessionCookie), h.now())
@@ -419,6 +418,13 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 			run(w, r, user)
 		}
 	}
+}
+
+// refreshes reports whether a page's script asks for the page again. The
+// browser marks such a request with Sec-Fetch-Dest: empty, which no script can
+// set.
+func refreshes(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty"
 }
 
 // multipartForm parses the media type as the standard library does, so its
@@ -586,9 +592,15 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, user store.User, 
 	err := h.pages.Write(w, code, func(out io.Writer) error {
 		return h.templates[name].ExecuteTemplate(out, "layout", v)
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
 		http.Error(w, "The page could not be displayed.", http.StatusInternalServerError)
+	case code < http.StatusBadRequest && refreshes(r):
+		// The Service Log page leaves out a line with this field. An error
+		// has none, and neither has a download, for which a browser can send
+		// the same header.
+		web.Note(r.Context(), slog.Bool("refresh", true))
 	}
 }
 

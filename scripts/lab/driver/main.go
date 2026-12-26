@@ -158,11 +158,11 @@ func (b *browser) connection(shown string) page {
 // caughtUp checks, once the collector can be reached again, that it has
 // every line of the log since forwarding was turned on, unchanged and in
 // order, and turns forwarding off. The log is the download of the Service
-// Log page.
+// Log page with every level.
 func caughtUp(admin *browser) {
 	admin.signIn()
 	admin.connection(`<span class="pass">Connected</span>`)
-	p := admin.get("/admin/log/download?from=&to=&level=&q=")
+	p := admin.get("/admin/log/download?from=&to=&level=DEBUG&q=")
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.Header.Get("Content-Disposition"), "attachment"), "the download of the service log: status %d, want 200 and an attachment", p.StatusCode)
 	keep("download.log", p.body)
 	log := strings.Split(strings.TrimSuffix(p.body, "\n"), "\n")

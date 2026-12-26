@@ -27,18 +27,27 @@ const lately = 14
 // the download link passes on.
 type logSearch struct{ From, To, Level, Query string }
 
-// logLevels are the choices of the lowest level shown.
-var logLevels = []system.Option{{Label: "All"}, {Value: "WARN", Label: "Warnings and errors"}, {Value: "ERROR", Label: "Errors"}}
+// logLevels are the choices of what is listed, each a part of the one before.
+// The page opens with the one without a value: a Dashboard in view writes two
+// lines a minute, which could leave no room for any other.
+var logLevels = []system.Option{{Value: "DEBUG", Label: "All"}, {Label: "All except page refreshes"}, {Value: "WARN", Label: "Warnings and errors"}, {Value: "ERROR", Label: "Errors"}}
+
+// refreshed is in the line of a page's own refresh (Handler.show). Within a
+// field's text, each quotation mark has a backslash before it, so no text is
+// taken for it.
+var refreshed = []byte(`"refresh":true`)
 
 // lineFilter selects lines of the log.
 type lineFilter struct {
 	during logfile.Period
 	least  slog.Level
 	text   []byte
+	// all lets the lines of page refreshes pass, too.
+	all bool
 }
 
 func (f lineFilter) match(line logfile.Line) bool {
-	return line.Level >= f.least && (len(f.text) == 0 || bytes.Contains(plain(line.Text), f.text))
+	return line.Level >= f.least && (f.all || !bytes.Contains(line.Text, refreshed)) && (len(f.text) == 0 || bytes.Contains(plain(line.Text), f.text))
 }
 
 // plain is a text as the search compares it: in lower case, and a field of a
@@ -70,7 +79,7 @@ func (h *Handler) logFilter(r *http.Request) (logPage, lineFilter, error) {
 	if !q.Has("from") {
 		s.From = h.now().In(zone).AddDate(0, 0, 1-lately).Format(time.DateOnly)
 	}
-	page, f := logPage{Search: s, Levels: choices(logLevels, []string{s.Level})}, lineFilter{least: slog.LevelDebug, text: plain([]byte(s.Query))}
+	page, f := logPage{Search: s, Levels: choices(logLevels, []string{s.Level})}, lineFilter{least: slog.LevelDebug, text: plain([]byte(s.Query)), all: s.Level != ""}
 	if days := h.system.Look().LogDays(); days > 0 {
 		page.Kept = counted(days, "day")
 	}
