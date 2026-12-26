@@ -526,21 +526,23 @@ func doneScene(t *testing.T) {
 			t.Errorf("the Done screen in a window of %d by %d pixels: %v", size[0], size[1], wrong)
 		}
 	}
-	// No screen takes a tap in its first moment, which can be the second half
-	// of a double tap. Each is shown once more, and that moment is then ended.
+	// No screen takes a tap in its first half second, which can be the second
+	// half of a double tap. Each is shown once more, and looked at just before
+	// that time ends and after it.
 	if taps := b.Do(`[...document.querySelectorAll('main > section')].map((screen) => {
 		const taken = () => getComputedStyle(screen.querySelector('button')).pointerEvents;
 		const hidden = screen.hidden;
 		screen.hidden = true;
 		screen.getBoundingClientRect();
 		screen.hidden = false;
+		for (const run of screen.getAnimations()) run.currentTime = 499;
 		const first = taken();
 		for (const run of screen.getAnimations()) run.finish();
 		const then = taken();
 		screen.hidden = hidden;
 		return screen.id + ': ' + first + ', ' + then;
 	}).join('; ')`); taps != "welcome: none, auto; about: none, auto; agreement: none, auto; expected: none, auto; checkout: none, auto; done: none, auto" {
-		t.Errorf("the buttons of each screen have the pointer-events, in its first moment and after it, %v; want none, then auto", taps)
+		t.Errorf("the buttons of each screen have the pointer-events, 499 milliseconds after it is shown and later, %v; want none, then auto", taps)
 	}
 	// Undo, tapped after Done and before the screen has gone, does nothing: its
 	// answer would bring the screen back over the next guest's.
