@@ -272,7 +272,7 @@ func TestAuditingPageClientCertificate(t *testing.T) {
 	}
 }
 
-// The answer to an import or a removal shows the alert about the client
+// The answer to an import, a removal or a save shows the alert about the client
 // certificate as it is from then on, not as the last check found it.
 func TestClientCertificateSettlesItsAlert(t *testing.T) {
 	t.Parallel()
@@ -304,6 +304,13 @@ func TestClientCertificateSettlesItsAlert(t *testing.T) {
 		leaf := sign(key.Public(), "visitor.example.com", f.now.AddDate(-1, 0, 0), f.now.AddDate(0, 0, step.days), x509.ExtKeyUsageClientAuth)
 		w := f.importTo(path, session, "", chainPEM(leaf, authority), keyPEM)
 		check("importing a certificate with "+strconv.Itoa(step.days)+" days left", w.Code, w.Body.String(), step.due)
+	}
+	for _, step := range []struct {
+		way string
+		due bool
+	}{{audit.TCP, false}, {audit.TLS, true}} {
+		w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {step.way}, "syslog_host": {"logs.example.com"}})
+		check("saving the protocol "+step.way, w.Code, w.Body.String(), step.due)
 	}
 	w := f.request("POST", path+"/remove", session, nil)
 	check("removing the certificate", w.Code, w.Body.String(), false)

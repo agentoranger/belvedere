@@ -117,6 +117,8 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "auditing")
+	// Only forwarding over TLS presents the client certificate.
+	h.alerts.Set(web.SyslogCertificateExpiring, h.audit.Expiring())
 	now := h.audit.Settings()
 	done := "Successfully saved the settings."
 	switch {
