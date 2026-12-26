@@ -70,7 +70,7 @@ and a form that is being filled in stays. */}}
   <button class="primary">{{icon "verified"}}<span>Confirm</span></button>
 </form>
 {{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
-{{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute; after an upgrade, at the next update.</p>
+{{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute, or after a running update.</p>
 {{end}}</div>
 {{end}}
 {{define "trusted"}}{{with .Authorities}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}

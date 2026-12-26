@@ -333,11 +333,9 @@ func (d *Desk) Served() (leaf *x509.Certificate, chain []*x509.Certificate) {
 }
 
 // runEnded lists the suffixes, after the timestamp, of an update run's last
-// line: four from this release, and two from a release before 0.17, whose run
-// is the one that installs this release. Output without one belongs to a run
-// in progress or one that stopped without reporting.
-var runEnded = []string{" Update completed", " Update failed", " Update check completed", " Update check failed",
-	" the run ended, well", " the run ended, failed"}
+// line. Output without one belongs to a run in progress or one that stopped
+// without reporting.
+var runEnded = []string{" Update completed", " Update failed", " Update check completed", " Update check failed"}
 
 // ended reports whether a line of an update run's output is its last line.
 func ended(line string) bool {
@@ -408,14 +406,11 @@ func (d *Desk) Progress(state State, now time.Time) Progress {
 }
 
 // The update run writes its outcome as lines: the time it ended, in the
-// layout outcomeTime, then its notes, then the words that raise an alert,
-// each on a line of its own. A test holds the script to all three.
+// layout outcomeTime, then its notes, then the word that raises an alert, on
+// a line of its own. A test holds the script to all three.
 const (
 	outcomeTime   = "2006-01-02 15:04:05 -0700"
 	outcomeFailed = "update_failed"
-	// outcomeExpiring is the word a release before 0.24 wrote for a
-	// certificate near expiry, which the root job now reports; it is skipped.
-	outcomeExpiring = "certificate_expiring"
 )
 
 // Outcome is what the last update run left behind.
@@ -445,7 +440,6 @@ func (d *Desk) Outcome() (Outcome, error) {
 		case "":
 		case outcomeFailed:
 			outcome.Failed = true
-		case outcomeExpiring:
 		default:
 			outcome.Notes = append(outcome.Notes, line)
 		}

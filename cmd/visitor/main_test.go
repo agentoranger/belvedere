@@ -1215,7 +1215,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		t.Errorf("the job %q with nothing to report: error %v, the alert %s raised: %v; want no error and the alert cleared", expiring, err, web.M365CertificateExpiring, s.raised(web.M365CertificateExpiring))
 	}
 
-	// The update run leaves one alert code per line.
+	// A run that failed leaves its alert's code on a line of its own.
 	const outcome = "read the outcome of the last update run"
 	notes := filepath.Join(s.answers, system.UpdateFile)
 	for _, test := range []struct {
@@ -1223,18 +1223,14 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		failed bool
 	}{
 		{web.UpdateFailed + "\n", true},
-		// The update notes may still hold this code; only the root job's
-		// report raises it.
-		{web.CertificateExpiring + "\n", false},
-		{web.UpdateFailed + "\n" + web.CertificateExpiring + "\n", true},
 		{"", false},
 	} {
 		if err := os.WriteFile(notes, []byte(test.text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.run(outcome, now); err != nil || s.raised(web.UpdateFailed) != test.failed || s.raised(web.CertificateExpiring) {
-			t.Errorf("the job %q with the update run's notes %q: error %v, the alerts %v; want no error, %s raised: %v, and no %s",
-				outcome, test.text, err, s.alerts.List(), web.UpdateFailed, test.failed, web.CertificateExpiring)
+		if err := s.run(outcome, now); err != nil || s.raised(web.UpdateFailed) != test.failed {
+			t.Errorf("the job %q with the update run's notes %q: error %v, the alerts %v; want no error, and %s raised: %v",
+				outcome, test.text, err, s.alerts.List(), web.UpdateFailed, test.failed)
 		}
 	}
 	// Unreadable notes (here a folder) count as a failed update.

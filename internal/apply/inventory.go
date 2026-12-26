@@ -32,16 +32,14 @@ func validate(ctx context.Context, p Paths, tools toolset, config string, choice
 // inventory keeps the web server's version and capabilities in the state.
 // Only another program changes them, so the program is asked only when its
 // file changed. An answer that did not come is asked for again in the next
-// run; until then nothing beyond Caddy 2.11's capabilities is assumed. A
-// state from a release that recorded the file without capabilities is asked
-// too, or FIPS mode would wait for the next Caddy release.
+// run; until then nothing beyond Caddy 2.11's capabilities is assumed.
 func (st *state) inventory(ctx context.Context, p Paths, tools toolset) {
 	program, _ := filepath.EvalSymlinks(p.Caddy)
 	file := stampOf(program)
 	if file != "" {
 		file = program + " " + file
 	}
-	if file == st.CaddyFile && (file == "" || st.Capabilities.Known()) {
+	if file == st.CaddyFile {
 		return
 	}
 	st.Caddy, st.CaddyFile, st.Capabilities = "", "", system.Capabilities{}

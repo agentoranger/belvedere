@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -433,31 +432,6 @@ func TestCertificateFromAnotherAuthorityNarrows(t *testing.T) {
 		if narrows := st.narrows(Paths{}, next, c.installed, c.chain); narrows != c.narrows {
 			t.Errorf("%s: the change waits for a browser: %v, want %v", c.what, narrows, c.narrows)
 		}
-	}
-}
-
-// A state written before capabilities were recorded names the program's file
-// with no capabilities: the inventory still runs, or FIPS mode would wait
-// for a Caddy upgrade that may not come for months.
-func TestStateWithoutCapabilitiesIsInventoried(t *testing.T) {
-	t.Parallel()
-	b := newBox(t)
-	b.run(noon)
-	file := filepath.Join(b.paths.Web, stateFile)
-	text, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var older map[string]any
-	if err := json.Unmarshal(text, &older); err != nil || older["capabilities"] == nil || older["caddy_file"] == nil {
-		t.Fatalf("the state after an inventory: %s, error %v; want capabilities and the program's file", text, err)
-	}
-	delete(older, "capabilities")
-	text, _ = json.Marshal(older)
-	b.write(file, string(text))
-	b.run(noon.Add(time.Minute))
-	if caps := b.desk.Status().Web.Capabilities; !caps.Known() || caps.Go != "go1.27.4" {
-		t.Errorf("capabilities after a state that named the program without them: %+v, want them read again", caps)
 	}
 }
 

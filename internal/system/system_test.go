@@ -468,9 +468,9 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	// What a run that failed leaves, and what a file without a time holds: a
 	// first line that is no time is a note like the others.
 	for text, want := range map[string]Outcome{
-		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\ncertificate_expiring\n": {Ended: at, Notes: []string{"Failed step: Building."}, Failed: true},
-		"v0.4.0 is running.\ncertificate_expiring\n":                                               {Notes: []string{"v0.4.0 is running."}},
-		"update_failed\n": {Failed: true},
+		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\n": {Ended: at, Notes: []string{"Failed step: Building."}, Failed: true},
+		"v0.4.0 is running.\n": {Notes: []string{"v0.4.0 is running."}},
+		"update_failed\n":      {Failed: true},
 		"The update_failed alert is raised by a line of its own.\n": {Notes: []string{"The update_failed alert is raised by a line of its own."}},
 	} {
 		if err := os.WriteFile(filepath.Join(answers, UpdateFile), []byte(text), 0o644); err != nil {
@@ -716,13 +716,12 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 			t.Errorf("deploy/update/visitor-update writes a line of %d characters, more than 60: %s", len(line), line)
 		}
 	}
-	// The four endings of a run, and the two that a release before 0.17
-	// wrote (its script is the one that installs this release). A line that
-	// only contains such words elsewhere is an ordinary line of the run.
+	// The four endings of a run. A line that only contains such words
+	// elsewhere is an ordinary line of the run.
 	for line, want := range map[string]bool{
 		"12:00:09 Update completed": true, "12:00:09 Update failed": true, "12:00:09 Update check completed": true, "12:00:09 Update check failed": true,
-		"12:00:09 the run ended, well": true, "12:00:09 the run ended, failed": true, "12:00:09 Update started (manual)": false,
-		"12:00:09 Built v1.2.3 in 40 seconds.": false, "12:00:09 ERROR: Failed step: Starting v1.2.3": false, "vendor/Update completed.go": false, "": false,
+		"12:00:09 Update started (manual)": false, "12:00:09 Built v1.2.3 in 40 seconds.": false,
+		"12:00:09 ERROR: Failed step: Starting v1.2.3": false, "vendor/Update completed.go": false, "": false,
 	} {
 		if ended(line) != want {
 			t.Errorf("ended(%q) returned %v", line, !want)
