@@ -510,6 +510,16 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 
 	settings := s.Settings()
 	name := fileName(now.In(s.zone()).Weekday())
+	result := Result{At: now, File: s.place(settings, name), Destination: settings.Destination}
+	// Cut off by the end of the service, a run leaves a broken file at the
+	// destination. The next start repeats one that is due, and learns of any
+	// other only from this. A disk that refuses it refuses the result, too,
+	// which is reported.
+	if !s.Due(now) {
+		cut := result
+		cut.Error = "The service stopped before the backup was finished."
+		_ = atomicfile.WriteJSON(s.root, lastFile, cut)
+	}
 	err := s.backUp(ctx, settings, name)
 	// A run canceled by shutdown did not fail: no result is saved, and the
 	// backup is still due.
@@ -517,9 +527,8 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 		return err
 	}
 
-	result := Result{At: now, OK: err == nil, File: s.place(settings, name), Destination: settings.Destination}
 	s.mu.Lock()
-	result.Succeeded = s.last.Succeeded
+	result.OK, result.Succeeded = err == nil, s.last.Succeeded
 	if err == nil {
 		result.Succeeded = now
 	} else {

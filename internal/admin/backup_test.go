@@ -296,8 +296,6 @@ func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 	}
 }
 
-// Back up now runs the scheduled job. A failed copy raises the alert; the
-// next success clears it.
 // An Administrator opens another page while a backup is copied. The copy goes
 // on: cut off, it would leave a broken file in place of the day's good one at
 // the destination, and the page would still name the earlier success.
@@ -321,6 +319,8 @@ func TestBackupOutlivesThePageThatStartedIt(t *testing.T) {
 	}
 }
 
+// Back up now runs the scheduled job. A failed copy raises the alert; the
+// next success clears it.
 func TestBackUpNow(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

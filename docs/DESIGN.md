@@ -610,7 +610,7 @@ The page has a schedule (off, or daily at a time in the first site's time zone),
 - The copy runs the system's own `scp` or `smbclient` as the service's user, with a fixed path, a fixed argument list, an empty environment and a timeout, never through a shell; neither program reads a configuration file. The SMB password reaches `smbclient` in a credentials file, never on the command line.
 - Every field an Administrator enters is validated against a strict allow-list before it is stored: letters, digits, dot, hyphen and underscore for host, user, share and domain, plus the forward slash for the folder. No field may start with a hyphen, so no input can become a command-line option or a command.
 - The backup settings, the key pair, the recorded host key and the SMB credentials are files in `backup/` of the data directory ("Host and process").
-- A failed backup raises `backup_failed`, which the next successful backup clears.
+- A failed backup raises `backup_failed`, which the next successful backup clears. A backup that the end of the service cuts off is repeated at the next start if it was due. Any other counts there as failed.
 
 ### Restore and reset (**must**)
 

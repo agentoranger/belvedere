@@ -57,6 +57,13 @@ func setup(t *testing.T) *fixture {
 // open restarts the service on the same data directory.
 func (f *fixture) open() {
 	f.t.Helper()
+	f.Service = f.restarted()
+}
+
+// restarted returns the service as a start on the same data directory at that
+// moment finds it.
+func (f *fixture) restarted() *Service {
+	f.t.Helper()
 	zone, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		f.t.Fatal(err)
@@ -65,7 +72,7 @@ func (f *fixture) open() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.Service = s
+	return s
 }
 
 // snapshot fakes the database: each snapshot is a file that contains its
@@ -689,6 +696,45 @@ func TestFailedCopyRaisesAlertUntilNextSuccess(t *testing.T) {
 	for _, half := range []string{"new-*", "download-*"} {
 		if left, _ := filepath.Glob(filepath.Join(f.dir, "snapshots", half)); len(left) != 0 {
 			t.Errorf("a failed snapshot left partial files: %v", left)
+		}
+	}
+}
+
+// The container stops or loses power in the middle of a copy, which leaves a
+// broken file in place of the day's good one. A scheduled backup is still due
+// at the next start. A manual one is not: it counts as failed there, and is
+// due again an hour after it began.
+func TestNextStartKnowsOfABackupThatWasCutOff(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(overSSH, "")
+	var next *Service
+	f.Service.run = func(context.Context, string, string, ...string) ([]byte, error) {
+		next = f.restarted()
+		return nil, nil
+	}
+	if err := f.Run(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+	if next.Failed() || !next.Due(start) {
+		t.Errorf("after a scheduled backup was cut off: alert %v, due %v; want no alert and a backup due", next.Failed(), next.Due(start))
+	}
+
+	manual := start.Add(2 * time.Hour)
+	if err := f.Run(t.Context(), manual); err != nil {
+		t.Fatal(err)
+	}
+	const file, reason = "kiosk@backup.example.com:backups/visitor/visitor-thursday.db", "The service stopped before the backup was finished."
+	if last := next.Last(); !next.Failed() || !last.At.Equal(manual) || last.File != file || last.Destination != SSH || last.Error != reason {
+		t.Errorf("the last result after a manual backup was cut off: %+v, want a failed SSH backup of %s at %s, with the reason %q", last, file, manual, reason)
+	}
+	if next.Due(manual.Add(59*time.Minute)) || !next.Due(manual.Add(time.Hour)) {
+		t.Errorf("due 59 minutes and an hour after a manual backup that was cut off: %v and %v, want false and true", next.Due(manual.Add(59*time.Minute)), next.Due(manual.Add(time.Hour)))
+	}
+	// One that ends is what it was, for the running service and the next.
+	for name, s := range map[string]*Service{"in memory": f.Service, "after a restart": f.restarted()} {
+		if last := s.Last(); s.Failed() || !last.At.Equal(manual) || !last.Succeeded.Equal(manual) || last.Error != "" {
+			t.Errorf("the last result of a manual backup that succeeded, %s: %+v, want a success at %s", name, last, manual)
 		}
 	}
 }
