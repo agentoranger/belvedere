@@ -190,8 +190,8 @@ func TestSourcesPage(t *testing.T) {
 			t.Errorf("the /admin/sources page contains the notice %q although the registration and the public address are configured", notice)
 		}
 	}
-	if strings.Contains(page, "app registration is not configured") || strings.Contains(page, "The public address is not configured") || strings.Contains(page, `name="ldap_on" checked`) || strings.Contains(page, "in plain text") {
-		t.Errorf("the /admin/sources page reports the app registration or the public address as not configured, shows Active Directory as enabled, or warns about plain text: %s", page)
+	if strings.Contains(page, `name="ldap_on" checked`) || strings.Contains(page, "in plain text") {
+		t.Errorf("the /admin/sources page shows Active Directory as enabled or warns about plain text: %s", page)
 	}
 
 	// An enabled source must be complete; a rejected form stores nothing.
