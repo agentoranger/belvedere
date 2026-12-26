@@ -504,6 +504,9 @@ func (h *Handler) updatesNow(r *http.Request) updatesPage {
 // that a rejected form sent; the next run is the stored one's in either case.
 func (h *Handler) updatesData(r *http.Request, state system.State, updates system.Updates) updatesPage {
 	status := state.Status
+	// Read before what a run leaves behind: a page that shows a run as ended
+	// is not polled again, so it must have all of that.
+	progress := h.system.Progress(state, h.now())
 	// The schedule uses the container's time zone.
 	zone := zoneNamed(status.Zone, h.settings.Get().Zone())
 	// Of an outcome that cannot be read, the page shows only the alert.
@@ -513,6 +516,7 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
 		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended),
+		Output: progress.Output, Busy: progress.Busy, Starting: progress.Starting,
 		Components: h.components(r, parts, status.Web.Capabilities), Caddy: parts.Caddy,
 	}
 	for value, label := range hours {
@@ -546,8 +550,6 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	} else if next, ok := stored.Next(now, started); ok {
 		page.Next = timeIn(h.viewer(r), next)
 	}
-	progress := h.system.Progress(state, h.now())
-	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
 	if !page.Busy {
 		page.Answer = h.answer(r, state)
 	}

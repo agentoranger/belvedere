@@ -138,12 +138,15 @@ func staffPages(t *testing.T, b *browsertest.Browser) {
 
 	// The console shows a requested run at once, and its output without a
 	// reload.
+	f.rootAnswers("", nil)
 	if err := f.system.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
+	f.installCaddy("v2.11.9-go1.27.5+v4_7b9623a3")
 	b.Open(server.URL + "/admin/updates")
 	b.Wait("the Updates page to show the requested update run", loaded+` && document.querySelector('#output')?.textContent === 'Update requested. Starting.'`, patience)
 	b.Do(`window.kept = true`)
+	b.Do(`document.querySelectorAll('.components a')[80].focus()`)
 	output := func(lines int, end string) {
 		t.Helper()
 		text := &strings.Builder{}
@@ -181,9 +184,20 @@ func staffPages(t *testing.T, b *browsertest.Browser) {
 	if looks.Load() == 0 {
 		t.Error("no request of the page's script arrived with the header Sec-Fetch-Dest: empty")
 	}
-	// At the run's end the page refreshes in place and stops polling.
+	// At the run's end the page refreshes in place, with all that the run left,
+	// and stops polling. A reader of the components keeps their place, also
+	// when nothing is held back any longer.
+	if err := os.WriteFile(filepath.Join(f.answers, system.CaddyFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	output(260, "12:03:10 Update completed\n")
 	b.Wait("the page to show the completed update run and stop polling", loaded+` && window.kept === true && !document.querySelector('[data-live]') && !document.querySelector('button[disabled]') && `+ends("Update completed"), patience)
+	if marks := b.Do(`document.querySelectorAll('.components .due').length`); marks != float64(0) {
+		t.Errorf("once the update run ended, the page still shows %v newer versions that the run left out of its list", marks)
+	}
+	if focused := b.Do(`document.activeElement.matches('.components a')`); focused != true {
+		t.Error("the end of the update run takes the focus from the list of components")
+	}
 	asked := looks.Load()
 	time.Sleep(500 * time.Millisecond)
 	if looks.Load() != asked {
