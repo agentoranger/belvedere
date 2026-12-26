@@ -940,8 +940,8 @@ func waitingSave(t *testing.T, save func() *httptest.ResponseRecorder) <-chan *h
 }
 
 // One sync runs at a time. A sync requested during one is refused with a
-// notice, reads nothing and leaves the alert and the running sync alone. A
-// save of the Authentication page waits for it and then runs its own.
+// notice, reads nothing and leaves the alert and the running sync alone. The
+// settings of a save are in force at once, and its own sync waits.
 func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1009,8 +1009,9 @@ func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 	saved := waitingSave(t, func() *httptest.ResponseRecorder {
 		return f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
 	})
-	if len(saved) > 0 {
-		t.Error("a save of the Authentication page was answered while a sync was in progress")
+	// A directory that the waiting save turns off must let nobody in meanwhile.
+	if now := f.sources.Settings().LDAP.Port; len(saved) > 0 || now != server.Port() {
+		t.Errorf("a save of the Authentication page while a sync is in progress: answered %v, port in force %d; want no answer yet and the port %d of the save", len(saved) > 0, now, server.Port())
 	}
 	select {
 	case err := <-first:
