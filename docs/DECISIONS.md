@@ -93,6 +93,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **A list's search looks for the first word typed.** An entry reads as a first name and an initial, so a guest who typed the full name found nothing.
 - **A page's one-hour age limit is counted from when it loaded,** not from the last touch: a lobby never idle for an hour would otherwise keep showing yesterday's names.
 - **The last screen has a button, Done, that ends it at once.** Owner decision (2026-12-25). Guests who arrive together would otherwise wait for each other's screens to end. Left alone it still ends after 10 seconds, so that no name stays on the tablet.
+- **A screen takes no tap in its first half second.** From 0.3 seconds on, the second half of a double tap would press the button that has come under the finger: on Continue it would accept, unread, an agreement that fits the screen, and on Check out it would check out another guest.
 
 ### Staff, roles and sign-in
 

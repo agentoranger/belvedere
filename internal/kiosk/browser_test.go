@@ -478,9 +478,7 @@ func undoScene(t *testing.T) {
 }
 
 // Done ends the last screen at once, after a check-in and after a check-out,
-// which then stands. It keeps its place when Undo goes, and the buttons take
-// no tap in the screen's first moment, which can be the second half of a
-// double tap on a name.
+// which then stands. It keeps its place when Undo goes.
 func doneScene(t *testing.T) {
 	f := setup(t)
 	b := tablet(t, f, f.handler)
@@ -528,18 +526,21 @@ func doneScene(t *testing.T) {
 			t.Errorf("the Done screen in a window of %d by %d pixels: %v", size[0], size[1], wrong)
 		}
 	}
-	// The screen is shown once more, and its first moment is then ended.
-	if taps := b.Do(`(() => {
-		const [screen, row] = [document.querySelector('#done'), document.querySelector('#done .actions')];
-		const taken = () => getComputedStyle(row).pointerEvents;
+	// No screen takes a tap in its first moment, which can be the second half
+	// of a double tap. Each is shown once more, and that moment is then ended.
+	if taps := b.Do(`[...document.querySelectorAll('main > section')].map((screen) => {
+		const taken = () => getComputedStyle(screen.querySelector('button')).pointerEvents;
+		const hidden = screen.hidden;
 		screen.hidden = true;
 		screen.getBoundingClientRect();
 		screen.hidden = false;
 		const first = taken();
-		for (const run of row.getAnimations()) run.finish();
-		return first + ', then ' + taken();
-	})()`); taps != "none, then auto" {
-		t.Errorf("the buttons of the Done screen have the pointer-events %v, want none in its first moment, then auto", taps)
+		for (const run of screen.getAnimations()) run.finish();
+		const then = taken();
+		screen.hidden = hidden;
+		return screen.id + ': ' + first + ', ' + then;
+	}).join('; ')`); taps != "welcome: none, auto; about: none, auto; agreement: none, auto; expected: none, auto; checkout: none, auto; done: none, auto" {
+		t.Errorf("the buttons of each screen have the pointer-events, in its first moment and after it, %v; want none, then auto", taps)
 	}
 	b.Click(`#done [data-reset]`)
 	b.screen("welcome")
