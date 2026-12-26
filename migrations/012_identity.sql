@@ -29,6 +29,7 @@ INSERT INTO user_identity (source, subject, user_id, sign_in)
 -- The source through which a session signed in. A person in both
 -- directories signs in with a password through one and without a password
 -- through the other. The pages decide by the session's source whether to
--- offer the options of an account that signs in with a password. Empty for a session created before this column;
--- such a session uses its user's own source.
+-- offer the options of an account that signs in with a password. Empty for
+-- a session created before this column, which is no longer valid for
+-- sign-in.
 ALTER TABLE admin_session ADD COLUMN source TEXT NOT NULL DEFAULT '';
