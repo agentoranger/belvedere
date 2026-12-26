@@ -819,6 +819,15 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 			panic(http.ErrAbortHandler)
 		}
 	}
+	// page answers with a page, as a proxy does that wants a sign-in first. A
+	// redirect names no address, since the client of this test would follow it
+	// and the service's own does not.
+	page := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, "<p>Sign in first.</p>")
+		}
+	}
 	tests := []struct {
 		name string
 		// path ends the address that answers; the others answer as usual.
@@ -829,6 +838,8 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		{"is not answered", mail, silent, true},
 		{"is taken before the connection breaks off", mail, brokenOff, true},
 		{"is accepted in an answer that breaks off", mail, torn(http.StatusAccepted), true},
+		{"is answered with a page", mail, page(http.StatusOK), true},
+		{"is answered with a redirect and a page", mail, page(http.StatusFound), false},
 		{"is answered with 504", mail, status(http.StatusGatewayTimeout), true},
 		{"is answered with 500", mail, status(http.StatusInternalServerError), false},
 		{"is answered with 503", mail, status(http.StatusServiceUnavailable), false},

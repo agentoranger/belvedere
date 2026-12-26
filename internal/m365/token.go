@@ -341,9 +341,9 @@ func send(client *http.Client, request *http.Request, into any) (int, http.Heade
 			err = fmt.Errorf("a response that is not JSON: %w", err)
 		}
 	}
-	// For an error response with an unreadable body, the status code alone
-	// gives the reason.
-	if err != nil && response.StatusCode < 400 {
+	// For a redirect or an error with an unreadable body, the status code
+	// alone gives the reason.
+	if err != nil && response.StatusCode < 300 {
 		return 0, nil, unavailable(err)
 	}
 	return response.StatusCode, response.Header, nil
