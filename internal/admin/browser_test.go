@@ -1151,18 +1151,22 @@ func TestCertificatePageInABrowser(t *testing.T) {
 }
 
 // Each Users row's form sends only its own fields: in the full list, in a
-// search, after a save that failed to arrive, and after a reload. A ticked
-// box changes only its row and keeps the focus through the in-place update.
-// Five seconds per step is enough in parallel.
+// search, after a save that failed to arrive, and after a reload, at which
+// Firefox restores the boxes of a page that it may store. A ticked box changes
+// only its row and keeps the focus through the in-place update. Five seconds
+// per step is enough in parallel.
 func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	t.Parallel()
+	browsertest.Each(t, usersRows)
+}
+
+func usersRows(t *testing.T, b *browsertest.Browser) {
 	f := setup(t)
 	session := f.signIn()
 	_, hosts := crowd(f)
 	service := &unsteady{Handler: f.handler}
 	server := httptest.NewTLSServer(service)
 	t.Cleanup(server.Close)
-	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
 	// sent lists each row's form fields, sorted, one row per line.
