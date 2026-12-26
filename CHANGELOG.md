@@ -2,6 +2,39 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.32.0 (2026-12-26)
+
+This release adds alerts for a nearly full disk and for an expiring syslog client certificate, records every alert in the service log, and shortens the outage after a move to an older processor.
+
+**Database migration:** None
+
+### What's new
+
+- **Alert for a nearly full disk:** `disk_low` is raised while less than 500 MB of disk space is free. On a full disk, check-ins and sign-ins fail. If the alert is raised, free space, or enlarge the disk on the Proxmox host, for example with `pct resize <id> rootfs +2G`.
+- **Alert for the syslog client certificate:** `syslog_certificate_expiring` is raised 30 days before the certificate expires, or in the last fifth of its lifetime if it is valid for less than 150 days. It applies while the service log is forwarded over TLS.
+- **Alerts in the service log:** The service log, and with it a syslog server that receives the log, now has a line when an alert is raised (`an alert was raised`, an error) and when it is cleared (`an alert was cleared`). The field `alert` contains the code. After a restart of the service, alerts that still stand are logged again.
+- **Repair when the container starts:** A kiosk whose container is moved to a host with an older processor responds again a few minutes after the container starts there. Previously, it took until the daily job at 02:00. The change takes two update runs and applies from the next start of the container.
+- **Done button on the tablet:** The last screen of a check-in and of a check-out has a button, Done, that returns to the Welcome screen at once. Without a tap, the screen still closes after 10 seconds.
+
+### Changes
+
+- Each screen on the tablet ignores taps for its first half second. Previously, the second tap of a double tap could act on the next screen, for example accept the agreement before it was read, or check out another guest.
+- On the Dashboard, the Site Summary is displayed only to users with several sites. Register guest is now in the Overview.
+- The Service Log page and its download leave out the lines that staff pages write when they refresh themselves. To include them, select All under Level. The log file and the syslog server still receive every line. Such a line has the field `refresh`. Lines written before this release do not have it and are always displayed.
+- After a user signs out, the next sign-in with Microsoft in the same browser displays Microsoft's choice of accounts. Previously, Microsoft could sign the same account in again without a prompt. Signing out does not end the session with Microsoft.
+- While the disk is full, notifications are still sent, and each of them once. Previously, an email about an alert was sent again every minute, and within a day notifications could stop.
+- A field on a staff page is no longer partly hidden behind the Save bar while it is edited. In Firefox, the navigation of the staff pages opens at the entry of the current page.
+- The setup instructions create the container with a disk of 8 GB. The tested minimum is still 4 GB. To enlarge the disk of an existing container, run `pct resize <id> rootfs 8G` on the Proxmox host.
+
+### Required actions
+
+None for an installation set up as described in the README. An action is required in the following cases:
+
+- **Automatic updates are disabled, and the container may be moved to a host with an older processor:** On the Updates page, select Update now, and select it again when the first run has ended. The second run sets up the repair.
+- **A monitor compares the alert codes in `/healthz` with a fixed list:** Add `disk_low` and `syslog_certificate_expiring`.
+- **A monitoring rule reports every error in the service log:** It now reports each alert, too. If the alerts already arrive another way, exclude the message `an alert was raised`.
+- **The installation runs v0.27.1 or earlier:** Its update runs fail, and it continues to run its current release. Update through v0.29.0 ([Update from v0.27.1 or earlier](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#update-from-v0271-or-earlier)).
+
 ## v0.31.0 (2026-12-26)
 
 With this release, each kiosk builds its web server, Caddy, from source instead of using Alpine Linux's package, and the web server can run in FIPS 140-3 mode.
