@@ -371,9 +371,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	}
 }
 
-// signedIn wraps a route that needs a session; without one it redirects to
-// the sign-in page. The user is loaded on every request, so an
-// Administrator's change to an account applies from its next request. A
+// signedIn wraps a route that needs a session. Without one it redirects to
+// the sign-in page, or answers an action with that page and the reason: a
+// redirect would drop it without a word. The user is loaded on every request,
+// so an Administrator's change to an account applies from its next request. A
 // script's background refresh (Sec-Fetch-Dest: empty, which no script can
 // set) is not session activity, so a page left open times out.
 func (h *Handler) signedIn(route route) http.HandlerFunc {
@@ -391,6 +392,9 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
 		}
 		switch {
+		case errors.Is(err, store.ErrNotFound) && r.Method == http.MethodPost:
+			h.respond(w, r, store.User{}, http.StatusUnauthorized, loginPage{Microsoft: h.microsoft()},
+				"Failed to complete the action: the session has ended. Sign in and try again.")
 		case errors.Is(err, store.ErrNotFound):
 			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 		case err != nil:

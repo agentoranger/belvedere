@@ -107,6 +107,11 @@ const (
 	})()`
 )
 
+// typed is the script that types a text into the field.
+func typed(field, text string) string {
+	return `(() => { const field = document.querySelector('` + field + `'); field.value = '` + text + `'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`
+}
+
 // The page's timers are shortened, but still leave time to act while the
 // package's other tests use every core, so it runs in parallel.
 func TestStaffPagesInABrowser(t *testing.T) {
@@ -281,10 +286,6 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Error("an opened disclosure was closed by an action on its page")
 	}
 
-	typed := func(field, text string) string {
-		return `(() => { const field = document.querySelector('` + field + `'); field.value = '` + text + `'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`
-	}
-
 	// Users: sites and role save as they change, with the site list kept
 	// open. The table fits the window. The Edit panel saves an address with
 	// its own button and stays open.
@@ -410,13 +411,14 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("a POST that the service did not get changed the mode to %q, want \"dark\"", mode)
 	}
 	b.Do(`window.kept = true`)
-	// A response from another URL, such as sign-in after the session ended,
-	// is shown at that URL.
+	// After the session ended, an action gives way to the sign-in page, which
+	// says that it was not done.
 	if err := f.store.DeleteSession(t.Context(), session["__Host-admin"]); err != nil {
 		t.Fatal(err)
 	}
 	b.Click(`button[name=mode][value=light]`)
-	b.Wait("the sign-in page at /admin/login", `location.pathname === '/admin/login' && document.body.className === 'door' && window.kept === true`, patience)
+	b.Wait("the sign-in page with the reason", `document.body.className === 'door' && window.kept === true &&
+		document.querySelector('.problem').textContent === 'Failed to complete the action: the session has ended. Sign in and try again.'`, patience)
 	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("a POST without a session changed the mode to %q, want \"dark\"", mode)
 	}
@@ -425,6 +427,11 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		.filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 48).map((el) => el.outerHTML.slice(0, 80)).join('\n')`); small != "" {
 		t.Errorf("the sign-in page has touch targets under 48 pixels high:\n%v", small)
 	}
+	// A response from another URL, such as the Dashboard after a sign-in, is
+	// shown at that URL.
+	f.local("boss", store.RoleAdministrator)
+	b.Do(typed("input[name=name]", "boss") + `; ` + typed("input[name=password]", chosen) + `; document.querySelector('form.stack').requestSubmit()`)
+	b.Wait("the Dashboard after signing in again", `location.pathname === '/admin/' && document.body.className === 'app' && window.kept === true`, patience)
 }
 
 // Side-by-side buttons have one gap on every page. Five seconds per page is

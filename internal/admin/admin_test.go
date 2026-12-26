@@ -741,7 +741,17 @@ func routeForm() url.Values {
 		"tls": {"1.2"}, "group": {"x25519"}, "names": {"mallory.example.com"}, "hour": {"13"}, "day": {"mon"}, "synchronous": {"NORMAL"}, "cache": {"64"}, "busy": {"9"}, "checkpoint": {"100"}, "welcome": {"Mallory was here"}, "slot": {"logo"}, "background": {"color"}, "color": {"#FF00FF"}}
 }
 
-func TestAdminRoutesRedirectWithoutValidSession(t *testing.T) {
+// sessionEnded reports whether an action was answered with the sign-in page
+// alone and the reason that it was not done.
+func sessionEnded(w *httptest.ResponseRecorder) bool {
+	body := w.Body.String()
+	return w.Code == http.StatusUnauthorized && w.Header().Get("Location") == "" && strings.Contains(body, `<body class="door"`) &&
+		strings.Contains(body, `<p class="problem" role="alert">Failed to complete the action: the session has ended. Sign in and try again.</p>`)
+}
+
+// Without a session, a page load leads to the sign-in page. An action is
+// answered with that page and the reason, so that nobody takes it for done.
+func TestAdminRoutesRefuseWithoutValidSession(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
@@ -763,7 +773,11 @@ func TestAdminRoutesRedirectWithoutValidSession(t *testing.T) {
 				form = nil
 			}
 			w := f.request(route.method, route.path, cookies, form)
-			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" || w.Body.Len() > 100 {
+			if route.method == "POST" {
+				if !sessionEnded(w) {
+					t.Errorf("%s, POST %s: status %d, body %s, want 401 and the sign-in page with the reason", who, route.path, w.Code, w.Body)
+				}
+			} else if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" || w.Body.Len() > 100 {
 				t.Errorf("%s, %s %s: status %d, body %s, want 303 to /admin/login and a body of at most 100 bytes", who, route.method, route.path, w.Code, w.Body)
 			}
 		}
@@ -1420,8 +1434,8 @@ func TestPollingDoesNotExtendSession(t *testing.T) {
 	}
 	// A POST from a script still counts as use: only its polls do not.
 	f.now = f.now.Add(20 * time.Minute)
-	if w := f.request("POST", "/admin/setup/dismiss", used, url.Values{}, byScript); w.Code == http.StatusSeeOther && w.Header().Get("Location") == "/admin/login" {
-		t.Fatal("a POST from a script, 20 minutes after the last page load, was redirected to /admin/login: the session expired early")
+	if w := f.request("POST", "/admin/setup/dismiss", used, url.Values{}, byScript); sessionEnded(w) {
+		t.Fatal("a POST from a script, 20 minutes after the last page load, was refused: the session expired early")
 	}
 	f.now = f.now.Add(20 * time.Minute)
 	if w := f.request("GET", "/admin/", used, nil); w.Code != http.StatusOK {

@@ -143,11 +143,11 @@ func TestRoutesEnforceRequiredRole(t *testing.T) {
 		if needs == admin {
 			return w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "requires the Administrator role")
 		}
-		return w.Code != http.StatusForbidden && !away(w, "/admin/login")
+		return w.Code != http.StatusForbidden && !away(w, "/admin/login") && !sessionEnded(w)
 	}
 	walk("here", host)
 	walk("there", host)
-	walk("gone", func(_ int, w *httptest.ResponseRecorder) bool { return away(w, "/admin/login") })
+	walk("gone", func(_ int, w *httptest.ResponseRecorder) bool { return away(w, "/admin/login") || sessionEnded(w) })
 	// An account that must change its password reaches only Account.
 	walk("held", func(needs int, w *httptest.ResponseRecorder) bool {
 		if needs == self {
