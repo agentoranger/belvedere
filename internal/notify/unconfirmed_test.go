@@ -132,6 +132,35 @@ func TestSecondUnconfirmedEmailInARowRaisesTheAlert(t *testing.T) {
 	}
 }
 
+// The alert of emails that are not confirmed says nothing about a failure that
+// follows them. The log gets its reason, once, although the alert stands.
+func TestFailureAfterUnconfirmedEmailsIsLoggedOnce(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.deliver()
+	f.server.Mute(true)
+	for _, guest := range []string{"Ada One", "Bob Two"} {
+		f.arrive("NYC", guest, "Somebody Typed", "")
+		f.deliver()
+	}
+	if !f.alerts.Raised(web.MailFailed) || f.doubtful() != 1 || f.failures() != 0 {
+		t.Fatalf("after two emails that the server did not confirm: alerts %v, log %s; want the MailFailed alert, one line that no email is confirmed and no failure", f.alerts.List(), f.logs)
+	}
+	for i, code := range []string{"554", "550"} {
+		f.server.RefuseAll(code + " 5.7.1 Relaying denied")
+		f.arrive("NYC", "Guest "+code, "Somebody Typed", "")
+		for range 3 {
+			f.deliver()
+		}
+		if !f.alerts.Raised(web.MailFailed) || f.failures() != i+1 || !has(f.logs.String(), `"mail_error":"the SMTP server did not accept the message (`+code+`)"`) {
+			t.Errorf("an email that the server refuses with %s in three runs, after one that it did not confirm: alerts %v, log %s; want the MailFailed alert and the reason in the log once", code, f.alerts.List(), f.logs)
+		}
+		// The server takes the email and does not confirm it.
+		f.server.RefuseAll("")
+		f.deliver()
+	}
+}
+
 // While a server takes emails and confirms none, each can cost its whole time
 // limit, and Teams and every other per-minute job wait for the run to end. So
 // one email goes in a run, each once and in order, the alert email last, and

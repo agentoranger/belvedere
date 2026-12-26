@@ -526,7 +526,7 @@ The service notifies people of three events through two channels, email and Team
 - **While a channel is off, nothing new is owed through it, then or later,** and an entry made meanwhile counts as notified. Turned on, it starts at the end of the record, sends what an entry made before still owes within its hour, and email takes the alerts as they are then. A restore and a reset start both channels the same way, at the end of the record they brought in.
 - **The alerts.** While email is on, the alert list is compared after the scheduler's other per-minute jobs, and a change produces one message. The first comparison, and every one while no alerts address is set, stores the list and notifies nobody. `mail_failed` is never mailed, and no alert is mailed in a delivery in which an email failed or was not confirmed; otherwise a changed list is mailed, also while `mail_failed` is raised from an earlier delivery, and an accepted message clears it.
 - **The test notification** goes to the requesting Administrator's Teams account (their Entra ID object ID, else the user principal name from Active Directory), and the response shows whether the app is uploaded, installed for them, and allowed.
-- **The log** records each message sent or rejected (type, channel, visit or entry, site), and once, when a channel's alert is raised, why it fails. It never records the recipient.
+- **The log** records each message sent or rejected (type, channel, visit or entry, site), and once, when a channel's alert is raised, why it fails; while `mail_failed` stands, also why the first email after an unconfirmed one fails. It never records the recipient.
 
 ### Auditing
 

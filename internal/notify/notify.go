@@ -132,13 +132,16 @@ type way struct {
 	// only: a check-in or a save also starts a run, and two can fall within
 	// one timeout or throttling answer. missed: failed in this run; held:
 	// the gate was closed; unsure: a message of this run was not confirmed,
-	// and none follows it; works: what this run's walk reported; last: the
-	// message last sent, until it is recorded as sent.
+	// and none follows it; doubt: one was not confirmed since a failure was
+	// last logged, so the alert may stand for that; works: what this run's
+	// walk reported; last: the message last sent, until it is recorded as
+	// sent.
 	minute bool
 	misses int
 	missed bool
 	held   bool
 	unsure bool
+	doubt  bool
 	works  bool
 	last   notice
 }
@@ -495,7 +498,7 @@ func (s *Service) raised() []string {
 // send sends one notice and reports whether to go on: true if sent or
 // rejected alone, false while the channel fails or is off. The log never
 // names the recipient, and logs a channel's failure once, when its alert is
-// raised.
+// raised or, if that stands already, after messages that were not confirmed.
 func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
 	// Sent already, and not recorded as sent, as on a full disk, where every
 	// run would send it again.
@@ -527,7 +530,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		return false
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.
-		w.last, w.unsure = n, true
+		w.last, w.unsure, w.doubt = n, true, true
 		about = append(about, slog.String(w.fault, err.Error()))
 		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again", about...)
 		// One may arrive all the same. After a second in a row the server
@@ -546,7 +549,8 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		w.misses++
 	}
 	w.missed = true
-	if (w.sure(err) || w.misses > 1) && !s.alerts.Raised(w.failed) {
+	if (w.sure(err) || w.misses > 1) && (w.doubt || !s.alerts.Raised(w.failed)) {
+		w.doubt = false
 		s.alerts.Set(w.failed, true)
 		s.logger.ErrorContext(ctx, "a notification could not be sent, and none is sent until the problem is fixed", append(about, slog.String(w.fault, err.Error()))...)
 	}
