@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1121,6 +1122,49 @@ func TestSMTPMessageUnansweredAtTheDeadlineIsUnconfirmed(t *testing.T) {
 	if !failed.Unconfirmed || failed.Recipient || failed.Words != "the SMTP server did not confirm the message. It may have been delivered." {
 		t.Errorf("failure %+v; want Unconfirmed, Recipient false and the words that it may have been delivered", failed)
 	}
+}
+
+// breaking is a connection that breaks once it has taken left writes.
+type breaking struct {
+	net.Conn
+	left int
+}
+
+func (b *breaking) Write(data []byte) (int, error) {
+	if b.left--; b.left < 0 {
+		b.Conn.Close()
+		return 0, errors.New("the connection broke")
+	}
+	return b.Conn.Write(data)
+}
+
+// A message whose connection breaks while it is sent, down to the line that
+// ends it, was not taken: the server has no message before that line.
+func TestSMTPMessageCutOffWhileItIsSentIsNotUnconfirmed(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, settings := f.server(Plain)
+	message, err := f.mail.compose(mailbox, "sam@example.com", arrived)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for writes := range 50 {
+		conn, err := net.Dial("tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = f.mail.session(t.Context(), &breaking{conn, writes}, nil, settings, "sam@example.com", message)
+		conn.Close()
+		sent := len(server.Messages())
+		// Four writes are commands, and the message takes several.
+		if err == nil && sent == 1 && writes > 5 {
+			return
+		}
+		if failed := failure(t, err); failed.Unconfirmed || failed.Recipient || sent != 0 {
+			t.Fatalf("a message whose connection breaks after %d writes: failure %+v, messages taken %d; want Unconfirmed and Recipient false and none taken", writes, failed, sent)
+		}
+	}
+	t.Error("no message was sent over a connection that takes 49 writes")
 }
 
 // One message that is not confirmed may arrive all the same, and a row of them

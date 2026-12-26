@@ -185,6 +185,11 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 	}
 	if err := body.Close(); err != nil {
 		if _, replied := errors.AsType[*textproto.Error](err); !replied {
+			// Close does not say that the end of the message was not sent.
+			// The writer does: it keeps the error.
+			if err := client.Text.W.Flush(); err != nil {
+				return &Failure{cause: err, Words: "the connection to the SMTP server closed before the message was sent."}
+			}
 			return &Failure{Unconfirmed: true, cause: err, Words: "the SMTP server did not confirm the message. It may have been delivered."}
 		}
 		return refusal("the SMTP server rejected the message.", "the SMTP server did not accept the message.", err)
