@@ -412,8 +412,10 @@ type Status struct {
 	// to report leaves the file unchanged.
 	At time.Time `json:"at"`
 	// Problem explains why the requested change is not in place. Root
-	// restored the previous state.
-	Problem string `json:"problem,omitempty"`
+	// restored the previous state. It stays until another change is made,
+	// and Since is when it arose; one without that time is this answer's own.
+	Problem string    `json:"problem,omitempty"`
+	Since   time.Time `json:"since,omitzero"`
 	// Caddy is the web server's version.
 	Caddy string `json:"caddy,omitempty"`
 	// Zone is the container's time zone, in which the schedule is read.

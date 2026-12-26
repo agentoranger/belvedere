@@ -428,7 +428,7 @@ func TestCertificatePage(t *testing.T) {
 	}
 	// Until the certificate is in force for good the CSR and its key stay, so
 	// that it can be imported again after a change that was undone.
-	f.rootAnswers("Failed to keep the change: no browser confirmed it within 3 minutes.", served)
+	f.rootAnswers("Failed to keep the web server change: no browser confirmed it within 3 minutes.", served)
 	if body := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
 		t.Error("after a change that was undone, the page no longer shows the CSR")
 	}
@@ -602,6 +602,22 @@ func TestUpdatesPage(t *testing.T) {
 	}
 	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); !strings.Contains(body, `<p class="problem">The last update failed.</p>`) || strings.Contains(body, "<li>update_failed</li>") {
 		t.Error("after a failed update run, the page lacks \"The last update failed.\" or lists update_failed as a step")
+	}
+}
+
+// A web server change that failed days ago is shown with its own time, also
+// beside the answer to a schedule saved now; a failure of this answer's own
+// has the answer's time.
+func TestUpdatesPageDatesAnOldProblem(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	const problem = "Failed to keep the web server change: no browser confirmed it within 3 minutes."
+	for when, since := range map[string]time.Time{"Dec 7, 2026, 11:00:00 AM": f.now.Add(-73 * time.Hour), "Dec 10, 2026, 12:00:00 PM": {}} {
+		f.rootStatus(system.Status{Problem: problem, Since: since})
+		if body := f.request("GET", "/admin/updates", session, nil).Body.String(); !strings.Contains(body, problem+" <small>("+when+")</small>") {
+			t.Errorf("a problem since %v is not shown with the time %q", since, when)
+		}
 	}
 }
 

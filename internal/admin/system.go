@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -43,6 +44,8 @@ type answer struct {
 	Never bool
 	// Waiting marks a change the root job has not processed yet.
 	Waiting bool
+	// Problem is what failed, at When: the job goes on reporting a web server
+	// change that failed until another one is made.
 	Problem string
 	When    string
 	Caddy   string
@@ -58,7 +61,7 @@ func (h *Handler) answer(r *http.Request, state system.State) answer {
 	if !a.Waiting {
 		a.Problem = status.Problem
 	}
-	a.When = h.when(r, status.At)
+	a.When = h.when(r, cmp.Or(status.Since, status.At))
 	if p := status.Web.Pending; p != nil && !a.Waiting {
 		a.Pending, a.Until = p, h.when(r, p.Deadline)
 	}

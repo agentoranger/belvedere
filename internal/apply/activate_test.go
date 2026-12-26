@@ -60,12 +60,18 @@ func TestNarrowingChangeIsKeptOnlyOnceConfirmed(t *testing.T) {
 		!strings.Contains(status.Problem, "no browser confirmed it within 3 minutes. The previous settings were restored.") {
 		t.Fatalf("the run after the deadline ran %q with %+v; want a restart, the earlier file and choices back, and the problem", ran, status)
 	}
+	// The schedule saved below is answered on a page that shows this, too: it
+	// names what failed.
+	if !strings.HasPrefix(status.Problem, "Failed to keep the web server change: ") {
+		t.Errorf("the problem %q does not name the web server's change", status.Problem)
+	}
 
 	if err := b.desk.SaveUpdates(system.Updates{Hour: 2, Days: []string{"sat"}}); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(noon.Add(6 * time.Minute)); ran != "" || !strings.Contains(b.desk.Status().Problem, "no browser confirmed") {
-		t.Errorf("a request of another kind ran %q, want no program and the problem kept", ran)
+	ran = b.run(noon.Add(6 * time.Minute))
+	if status := b.desk.Status(); ran != "" || !strings.Contains(status.Problem, "no browser confirmed") || !status.Since.Equal(noon.Add(5*time.Minute)) {
+		t.Errorf("a request of another kind ran %q with %+v, want no program and the problem kept, with the time of the undo", ran, status)
 	}
 	b.save(web)
 	if ran := b.run(noon.Add(7 * time.Minute)); !strings.Contains(ran, "restart") || b.desk.Status().Problem != "" {
@@ -258,7 +264,7 @@ func TestChangeThatDoesNotServeItsPolicyIsUndone(t *testing.T) {
 	ran := b.run(noon.Add(time.Minute))
 	problem := b.desk.Status().Problem
 	if strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != "" ||
-		problem != "Failed to apply the change: the web server did not serve what was expected. Port 80 accepts connections, but it is off. The previous settings were restored." {
+		problem != "Failed to apply the web server change: the web server did not serve what was expected. Port 80 accepts connections, but it is off. The previous settings were restored." {
 		t.Errorf("a change whose proof failed ran %q and reported %q; want two restarts, no generated file left and the reason", ran, problem)
 	}
 	if !slices.ContainsFunc(b.proved, func(e expect) bool { return e.HTTPOff && e.Host == "localhost" && e.Address == "127.0.0.1:443" }) {
@@ -345,7 +351,7 @@ func TestCapabilitiesLimitTheChoices(t *testing.T) {
 	web := system.Defaults().Web
 	web.Groups = []string{"secp256r1mlkem768", "secp256r1"}
 	b.save(web)
-	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "Failed to apply the change: Caddy does not support the key exchange group NIST P-256 with ML-KEM-768." {
+	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "Failed to apply the web server change: Caddy does not support the key exchange group NIST P-256 with ML-KEM-768." {
 		t.Errorf("a group Caddy rejects ran %q and reported %q, want no program and the group named", ran, b.desk.Status().Problem)
 	}
 	web.FIPS = system.FIPSRequired
@@ -1083,8 +1089,8 @@ func TestUpgradeForgetsAFirstAttemptThatFailed(t *testing.T) {
 	}
 	b.down = false
 	b.run(noon.Add(2 * time.Minute))
-	if problem := b.desk.Status().Problem; b.config() != web.Caddyfile() || problem != "" {
-		t.Errorf("the second attempt left the choices in this release's text: %t, with the problem %q; want them, and no problem", b.config() == web.Caddyfile(), problem)
+	if status := b.desk.Status(); b.config() != web.Caddyfile() || status.Problem != "" || !status.Since.IsZero() {
+		t.Errorf("the second attempt left the choices in this release's text: %t, with the problem %q since %v; want them, and no problem", b.config() == web.Caddyfile(), status.Problem, status.Since)
 	}
 }
 
@@ -1183,14 +1189,16 @@ func TestUpgradeLeavesChoicesThatFailed(t *testing.T) {
 
 	b.older(config)
 	b.down = true
-	ran := b.run(noon.Add(14 * time.Minute))
+	upgraded := noon.Add(14 * time.Minute)
+	ran := b.run(upgraded)
 	problem := b.desk.Status().Problem
-	if strings.Count(ran, "restart") != 2 || !strings.HasPrefix(problem, "Failed to apply the change: the web server did not respond.") {
+	if strings.Count(ran, "restart") != 2 || !strings.HasPrefix(problem, "Failed to apply the web server change: the web server did not respond.") {
 		t.Errorf("a new text that the web server does not start with ran %q and reported %q; want it tried and undone, and that problem", ran, problem)
 	}
 	b.down = false
-	if ran := b.run(noon.Add(15 * time.Minute)); ran != "" || b.desk.Status().Problem != problem {
-		t.Errorf("the run after it ran %q and reported %q, want the text not tried again and the problem kept", ran, b.desk.Status().Problem)
+	ran = b.run(upgraded.Add(time.Minute))
+	if status := b.desk.Status(); ran != "" || status.Problem != problem || !status.Since.Equal(upgraded) {
+		t.Errorf("the run after it ran %q and reported %+v, want the text not tried again and the problem kept, with the time of that attempt", ran, status)
 	}
 }
 

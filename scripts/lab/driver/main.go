@@ -1021,7 +1021,7 @@ func lapsed(admin *browser, kiosk string) {
 	// a request may meet a closed port.
 	eventually(limit, func() bool {
 		p, err := admin.try(http.MethodGet, "/admin/web", "", nil)
-		return err == nil && strings.Contains(p.body, "Failed to keep the change: no browser confirmed it")
+		return err == nil && strings.Contains(p.body, "Failed to keep the web server change: no browser confirmed it")
 	}, func() string {
 		return "the Web server page does not report the unconfirmed change as undone within " + limit.String()
 	})

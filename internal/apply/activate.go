@@ -281,10 +281,10 @@ func (st *state) settle(ctx context.Context, p Paths, tools toolset, request sys
 	case !j.Deadline.IsZero() && now.Before(j.Deadline):
 		st.Pending = &system.Pending{Serial: j.Serial, Deadline: j.Deadline}
 	default:
-		st.Problem, st.Tried = "Failed to keep the change: no browser confirmed it within "+
-			strconv.Itoa(int(system.ConfirmWithin/time.Minute))+" minutes.", j.Tried
+		st.Problem, st.Since, st.Tried = "Failed to keep the web server change: no browser confirmed it within "+
+			strconv.Itoa(int(system.ConfirmWithin/time.Minute))+" minutes.", now, j.Tried
 		if j.Deadline.IsZero() {
-			st.Problem = "Failed to apply the change: it was interrupted."
+			st.Problem = "Failed to apply the web server change: it was interrupted."
 		}
 		st.Problem += st.undo(ctx, p, tools, j)
 	}
@@ -323,7 +323,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	}
 	next, err := choices.Resolve(st.Capabilities, first(chain))
 	if err != nil {
-		return "Failed to apply the change: " + reason(err)
+		return "Failed to apply the web server change: " + reason(err)
 	}
 	if problem := st.stage(ctx, p, tools, choices, bundle); problem != "" {
 		return problem
@@ -348,7 +348,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	problem, down := place(ctx, p, tools, choices, bundle, e.Host)
 	if problem == "" && down == nil {
 		v := prove(ctx, p, tools, e, now)
-		problem = "Failed to apply the change: the web server did not serve what was expected. " + v.Problem
+		problem = "Failed to apply the web server change: the web server did not serve what was expected. " + v.Problem
 		if v.Problem == "" {
 			forgetFailures(p)
 			if !confirm {
@@ -367,7 +367,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	}
 	restored := st.undo(ctx, p, tools, j)
 	if down != nil {
-		return "Failed to apply the change: the web server did not respond." + restored + " (" + reason(down) + ")"
+		return "Failed to apply the web server change: the web server did not respond." + restored + " (" + reason(down) + ")"
 	}
 	return problem + restored
 }
@@ -395,7 +395,7 @@ func (st *state) stage(ctx context.Context, p Paths, tools toolset, choices syst
 		return "Failed to write the files of the web server: " + reason(err)
 	}
 	if out, err := validate(ctx, p, tools, config, choices); err != nil {
-		return "Failed to apply the change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out)
+		return "Failed to apply the web server change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out)
 	}
 	return ""
 }

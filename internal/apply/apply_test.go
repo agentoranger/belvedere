@@ -762,6 +762,51 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	}
 }
 
+// A failed change of the web server stays in the status with the time at
+// which it failed, so that no page shows it as the answer to what was saved
+// days later.
+func TestProblemKeepsTheTimeItArose(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.run(noon)
+	since := func(when string, now, want time.Time) {
+		t.Helper()
+		b.run(now)
+		if status := b.desk.Status(); status.Problem == "" || !status.Since.Equal(want) {
+			t.Errorf("%s: the problem %q since %v, want one since %v", when, status.Problem, status.Since, want)
+		}
+	}
+	web := system.Defaults().Web
+	web.TLS12 = true
+	b.save(web)
+	b.refuse = true
+	failed := noon.Add(time.Minute)
+	since("a configuration that Caddy rejects", failed, failed)
+
+	monday := noon.AddDate(0, 0, 4)
+	if err := b.desk.SaveUpdates(system.Updates{Hour: 3, Days: []string{"sat"}}); err != nil {
+		t.Fatal(err)
+	}
+	since("a schedule saved four days later", monday, failed)
+	if status := b.desk.Status(); status.Serial != 2 || !status.At.Equal(monday) {
+		t.Errorf("the answer to that schedule: %+v, want serial 2 and its own time", status)
+	}
+	b.save(web)
+	again := monday.Add(time.Minute)
+	since("the same choices saved again, and rejected again", again, again)
+
+	b.write(filepath.Join(b.paths.Data, system.Folder, system.RequestFile), "not a request\n")
+	unread := monday.Add(2 * time.Minute)
+	since("a request that cannot be read", unread, unread)
+	since("that request in the next minute", unread.Add(time.Minute), unread)
+	b.refuse = false
+	b.save(web)
+	b.run(unread.Add(2 * time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || !status.Since.IsZero() {
+		t.Errorf("once the choices are in force: %+v, want no problem and no time of one", status)
+	}
+}
+
 // An installation does not update in the minutes after this code first runs
 // on it, even in the scheduled hour; the next day's run starts.
 func TestFirstRunInScheduledHourStartsNoRun(t *testing.T) {

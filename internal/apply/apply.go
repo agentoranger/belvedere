@@ -185,10 +185,12 @@ type state struct {
 	// and Updated when an update run was.
 	Started time.Time `json:"started,omitzero"`
 	Updated time.Time `json:"updated,omitzero"`
-	// Problem and Serial are the last result for the web server. It remains
-	// in effect until another change is requested.
-	Problem string `json:"problem,omitempty"`
-	Serial  int64  `json:"serial"`
+	// Problem and Serial are the last result for the web server, and Since
+	// is when the problem arose. It remains in effect until another change is
+	// requested.
+	Problem string    `json:"problem,omitempty"`
+	Since   time.Time `json:"since,omitzero"`
+	Serial  int64     `json:"serial"`
 	// Caddy is the web server's version, and CaddyFile the file, size and
 	// modification time of the program that reported it. The program is
 	// asked again only when those have changed.
@@ -539,7 +541,10 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	fresh := st.Serial != request.Serial && (wanted != st.Tried || !asked || st.Serial < 0) || !asked && wanted != st.Tried
 	switch {
 	case problem != "":
-		st.Problem = problem
+		// The same request is found again every minute.
+		if st.Problem != problem {
+			st.Problem, st.Since = problem, now
+		}
 	case offered || fresh || st.Problem == "" || request.Retry > st.Retried:
 		var bundle *certs.Bundle
 		refused := ""
@@ -549,9 +554,9 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		if problem = st.apply(ctx, p, tools, request.Web, bundle, unattended, request.Serial, now); problem == "" {
 			problem = refused
 		}
-		st.Problem, st.Tried, st.Offered, st.Retried = problem, "", offered, request.Retry
+		st.Problem, st.Since, st.Tried, st.Offered, st.Retried = problem, time.Time{}, "", offered, request.Retry
 		if problem != "" {
-			st.Tried = wanted
+			st.Since, st.Tried = now, wanted
 		}
 	default:
 		// They go on waiting. A state from before release 0.30 names them by
@@ -566,10 +571,10 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 			break
 		}
 		if problem = st.apply(ctx, p, tools, choices, nil, true, request.Serial, now); problem != "" {
-			st.Problem, st.Failed = problem, text
+			st.Problem, st.Since, st.Failed = problem, now, text
 		} else if st.Verified != proof && digest(choices) == wanted && !st.Offered {
 			// They are the request's own, and only the first attempt failed.
-			st.Problem, st.Tried = "", ""
+			st.Problem, st.Since, st.Tried = "", time.Time{}, ""
 		}
 	}
 	st.Serial = request.Serial
@@ -655,7 +660,7 @@ func answered(p Paths) (last system.Status) {
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, failed string, now time.Time) error {
 	active := st.inForce(p)
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Since: st.Since, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
 		Web: system.WebState{Capabilities: st.Capabilities, Active: &active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState, LogDays: st.LogDays}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
