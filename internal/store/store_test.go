@@ -1232,11 +1232,6 @@ func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	plan := func(query string, args ...any) string { return queryPlan(t, f.read, query, args...) }
-	// The purge walks the remaining details and takes the first due rows:
-	// a sort would read every due row.
-	if got := plan(purgeDue, formatTime(t0), purgeAtOnce); !strings.HasPrefix(got, "SCAN d") || strings.Contains(got, "TEMP B-TREE") {
-		t.Errorf("the query plan of purgeDue does not start from the detail rows (want the prefix \"SCAN d\"), or it sorts (want no \"TEMP B-TREE\"):\n%s", got)
-	}
 	// For a single MIN, SQLite reports the table walk as a SEARCH.
 	if got := plan(oldestKept); !strings.HasPrefix(got, "SEARCH d USING PRIMARY KEY\n") {
 		t.Errorf("the query plan of oldestKept does not start from the detail rows (want the prefix \"SEARCH d USING PRIMARY KEY\"):\n%s", got)
@@ -1249,8 +1244,7 @@ func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	if !strings.Contains(next, "SEARCH c USING INDEX event_check_in_at (site=? AND at>? AND at<?)") || !strings.Contains(next, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || strings.Contains(next, "SCAN c") || strings.Contains(next, "SCAN n") {
 		t.Errorf("the query plan of openNext does not start from the check-ins since the last midnight and from the events written since the last scan:\n%s", next)
 	}
-	t.Logf("query plan of purgeDue:\n%squery plan of openSince:\n%s", plan(purgeDue, formatTime(t0), purgeAtOnce), got)
-	t.Logf("query plan of openNext:\n%s", next)
+	t.Logf("query plan of openSince:\n%squery plan of openNext:\n%s", got, next)
 }
 
 func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {

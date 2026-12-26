@@ -398,18 +398,9 @@ const purgeAtOnce = 500
 // purgeWait is how long the purge's checkpoint waits for a reader.
 const purgeWait = 250 * time.Millisecond
 
-// purgeDue selects up to a number of visits with details checked in before
-// a time. It starts from the details (the retention period), not the
-// check-ins (the whole record), in visit id order: any other order would
-// read every due visit to choose a few.
-const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
-	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'
-	WHERE c.at < ? ORDER BY d.visit_id LIMIT ?`
-
-// purgeFrom is purgeDue given due's cached time, no later than the oldest
-// detail. Walking check-ins by time from it, oldest first, it reads only the
-// due and recently purged visits, where purgeDue reads the whole retention
-// period whenever fewer than a run's worth are due.
+// purgeFrom selects up to a number of visits with details checked in between
+// two times, the oldest first. Walking check-ins by time from the oldest
+// detail's (see due), it reads only the due and recently purged visits.
 const purgeFrom = `SELECT c.visit_id, c.site FROM event c
 	CROSS JOIN visitor_detail d ON d.visit_id = c.visit_id
 	WHERE c.type = 'check_in' AND c.at >= ? AND c.at < ? ORDER BY c.at LIMIT ?`
@@ -425,18 +416,19 @@ const oldestFrom = `SELECT c.at FROM event c
 	CROSS JOIN visitor_detail d ON d.visit_id = c.visit_id
 	WHERE c.type = 'check_in' AND c.at >= ? ORDER BY c.at LIMIT 1`
 
-// due reports whether any visit before the time has details. It caches the
-// oldest check-in with details, so the per-minute job reads nothing until
-// it is due; an older check-in lowers it (see CheckIn). The cache is never
-// later than the truth, which visitsQuery also relies on; at worst one
-// extra query. Queries start from the cached time, so only the first after
-// a start, or one with no details stored, reads every detail.
-func (s *Store) due(ctx context.Context, before string) (bool, error) {
+// due returns the check-in time of the oldest visit with details, or "" if
+// it is not before the given time. It caches that time, so the per-minute
+// job reads nothing until it is due; an older check-in lowers it (see
+// CheckIn). The cache is never later than the truth, which visitsQuery also
+// relies on; at worst one extra query. Queries start from the cached time,
+// so only the first after a start, or one with no details stored, reads
+// every detail.
+func (s *Store) due(ctx context.Context, before string) (string, error) {
 	s.sweeping.Lock()
 	cached, arrived := s.oldestDetail, s.arrived
 	s.sweeping.Unlock()
 	if cached >= before {
-		return false, nil
+		return "", nil
 	}
 	var oldest sql.NullString
 	var err error
@@ -450,7 +442,7 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 		}
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	s.sweeping.Lock()
 	// A check-in during the read may be missing from the answer, which is
@@ -459,7 +451,10 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 		s.oldestDetail = oldest.String
 	}
 	s.sweeping.Unlock()
-	return oldest.Valid && oldest.String < before, nil
+	if oldest.String >= before {
+		return "", nil
+	}
+	return oldest.String, nil
 }
 
 // Purge deletes the details of up to purgeAtOnce visits checked in before
@@ -477,24 +472,16 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 // purge takes the limit so a test reaches it with a few visits.
 func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int, error) {
 	purged := 0
-	due, err := s.due(ctx, formatTime(before))
+	from, err := s.due(ctx, formatTime(before))
 	if err != nil {
 		return 0, err
 	}
-	if due {
+	if from != "" {
 		err = s.compiledTx(ctx, func(tx *compiled) error {
-			// Read under the write lock. A check-in lowers it only after
-			// its commit, so this run may miss that visit; the next takes
-			// it.
-			s.sweeping.Lock()
-			from := s.oldestDetail
-			s.sweeping.Unlock()
-			query, args := purgeDue, []any{formatTime(before), most}
-			if from != "" {
-				query, args = purgeFrom, []any{from, formatTime(before), most}
-			}
+			// A check-in since that read, with an earlier time, is left to
+			// the next run.
 			type old struct{ id, site string }
-			rows, err := tx.QueryContext(ctx, query, args...)
+			rows, err := tx.QueryContext(ctx, purgeFrom, from, formatTime(before), most)
 			list, err := collect(rows, err, func(row scanner) (old, error) {
 				var v old
 				err := row.Scan(&v.id, &v.site)
