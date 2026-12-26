@@ -1118,6 +1118,53 @@ func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	}
 }
 
+// A day begins with the very second of its midnight, alike for the tablet's
+// list, the check-out, the Dashboard's counts and the close. A guest who came
+// in that second would otherwise be closed while inside, or be missed by the
+// next midnight's scan, which reads the visits since the last one, and be on
+// site until the service starts again.
+func TestDayBeginsWithTheSecondOfItsMidnight(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	// A time is stored without its fraction of a second.
+	f.checkIn(t, 1, "Came Before", midnight.Add(-time.Millisecond))
+	f.checkIn(t, 2, "Came Then", midnight)
+	f.checkIn(t, 3, "Came With", midnight.Add(999*time.Millisecond))
+
+	if list, err := f.OpenVisits(ctx, "NYC", midnight); err != nil || len(list) != 2 || list[0].ID != storetest.VisitID(3) || list[1].ID != storetest.VisitID(2) {
+		t.Errorf("OpenVisits since midnight: %+v, error %v, want the two visits of its first second, the newest first", list, err)
+	}
+	if got, err := f.Today(ctx, []SiteDay{{"NYC", midnight, "2026-12-10"}}); err != nil || !slices.Equal(got, []Day{{Visits: 2, Open: 2}}) {
+		t.Errorf("Today since midnight: %+v, error %v, want 2 visits, both open", got, err)
+	}
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, midnight); !errors.Is(err, ErrNotOpen) {
+		t.Errorf("check-out of the visit from the second before midnight: error %v, want ErrNotOpen", err)
+	}
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(3), midnight, midnight.Add(time.Minute)); err != nil {
+		t.Errorf("check-out of a visit from the second of midnight: error %v, want none", err)
+	}
+	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(time.Minute)); err != nil || closed != 1 {
+		t.Errorf("AutoClose for midnight: closed %d, error %v, want only the visit from before it", closed, err)
+	}
+	// Sent in the last second of the day before, and stored after the scan.
+	f.checkIn(t, 4, "Stored Late", midnight.Add(-time.Second))
+	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(2*time.Minute)); err != nil || closed != 1 {
+		t.Errorf("AutoClose a minute later: closed %d, error %v, want only the visit stored after the first scan", closed, err)
+	}
+	next := midnight.Add(24 * time.Hour)
+	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 1 {
+		t.Errorf("AutoClose for the next midnight: closed %d, error %v, want the visit still open since the second of the last", closed, err)
+	}
+	for n, want := range []State{StateClosedBySystem, StateClosedBySystem, StateCheckedOut, StateClosedBySystem} {
+		if v, err := f.Visit(ctx, storetest.VisitID(n+1)); err != nil || v.State != want {
+			t.Errorf("visit %d after the next midnight: state %q, error %v, want %q", n+1, v.State, err, want)
+		}
+	}
+	// The text, four check-ins, a check-out and three closes.
+	intact(t, f.Store, 9, "after the closes")
+}
+
 func TestTodayCounts(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

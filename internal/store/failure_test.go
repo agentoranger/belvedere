@@ -489,6 +489,63 @@ func TestAutoCloseReportsAReadThatFails(t *testing.T) {
 	}
 }
 
+// The close reads which visits are due before it takes the write lock, and a
+// guest can act in between. A check-out made then stands: closed after it,
+// the visit would say for good that the guest left without one. A visit
+// reopened then is closed by the next run: missed, the guest would be on site
+// until the service starts again.
+func TestGuestWhoActsWhileTheMidnightCloseReads(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	yesterday, evening, left := midnight.Add(-24*time.Hour), midnight.Add(-2*time.Hour), midnight.Add(-time.Second)
+	annex, _, err := f.CreateKiosk(ctx, "ANX", "Annex", yesterday)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.checkIn(t, 1, "Leaves Now", evening)
+	f.checkIn(t, 2, "Stays Over", evening)
+	if _, err := f.CheckIn(ctx, annex, detail(3, "Comes Back"), f.nda.ID, "", true, evening); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.CheckOut(ctx, annex, storetest.VisitID(3), yesterday, left); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two guests are due at NYC, and one checks out once both are read.
+	faults.After(openBefore, func() {
+		if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), yesterday, left); err != nil {
+			t.Errorf("a check-out between the close's read and its write: %v", err)
+		}
+	})
+	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 1 {
+		t.Errorf("AutoClose at NYC, where one of the two guests it read checked out: closed %d, error %v, want 1 and no error", closed, err)
+	}
+	// Nobody is due at ANX, and a check-out is undone once that is read.
+	faults.After(openBefore, func() {
+		if err := f.UndoCheckOut(ctx, annex, storetest.VisitID(3), midnight.Add(2*time.Second)); err != nil {
+			t.Errorf("an undo while the close reads: %v", err)
+		}
+	})
+	for run, want := range []int{0, 1} {
+		if closed, err := f.AutoClose(ctx, "ANX", midnight, midnight.Add(time.Duration(run)*time.Minute)); err != nil || closed != want {
+			t.Errorf("run %d of AutoClose at ANX, where a check-out was undone during the first: closed %d, error %v, want %d and no error", run+1, closed, err, want)
+		}
+	}
+
+	for n, want := range []struct {
+		state State
+		ended time.Time
+	}{{StateCheckedOut, left}, {StateClosedBySystem, midnight}, {StateClosedBySystem, midnight.Add(time.Minute)}} {
+		if v, err := f.Visit(ctx, storetest.VisitID(n+1)); err != nil || v.State != want.state || !v.Ended.Equal(want.ended) {
+			t.Errorf("visit %d after the runs: state %q, ended %s, error %v, want %q at %s", n+1, v.State, v.Ended, err, want.state, want.ended)
+		}
+	}
+	// The text, three check-ins, two check-outs, an undo and two closes.
+	intact(t, s, 9, "after the runs")
+}
+
 // The close at a later midnight, or an earlier one after a time zone
 // change, still closes a visit reopened after the last scan.
 func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {

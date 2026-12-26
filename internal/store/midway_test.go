@@ -321,6 +321,81 @@ func TestPurgeThatFailsMidwayPurgesNothing(t *testing.T) {
 	}})
 }
 
+// The midnight close and the removal of a site close their visits in one
+// transaction each, all or none. A close that failed but counted as done
+// would leave its guests on site until the service starts again, because no
+// later run looks for them. A visit that a removal left open would stay so
+// until an Administrator closed it, because no run reads a removed site: here
+// also one dated after the removal, as after a clock that was set back.
+func TestCloseThatFailsMidwayClosesNothing(t *testing.T) {
+	t.Parallel()
+	const guests = 3
+	arrive := func(t *testing.T, f fixture, last time.Time) {
+		t.Helper()
+		if err := f.PutSite(t.Context(), Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}); err != nil {
+			t.Fatal(err)
+		}
+		f.checkIn(t, 1, "Ada Lovelace", midnight.Add(-2*time.Hour))
+		f.checkIn(t, 2, "Grace Hopper", midnight.Add(-time.Hour))
+		f.checkIn(t, 3, "Mary Jackson", last)
+	}
+	closed := func(t *testing.T, f fixture, _ string) {
+		for n := 1; n <= guests; n++ {
+			if v, err := f.Visit(t.Context(), storetest.VisitID(n)); err != nil || v.State != StateClosedBySystem || !v.Ended.Equal(t0) {
+				t.Errorf("visit %d after the retry: %+v, error %v, want it closed by the system at the time of the retry", n, v, err)
+			}
+		}
+		intact(t, f.Store, 1+2*guests, "after the retry")
+	}
+	// The start of the statement that finds the visits to close.
+	const due = "SELECT c.visit_id FROM event c"
+	checkMidway(t, []operation{
+		{
+			name: "AutoClose",
+			prepare: func(t *testing.T, f fixture) string {
+				arrive(t, f, midnight.Add(-time.Minute))
+				return ""
+			},
+			run: func(ctx context.Context, f fixture, _ string) error {
+				n, err := f.AutoClose(ctx, "NYC", midnight, t0)
+				if err == nil && n != guests {
+					return fmt.Errorf("closed %d visits, want %d", n, guests)
+				}
+				return err
+			},
+			done: closed,
+			ways: []midway{
+				// The first read is outside the transaction, the second in it.
+				broken(due, 1),
+				broken(headRead, 0),
+				broken("INSERT INTO event (", 2),
+				canceledAfter(headRead, 1),
+			},
+		},
+		{
+			name: "RemoveSite",
+			prepare: func(t *testing.T, f fixture) string {
+				arrive(t, f, t0.Add(time.Hour))
+				if err := f.RevokeKiosk(t.Context(), f.kiosk.ID, t0); err != nil {
+					t.Fatal(err)
+				}
+				return ""
+			},
+			run: func(ctx context.Context, f fixture, _ string) error {
+				return f.RemoveSite(ctx, "NYC", t0)
+			},
+			done: closed,
+			ways: []midway{
+				broken("DELETE FROM site_person WHERE site = ?", 0),
+				broken(due, 0),
+				broken(headRead, 0),
+				broken("INSERT INTO event (", 2),
+				canceledAfter(headRead, 1),
+			},
+		},
+	})
+}
+
 // A directory sync is one transaction: a failure at the third new account
 // leaves the people as they were, including the one the list dropped.
 func TestSyncThatFailsMidwayChangesNothing(t *testing.T) {

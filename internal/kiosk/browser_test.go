@@ -27,6 +27,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/browsertest"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -127,6 +128,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"expected guests":         expectedScene,
 		"a list of names":         namesScene,
 		"an undo with no answer":  undoScene,
+		"a check-out that fails":  failedScene,
 		"a check-in sent again":   resentScene,
 		"an entry that is gone":   goneScene,
 		"the Done button":         doneScene,
@@ -476,6 +478,51 @@ func undoScene(t *testing.T) {
 	b.Click(`[data-go=checkout]`)
 	b.screen("checkout")
 	b.Wait("the name back in the check-out list", `document.querySelector('#checkout .names button')?.textContent === 'Jane D.'`, 3*time.Second)
+	f.intact()
+}
+
+// A check-out that the service does not confirm is no goodbye: a guest told
+// goodbye would leave, and be on site in the record until midnight. The page
+// says to try again, and the list takes the next tap. A visit that staff
+// closed meanwhile does get the goodbye, but no Undo: this tap closed nothing.
+func failedScene(t *testing.T) {
+	f := setup(t)
+	// refused is the status that answers a check-out in the service's place.
+	var refused atomic.Int64
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch code := int(refused.Load()); {
+		case code == 0 || !strings.HasSuffix(r.URL.Path, "/checkout"):
+			f.handler.ServeHTTP(w, r)
+		case code == http.StatusInternalServerError:
+			fail(w, code, errInternal) // the service, when its database fails
+		default:
+			w.WriteHeader(code) // the web server, when the service is away
+		}
+	}))
+	b.Do(`window.setTimeout = () => 0`) // no screen ends by itself
+	f.checkIn(1, "Jane Doe")
+	b.Click(`[data-go=checkout]`)
+	b.screen("checkout")
+	b.Wait("the one name in the check-out list", `document.querySelector('#checkout .names button')?.textContent === 'Jane D.'`, 3*time.Second)
+	for _, code := range []int{http.StatusInternalServerError, http.StatusBadGateway} {
+		refused.Store(int64(code))
+		b.Do(`document.querySelector('#notice').textContent = ''`)
+		b.Click("#checkout .names button")
+		b.Wait(fmt.Sprintf("the answer %d to the check-out", code), `!document.querySelector('#checkout .names').inert`, 3*time.Second)
+		if shown := b.Do(`document.querySelector('#checkout').hidden ? document.querySelector('#done-title').textContent : document.querySelector('#notice').textContent`); shown != "The request could not be completed. Please try again." {
+			t.Errorf("after a check-out that was answered with %d the page says %q, want the list of names and the notice to try again", code, shown)
+		}
+	}
+
+	refused.Store(0)
+	if err := f.store.StaffCheckOut(t.Context(), storetest.VisitID(1), store.User{Role: store.RoleAdministrator}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	b.Click("#checkout .names button")
+	b.screen("done")
+	if title, offered := b.Text("#done-title"), b.Do(`!document.querySelector('#undo').hidden`); title != "Goodbye, Jane." || offered != false {
+		t.Errorf("after a tap on a visit that staff had closed the Done screen shows %q and offers Undo: %v, want \"Goodbye, Jane.\" and no Undo", title, offered)
+	}
 	f.intact()
 }
 

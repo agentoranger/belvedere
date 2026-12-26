@@ -548,6 +548,54 @@ func TestCheckOutRejectsYesterdaysVisit(t *testing.T) {
 	}
 }
 
+// A tablet's day is that of its own site, not of the first in the list: with
+// another site's midnight, its guests could not check out in the evening. An
+// undo just after midnight still counts, although the visit is then one of
+// the day before, which the tablet can no longer end, but staff can.
+func TestTabletFollowsItsOwnSitesDay(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.settings.SaveSite(t.Context(), "LAX", "", "America/Los_Angeles", ""); err != nil {
+		t.Fatal(err)
+	}
+	west := f.enrollFrom("LAX", "10.0.0.9")
+	f.checkIn(1, "Jane Doe")
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(2), west, f.visitBody("Ada Lovelace")); w.Code != http.StatusCreated {
+		t.Fatalf("check-in at LAX: status %d, body %s, want 201", w.Code, w.Body)
+	}
+
+	// The last second of the day in Los Angeles, 2:59 AM in New York.
+	f.now = time.Date(2026, 12, 11, 7, 59, 59, 0, time.UTC)
+	if list := f.open(f.token); len(list) != 0 {
+		t.Errorf("the open list at NYC at 2:59 AM: %v, want no visit of the day before", list)
+	}
+	if list := f.open(west); len(list) != 1 || list[0]["first"] != "Ada" || list[0]["at"] != "9:00 AM" {
+		t.Errorf("the open list at LAX a second before its midnight: %v, want Ada, checked in at 9:00 AM there", list)
+	}
+	out := "/api/visits/" + storetest.VisitID(2) + "/checkout"
+	if w := f.send("POST", out, west, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("check-out at LAX a second before its midnight: status %d, body %s, want 204", w.Code, w.Body)
+	}
+
+	f.now = f.now.Add(4 * time.Second)
+	if w := f.send("POST", out+"/undo", west, ""); w.Code != http.StatusNoContent {
+		t.Errorf("undo four seconds later, after midnight: status %d, body %s, want 204", w.Code, w.Body)
+	}
+	if v, err := f.store.Visit(t.Context(), storetest.VisitID(2)); err != nil || v.State != store.StateOpen || !v.Ended.IsZero() {
+		t.Errorf("the visit after the undo: %+v, error %v, want it on site without an end", v, err)
+	}
+	if list := f.open(west); len(list) != 0 {
+		t.Errorf("the open list at LAX after the undo: %v, want no visit of the day before", list)
+	}
+	if w := f.send("POST", out, west, ""); w.Code != http.StatusConflict || reason(t, w).Error != "not_open" {
+		t.Errorf("check-out of the reopened visit after midnight: status %d, body %s, want 409 with the error \"not_open\"", w.Code, w.Body)
+	}
+	host := store.User{Role: store.RoleHost, Sites: []string{"LAX"}}
+	if err := f.store.StaffCheckOut(t.Context(), storetest.VisitID(2), host, f.now); err != nil {
+		t.Errorf("staff check-out of the reopened visit after midnight: error %v, want none", err)
+	}
+}
+
 func TestCrossSiteRequestsAreRejected(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

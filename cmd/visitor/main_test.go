@@ -1214,6 +1214,97 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 	}
 }
 
+// Every site's visits are closed at its own midnight, also on the days on
+// which its clock changes, by the first run from then on and with the time of
+// that run as their end. By another site's midnight, guests would be closed
+// while they are inside, or stay on the list for hours after their day.
+func TestJobsCloseEachSiteAtItsOwnMidnight(t *testing.T) {
+	t.Parallel()
+	s := newScheduled(t)
+	ctx := t.Context()
+	at := func(text string) time.Time {
+		t.Helper()
+		parsed, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	before := at("2026-03-01T12:00:00Z")
+	nda, err := s.db.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kiosks := map[string]store.Kiosk{}
+	for _, site := range [][2]string{{"NYC", "America/New_York"}, {"LAX", "America/Los_Angeles"}, {"TYO", "Asia/Tokyo"}} {
+		if err := s.live.SaveSite(ctx, site[0], "", site[1], ""); err != nil {
+			t.Fatal(err)
+		}
+		kiosk, _, err := s.db.CreateKiosk(ctx, site[0], "Lobby", before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kiosks[site[0]] = kiosk
+	}
+	guests := 0
+	for _, step := range []struct {
+		arrives string // the site where a guest checks in at this time
+		now     string
+		inside  string // the sites with a guest after the run, the newest first
+	}{
+		// New York's clock is set forward: its 8 March has 23 hours.
+		{"NYC", "2026-03-08T14:00:00Z", "NYC"},
+		{"", "2026-03-09T03:59:59Z", "NYC"},
+		{"", "2026-03-09T04:00:00Z", ""},
+		// It is set back: its 1 November has 25 hours, and this guest comes
+		// in the first of them.
+		{"NYC", "2026-11-01T04:30:00Z", "NYC"},
+		{"LAX", "2026-11-01T18:00:00Z", "LAX NYC"},
+		{"TYO", "2026-11-02T04:59:59Z", "TYO LAX NYC"},
+		{"", "2026-11-02T05:00:20Z", "TYO LAX"},
+		{"", "2026-11-02T07:59:59Z", "TYO LAX"},
+		{"", "2026-11-02T08:00:00Z", "TYO"},
+		{"", "2026-11-02T14:59:59Z", "TYO"},
+		{"", "2026-11-02T15:00:00Z", ""},
+	} {
+		now := at(step.now)
+		if step.arrives != "" {
+			guests++
+			guest := visit.Detail{VisitID: storetest.VisitID(guests), Name: "Jane Doe", Host: "Sam Host", Purpose: "Meeting"}
+			if _, err := s.db.CheckIn(ctx, kiosks[step.arrives], guest, nda.ID, "", true, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.run("close the visits still open at midnight", now); err != nil {
+			t.Fatalf("the close at %s: %v", step.now, err)
+		}
+		open, err := s.db.Visits(ctx, store.Filter{Open: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var inside []string
+		for _, v := range open {
+			inside = append(inside, v.Site)
+		}
+		if got := strings.Join(inside, " "); got != step.inside {
+			t.Errorf("after the run at %s the guests on site are at %q, want %q", step.now, got, step.inside)
+		}
+	}
+	visits, err := s.db.Visits(ctx, store.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ends []string
+	for _, v := range visits {
+		ends = append(ends, v.Site+", "+v.State.Words()+", "+v.Ended.UTC().Format(time.RFC3339))
+	}
+	want := []string{"TYO, Closed by system, 2026-11-02T15:00:00Z", "LAX, Closed by system, 2026-11-02T08:00:00Z",
+		"NYC, Closed by system, 2026-11-02T05:00:20Z", "NYC, Closed by system, 2026-03-09T04:00:00Z"}
+	if !slices.Equal(ends, want) {
+		t.Errorf("the ends of the visits, the newest first: %q, want %q", ends, want)
+	}
+}
+
 // An expected guest's entry stays until its day is over at its own site. The
 // job runs every minute: one day too far, or by the day of another site, it
 // would delete the entries of guests who are still to come. They would not
