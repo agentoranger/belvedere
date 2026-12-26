@@ -426,7 +426,7 @@ Active Directory:
 The directory sync:
 
 - The read-only account runs it daily, on every save of the Authentication page, and on Sync directories (a form of its own, saving no other field).
-- One sync runs at a time; one requested meanwhile is refused (a save is still stored), and the daily sync counts one in progress as its own.
+- One sync runs at a time. A save waits for one in progress and then runs its own, even if its page is left meanwhile, so the lists follow the settings saved last. Sync directories is refused while one is in progress, and the daily sync counts it as its own.
 - A sync, like a sign-in, reads the enabled members of the two groups and of each site's suggestion group, nested included, by `displayName`, with `userPrincipalName`, `mail` and `objectSid`.
 - The people of the two groups appear on the Users page with their group's role; a person who has signed in gets the listed role too. A person who never signed in and is no longer listed is removed, unless an Administrator disabled the account.
 - A failed sync keeps the lists unchanged and raises `directory_failed`, naming the directory. A sync that the service's stop cuts off neither raises nor clears it. One directory's failure does not stop the other's sync or sign-in.

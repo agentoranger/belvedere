@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -914,8 +915,33 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 	}
 }
 
+// waitingSave runs a save of the Authentication page in the background and
+// returns once it waits for the directory sync in progress or has its
+// answer, which the channel gives.
+func waitingSave(t *testing.T, save func() *httptest.ResponseRecorder) <-chan *httptest.ResponseRecorder {
+	t.Helper()
+	answer := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answer <- save() }()
+	for len(answer) == 0 {
+		// Only a goroutine's stack tells that it waits for a lock. Other tests
+		// run at the same time, so the stack must also name this one.
+		var stacks strings.Builder
+		if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+			t.Fatal(err)
+		}
+		for stack := range strings.SplitSeq(stacks.String(), "\n\n") {
+			if strings.Contains(stack, "[sync.Mutex.Lock") && strings.Contains(stack, ".saveSources(") && strings.Contains(stack, "."+t.Name()+".") {
+				return answer
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return answer
+}
+
 // One sync runs at a time. A sync requested during one is refused with a
-// notice, reads nothing and leaves the alert and the running sync alone.
+// notice, reads nothing and leaves the alert and the running sync alone. A
+// save of the Authentication page waits for it and then runs its own.
 func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -973,13 +999,6 @@ func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 			t.Errorf("Sync directories on %s while a sync is in progress: status %d, body %s; want 409, %q and no result", path, w.Code, w.Body, busy)
 		}
 	}
-	// The save itself is stored; only its sync is refused.
-	w := f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
-	if body := w.Body.String(); w.Code != http.StatusConflict || !strings.Contains(body, "Successfully saved the settings.") || !strings.Contains(body, busy) ||
-		f.sources.Settings().LDAP.Port != server.Port() {
-		t.Errorf("a save of the Authentication page while a sync is in progress: status %d, port %d, body %s; want 409, the settings saved with the port %d, and %q",
-			w.Code, f.sources.Settings().LDAP.Port, body, server.Port(), busy)
-	}
 	if now := f.alerts.List(); !slices.Equal(now, alerts) {
 		t.Errorf("the refused syncs changed the alerts from %v to %v", alerts, now)
 	}
@@ -987,6 +1006,12 @@ func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 		t.Errorf("the log does not record why the sync was refused: %s", f.logs)
 	}
 
+	saved := waitingSave(t, func() *httptest.ResponseRecorder {
+		return f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
+	})
+	if len(saved) > 0 {
+		t.Error("a save of the Authentication page was answered while a sync was in progress")
+	}
 	select {
 	case err := <-first:
 		t.Fatalf("the sync in progress ended with the error %v before it was canceled", err)
@@ -996,9 +1021,48 @@ func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 	if err := <-first; !errors.Is(err, context.Canceled) {
 		t.Errorf("the canceled sync returned %v, want context.Canceled", err)
 	}
-	w = f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory.") {
-		t.Errorf("Sync directories after the sync in progress ended: status %d, body %s; want 200 and 2 Administrators and 2 Hosts", w.Code, w.Body)
+	const done = "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory."
+	if w := <-saved; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.") || !strings.Contains(w.Body.String(), done) {
+		t.Errorf("the save that waited for the sync in progress: status %d, body %s; want 200, the settings saved and %q", w.Code, w.Body, done)
+	}
+	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), done) {
+		t.Errorf("Sync directories after the syncs ended: status %d, body %s; want 200 and %q", w.Code, w.Body, done)
+	}
+}
+
+// An Administrator corrects a suggestion group while the sync of the save
+// before goes on, which read its groups at its start. The people of the
+// corrected group are in force at the end, even if both pages are left.
+func TestCorrectedSaveSyncsAfterTheSyncInProgress(t *testing.T) {
+	t.Parallel()
+	f, faults := failing(t)
+	server, session := f.directory()
+	const (
+		mistaken = "CN=Boston Staff,OU=Groups," + base
+		staff    = "CN=New York Staff,OU=Groups," + base
+	)
+	server.Set(append(directoryEntries(), ldaptest.Group(mistaken), ldaptest.Group(staff),
+		person("grace", "Grace Hopper", mistaken), person("katherine", "Katherine Johnson", staff))...)
+	authority := mustAuthorityOf(t, f)
+	save := func(ctx context.Context, group string) *httptest.ResponseRecorder {
+		form := f.directoryForm(server.Port(), authority)
+		form.Set("ldap_suggest_NYC", group)
+		return f.request("POST", "/admin/sources", session, form, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	}
+	first, leaveFirst := context.WithCancel(t.Context())
+	defer leaveFirst()
+	second, leaveSecond := context.WithCancel(t.Context())
+	defer leaveSecond()
+	var corrected <-chan *httptest.ResponseRecorder
+	faults.After("SELECT i.user_id, i.subject", func() {
+		leaveFirst()
+		corrected = waitingSave(t, func() *httptest.ResponseRecorder { return save(second, staff) })
+		leaveSecond()
+	})
+	save(first, mistaken)
+	<-corrected
+	if names, err := f.store.Suggestions(t.Context(), "NYC"); err != nil || !slices.Equal(names, []string{"Katherine Johnson"}) {
+		t.Errorf("suggestions for NYC after a save corrected the group while a sync was in progress: %q, error %v, want the corrected group's Katherine Johnson", names, err)
 	}
 }
 

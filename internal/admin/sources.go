@@ -124,20 +124,27 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 			code, said = http.StatusBadGateway, append(said, "Failed to connect to Entra ID: "+m365.Unanswered(err)+" Microsoft sign-in is unavailable.")
 		}
 	}
-	found, status := h.directorySaid(ctx)
+	found, status := h.directorySaid(ctx, func(ctx context.Context) (Directory, error) {
+		// A sync in progress may have read the settings before this save, and
+		// its result would stay until the next daily sync, so the save waits
+		// and runs its own.
+		h.syncing.Lock()
+		defer h.syncing.Unlock()
+		return h.readDirectory(ctx)
+	})
 	if code == http.StatusOK {
 		code = status
 	}
 	h.reply(w, r, user, code, page, strings.Join(append(said, found...), "\n"))
 }
 
-// directorySaid runs the directory sync and returns one notice line per
-// result, with 200 for a clean sync, 409 while another sync runs, and 502
-// otherwise.
-func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
+// directorySaid runs a directory sync and returns one notice line per
+// result, with 200 for a clean sync, 409 for one refused because another is
+// in progress, and 502 otherwise.
+func (h *Handler) directorySaid(ctx context.Context, run func(context.Context) (Directory, error)) ([]string, int) {
 	// It goes on when the browser leaves: the settings saved are in force,
 	// and the next sync is due up to a day later.
-	read, err := h.ReadDirectory(context.WithoutCancel(ctx))
+	read, err := run(context.WithoutCancel(ctx))
 	if err != nil {
 		web.Note(ctx, slog.String("directory_error", err.Error()))
 	}
@@ -183,7 +190,7 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	}
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("sources", "sync"))
-	said, code := h.directorySaid(r.Context())
+	said, code := h.directorySaid(r.Context(), h.ReadDirectory)
 	return code, strings.Join(said, "\n")
 }
 
@@ -419,20 +426,25 @@ func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joi
 	return read, joined, unlinked, err
 }
 
-// ReadDirectory runs the directory sync: daily, after every save of the
-// Authentication page, and on demand. Sign-in group members become users
-// before they first sign in, so that an Administrator can assign a Host's
-// sites; suggestion group members become their site's people. A failed
-// directory or group keeps its last good data and raises the alert, which
-// names the directory; everything else is still read. One sync runs at a
-// time; another returns ErrSyncInProgress and changes nothing.
+// ReadDirectory runs the directory sync daily and on demand. While another
+// is in progress, it returns ErrSyncInProgress and changes nothing.
 func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 	// A second sync would rewrite the same rows, and each caller would
 	// report counts of its own for one change.
-	if !h.syncing.CompareAndSwap(false, true) {
+	if !h.syncing.TryLock() {
 		return Directory{}, ErrSyncInProgress
 	}
-	defer h.syncing.Store(false)
+	defer h.syncing.Unlock()
+	return h.readDirectory(ctx)
+}
+
+// readDirectory is the sync itself, for ReadDirectory and for a save of the
+// Authentication page. The caller holds h.syncing. Sign-in group members
+// become users before they first sign in, so that an Administrator can
+// assign a Host's sites; suggestion group members become their site's
+// people. A failed directory or group keeps its last good data and raises
+// the alert, which names the directory; everything else is still read.
+func (h *Handler) readDirectory(ctx context.Context) (Directory, error) {
 	var found Directory
 	var errs []error
 	all := h.directories()

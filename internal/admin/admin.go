@@ -155,8 +155,9 @@ type Handler struct {
 	passwords auth.Passwords
 	// faulty names the directories whose last sync failed, as the alert
 	// text names them.
-	faulty  atomic.Value
-	syncing atomic.Bool
+	faulty atomic.Value
+	// syncing is held for the length of a directory sync.
+	syncing sync.Mutex
 	// byName and byAddress rate-limit password sign-ins; byAddress also
 	// counts the Entra ID sign-ins whose code is redeemed. byAccount limits
 	// password and code checks on the Account page.
