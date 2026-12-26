@@ -70,7 +70,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 | Component | Choice | Notes |
 | --- | --- | --- |
 | Tablet | Android, locked to one URL in a kiosk browser | Managed by MDM. No app code on the device. |
-| Container | Unprivileged Alpine LXC on a Proxmox host | 2 vCPU, 1 GB RAM and a disk of 8 GB, of which 4 GB is the tested minimum: sized for the builds inside it; the service uses about 20 MB. |
+| Container | Unprivileged Alpine LXC on a Proxmox host | 2 vCPU, 1 GB RAM and a disk of 8 GB, sized for the builds inside it; the service uses about 20 MB. |
 | TLS and proxy | Caddy, built on the kiosk from its module | Upstream's standard build without plugins, with the newest modules and a validated cryptographic module. Listens on 443 and redirects 80. |
 | Service | One static Go binary, `CGO_ENABLED=0`, assets embedded | A non-root user under OpenRC's `supervise-daemon`, on a Unix socket only Caddy can access. |
 | Database | SQLite, WAL mode, `STRICT` tables | One file. |
