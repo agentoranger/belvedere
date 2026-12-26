@@ -3,9 +3,11 @@ package notify
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptrace"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -587,15 +589,31 @@ func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	teams := f.service.ways[slices.IndexFunc(f.service.ways, func(w *way) bool { return w.name == store.ByTeams })]
 	teams.gate = pace.New(f.options.Now, deadline)
 	mails, feeds := 0, 0
+	// With a token at hand, the one request to Microsoft is the notification.
+	if _, err := f.m365.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	f.tenant.Stalled.Store(true)
 	f.arrive("NYC", "First Guest", ada.Name, "")
+	var written atomic.Bool
 	begun := time.Now()
-	f.deliver()
+	if err := f.service.Deliver(httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) { written.Store(true) },
+	}), f.now); err != nil {
+		t.Fatal(err)
+	}
 	if took := time.Since(begun); took > 5*time.Second {
 		t.Errorf("a run while Teams never answers took %v, want it to end at the deadline of %v", took, deadline)
 	}
 	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || len(f.notified(&feeds)) != 0 || len(f.alerts.List()) != 0 || f.failures() != 0 {
 		t.Errorf("after a run while Teams never answers: emails %+v, alerts %v, failures logged %d; want the arrival email, no Teams notification, no alert and no log line", got, f.alerts.List(), f.failures())
+	}
+	// On a busy computer the request can still be on its way, and Teams would
+	// take it once it answers again.
+	for deadline := time.Now().Add(10 * time.Second); written.Load() && f.tenant.Asked("stalled") == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for Teams to have the notification")
+		}
 	}
 	f.tenant.Stalled.Store(false)
 	teams.gate = pace.New(f.options.Now, pace.Deadline)

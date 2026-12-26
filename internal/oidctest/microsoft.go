@@ -117,8 +117,9 @@ func (p *Provider) now() time.Time {
 // Asked returns the number of requests of one kind the stand-in received:
 // "token" for Graph tokens issued, "refused" for token requests rejected,
 // "members" and "membership" for the two Graph group reads, "mail" for
-// messages and "teams" for notifications submitted, accepted or not, and
-// "sharepoint" for requests to SharePoint.
+// messages and "teams" for notifications submitted, accepted or not,
+// "sharepoint" for requests to SharePoint, and "stalled" for the calls that
+// Stalled left without an answer.
 func (p *Provider) Asked(what string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -258,6 +259,7 @@ func refuseGraph(w http.ResponseWriter, code int, word, why string) {
 func (p *Provider) unwell(w http.ResponseWriter, r *http.Request, out bool, code int, word string) bool {
 	switch {
 	case p.Stalled.Load():
+		p.count("stalled")
 		// The server notices a caller that gave up only once the request's
 		// body has been read, so the body is read before the wait. A handler
 		// that returned would answer 200, which a caller that is just giving
