@@ -274,7 +274,9 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept := f.kept(); kept[placeKey] == kept[teamsKey] || kept[placeKey] == "" || kept[teamsKey] == "" || kept[teamsKey+"_failed"] == "" || kept[placeKey+"_failed"] != "" {
+	// The two keys as every release stored them: under another, a channel
+	// would start at the end of the record after the update.
+	if kept := f.kept(); kept["notify_mail"] == kept["notify_teams"] || kept["notify_mail"] == "" || kept["notify_teams"] == "" || kept[teamsKey+"_failed"] == "" || kept[placeKey+"_failed"] != "" {
 		t.Errorf("stored settings while Teams is failing: %v, chain head %d; want two different positions, both set, and a failure stored for Teams only", kept, head.Seq)
 	}
 	if logs := f.logs.String(); f.failures() != 1 || !has(logs, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {

@@ -51,9 +51,9 @@ func TestTeamsRejectionChangesNothingWhenTheListCannotBeRead(t *testing.T) {
 
 // The scheduler logs a delivery's error, and a restore reports that of
 // clearing the positions. A record that cannot be read is such an error:
-// taken for one that holds nothing, the alert email would stay unsent, or a
+// taken for one that holds nothing, a message would stay unsent, or a
 // restored alert list would stand as the current one, and nobody would know.
-func TestRecordThatCannotBeReadFailsTheSkipAndTheAlertEmail(t *testing.T) {
+func TestRecordThatCannotBeReadFailsTheDeliveryAndTheSkip(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -64,14 +64,21 @@ func TestRecordThatCannotBeReadFailsTheSkipAndTheAlertEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const stored = "SELECT value FROM setting WHERE key = ?"
+	deliver := func() error { return service.Deliver(ctx, f.now) }
 	broken := errors.New("disk I/O error")
-	for name, run := range map[string]func() error{
-		"Skip":                         func() error { return service.Skip(ctx) },
-		"the check for an alert email": func() error { return service.tell(ctx, service.byMail, true, it) },
+	for name, read := range map[string]struct {
+		statement string
+		by        func() error
+	}{
+		"the end of the record, for a delivery":     {"SELECT seq, row_hash FROM event", deliver},
+		"the expected guests, for a delivery":       {"FROM expected_guest", deliver},
+		"the stored alert list, for an alert email": {stored, func() error { return service.tell(ctx, service.byMail, true, it) }},
+		"the stored alert list, for Skip":           {stored, func() error { return service.Skip(ctx) }},
 	} {
-		faults.Fail("SELECT value FROM setting WHERE key = ?", 0, broken)
-		if err := run(); !errors.Is(err, broken) {
-			t.Errorf("%s while the stored alert list cannot be read: error %v, want the error of the failed read", name, err)
+		faults.Fail(read.statement, 0, broken)
+		if err := read.by(); !errors.Is(err, broken) {
+			t.Errorf("while the database cannot read %s: error %v, want that of the failed read", name, err)
 		}
 	}
 }
