@@ -576,6 +576,11 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	f := setup(t)
 	f.local("jo.host", store.RoleHost, "NYC")
 	f.checkIn(1, "Ada Guest", "Example Works", f.now.Add(-time.Hour))
+	// A visit that the system closed, whose row is the widest.
+	f.checkIn(3, "Ada Guest", "Example Works", f.now.AddDate(0, 0, -1))
+	if _, err := f.store.AutoClose(t.Context(), "NYC", f.now.Add(-2*time.Hour), f.now); err != nil {
+		t.Fatal(err)
+	}
 	// A visit whose address and purpose have no place to break, and two
 	// expected guests.
 	unbroken := visit.Detail{VisitID: storetest.VisitID(2), Name: "Grace Brewster Hopper", Company: "Example Works", Email: strings.Repeat("averylongmailboxname", 4) + "@subdomain.example.org",

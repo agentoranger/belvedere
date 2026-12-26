@@ -20,7 +20,7 @@
 {{with .Unread}}<p class="problem">Failed to read a file of the log: {{.}}. Older lines are not displayed.</p>{{end}}
 {{if .Rows}}
 <section class="card">
-{{if .More}}<p class="note">Showing the 500 most recent matching lines. The download includes all of them.</p>{{end}}
+{{if .More}}<p class="note">Showing the 500 most recent matching lines. The download includes all matching lines.</p>{{end}}
 <p class="actions"><a class="button" href="{{.Export}}">{{icon "download"}}<span>Download log</span></a></p>
 <div class="scroll">
 <table>

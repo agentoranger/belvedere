@@ -1083,7 +1083,7 @@ td.text {
    before the table scrolls. A detail under it, such as an address, breaks
    where it must. */
 td.words {
-  min-inline-size: 7rem;
+  min-inline-size: 6.5rem;
 
   & .facts span {
     white-space: normal;

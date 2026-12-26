@@ -169,7 +169,7 @@ type recordPage struct {
 	Text      []string // the NDA text's paragraphs, exactly as agreed to
 	Digest    string
 	Events    []eventRow
-	Printed   string
+	Generated string
 }
 
 var eventWords = map[visit.EventType]string{
@@ -212,7 +212,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: timeIn(zone, v.CheckedIn),
 		State: v.State.Words(), Open: v.State == store.StateOpen, Ended: timeIn(zone, v.Ended),
 		NDA: rec.NDA, Published: timeIn(zone, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
-		Printed: timeIn(zone, h.now()),
+		Generated: timeIn(zone, h.now()),
 	}
 	page.USPerson = yesNo(v.Detail.USPerson)
 	who := v.Detail.Name

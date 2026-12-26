@@ -1009,7 +1009,7 @@ func TestSearch(t *testing.T) {
 		return w.Body.String()
 	}
 	all := rows("/admin/visits")
-	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM", "Dec 10, 2026, 1:00:00 PM", "/admin/visits/" + storetest.VisitID(1)} {
+	for _, want := range []string{`>Jane Doe</a><small class="facts"><span>Acme</span></small></td>`, "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM", "Dec 10, 2026, 1:00:00 PM", "/admin/visits/" + storetest.VisitID(1)} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the visit list does not contain %q", want)
 		}
