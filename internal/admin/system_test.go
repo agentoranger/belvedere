@@ -1390,13 +1390,18 @@ func TestLetsEncryptCard(t *testing.T) {
 	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>Running</dd>") {
 		t.Errorf("while the ACME client runs, the page is not refreshed, or does not say so: %s", body)
 	}
-	for do, check := range map[string]func(system.ACME) bool{
-		"renew":  func(a system.ACME) bool { return a.Renew == f.system.Request().Serial && a.On },
-		"pause":  func(a system.ACME) bool { return a.Paused && a.On },
-		"resume": func(a system.ACME) bool { return !a.Paused && a.On },
+	// The order matters: resume ends the pause before it, and the cards below
+	// are those of a renewal that is not paused.
+	for _, button := range []struct {
+		do    string
+		check func(system.ACME) bool
+	}{
+		{"renew", func(a system.ACME) bool { return a.Renew == f.system.Request().Serial && a.On }},
+		{"pause", func(a system.ACME) bool { return a.Paused && a.On }},
+		{"resume", func(a system.ACME) bool { return !a.Paused && a.On }},
 	} {
-		if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {do}}); w.Code != http.StatusOK || !check(f.system.Request().ACME) {
-			t.Errorf("%s: %d %+v", do, w.Code, f.system.Request().ACME)
+		if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {button.do}}); w.Code != http.StatusOK || !button.check(f.system.Request().ACME) {
+			t.Errorf("%s: %d %+v", button.do, w.Code, f.system.Request().ACME)
 		}
 	}
 	if f.system.Request().Serial <= request.Serial {
