@@ -125,8 +125,8 @@ type Updates struct {
 	// the run starts on each of Days.
 	Hour int `json:"hour"`
 	// Delay is the maximum number of minutes a scheduled run waits before it
-	// starts. The run picks the delay at random, so the installations of one
-	// release do not all reach the mirrors at once. It is one of Delays.
+	// starts. The root job picks the wait at random, so the installations of
+	// one release do not all reach the mirrors at once. It is one of Delays.
 	Delay int      `json:"delay"`
 	Days  []string `json:"days"`
 }
@@ -355,7 +355,7 @@ func (u Updates) Unstarted(now time.Time) string {
 
 // Next returns when the schedule next starts a run, by the rule of Due and
 // with the same started: the next minute if one is due now, since the root
-// job starts it then. It returns false if the schedule never starts one.
+// job takes it up then. It returns false if the schedule never starts one.
 func (u Updates) Next(now time.Time, started string) (time.Time, bool) {
 	if u.Due(now, started) {
 		return now.Truncate(time.Minute).Add(time.Minute), true
@@ -424,9 +424,11 @@ type Status struct {
 	// check, and Updated when it last started an update run.
 	Started time.Time `json:"started,omitzero"`
 	Updated time.Time `json:"updated,omitzero"`
-	// Scheduled is the date of the last scheduled start, which the next
-	// scheduled start depends on (Updates.Next).
-	Scheduled string `json:"scheduled,omitempty"`
+	// Scheduled is the date on which the schedule last started a run, which
+	// its next start depends on (Updates.Next). Due is when that run starts,
+	// while it waits for its random delay.
+	Scheduled string    `json:"scheduled,omitempty"`
+	Due       time.Time `json:"due,omitzero"`
 	// Repository is the web address of the repository the update run
 	// follows, if it is on GitHub, where a release's changelog can be found.
 	Repository string `json:"repository,omitempty"`

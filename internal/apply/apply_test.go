@@ -252,6 +252,39 @@ func (b *box) read(path string) string {
 
 func (b *box) config() string { return b.read(filepath.Join(b.paths.Web, configFile)) }
 
+// scheduled runs the root job in every minute from the hour of the schedule,
+// until it starts the run of the day, and returns that minute. By default,
+// the run waits for up to 30 minutes, and the status says until when.
+func (b *box) scheduled(hour time.Time) time.Time {
+	b.t.Helper()
+	last := hour.Add(30 * time.Minute)
+	for at := hour; !at.After(last); at = at.Add(time.Minute) {
+		if ran := b.run(at); ran == "started visitor-update --scheduled" {
+			return at
+		} else if due := b.desk.Status().Due; ran != "" || !due.After(at) || due.After(last) {
+			b.t.Fatalf("the run at %v ran %q and reported the start at %v; want \"started visitor-update --scheduled\", or no program and a start up to %v", at, ran, due, last)
+		}
+	}
+	b.t.Fatalf("no scheduled run started from %v to %v", hour, last)
+	return hour
+}
+
+// waits leaves a scheduled run of this date that waits until then.
+func (b *box) waits(date string, until time.Time) {
+	b.t.Helper()
+	path := filepath.Join(b.paths.Web, stateFile)
+	var st state
+	if err := json.Unmarshal([]byte(b.read(path)), &st); err != nil {
+		b.t.Fatal(err)
+	}
+	st.Scheduled, st.Due = date, until
+	text, err := json.Marshal(st)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.write(path, string(text))
+}
+
 var noon = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) // a Thursday
 
 func TestRunWithoutRequestChangesNothing(t *testing.T) {
@@ -672,11 +705,9 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	if ran := b.run(night.Add(-time.Minute)); ran != "" {
 		t.Errorf("the run one minute before the scheduled hour ran %q, want no program", ran)
 	}
-	if ran := b.run(night); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("the run at the scheduled hour ran %q, want \"started visitor-update --scheduled 30\"", ran)
-	}
-	if ran := b.run(night.Add(time.Minute)); ran != "" || !b.desk.Status().Started.Equal(night) {
-		t.Errorf("the run one minute after the scheduled start ran %q; want no program and the time of the start in the status", ran)
+	started := b.scheduled(night)
+	if ran := b.run(started.Add(time.Minute)); ran != "" || !b.desk.Status().Started.Equal(started) || !b.desk.Status().Updated.Equal(started) || !b.desk.Status().Due.IsZero() {
+		t.Errorf("the run one minute after the scheduled start ran %q with %+v; want no program, the time of the start in the status and no run waiting", ran, b.desk.Status())
 	}
 
 	// A manual request starts one run.
@@ -750,10 +781,7 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	if ran := b.run(later.Add(4 * time.Minute)); ran != "" {
 		t.Errorf("the run after the request file was deleted, an hour past the default schedule's, ran %q, want no program", ran)
 	}
-	if ran := b.run(night.AddDate(0, 0, 2)); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("the next night's run after the request file was deleted ran %q, want \"started visitor-update --scheduled 30\"", ran)
-	}
-	later = night.AddDate(0, 0, 2)
+	later = b.scheduled(night.AddDate(0, 0, 2))
 	if err := b.desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
@@ -819,8 +847,135 @@ func TestFirstRunInScheduledHourStartsNoRun(t *testing.T) {
 	if ran := b.run(night.Add(time.Minute)); ran != "" {
 		t.Errorf("the run one minute after a first run at the scheduled hour ran %q, want no program", ran)
 	}
-	if ran := b.run(night.AddDate(0, 0, 1)); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("the run at the scheduled hour of the next day ran %q, want \"started visitor-update --scheduled 30\"", ran)
+	b.scheduled(night.AddDate(0, 0, 1))
+}
+
+// The root job waits out the random delay of a scheduled run and then asks
+// the schedule again, so that none starts once automatic updates were turned
+// off. Here the hour is late enough for a wait into the next day, which is
+// none of the schedule's.
+func TestScheduledRunWaitsOutItsDelay(t *testing.T) {
+	t.Parallel()
+	const friday, scheduled = "2026-12-11", "started visitor-update --scheduled"
+	night := time.Date(2026, 12, 11, 23, 0, 0, 0, time.UTC)
+	until := night.Add(100 * time.Minute)
+	on := system.Updates{Automatic: true, Hour: 23, Delay: 120, Days: []string{"fri"}}
+	off := on
+	off.Automatic = false
+	request := func(b *box) string { return filepath.Join(b.paths.Data, system.Folder, system.RequestFile) }
+	for name, c := range map[string]struct {
+		// meanwhile happens during the wait, and asked is what the root job
+		// runs for it at once.
+		meanwhile func(b *box) error
+		asked     string
+		// at is when the root job runs next, and ran is what it runs then.
+		at  time.Time
+		ran string
+	}{
+		"nothing happens meanwhile":                  {at: until, ran: scheduled},
+		"the container is off for less than an hour": {at: until.Add(59 * time.Minute), ran: scheduled},
+		"the container is off for an hour":           {at: until.Add(time.Hour)},
+		"automatic updates are turned off":           {meanwhile: func(b *box) error { return b.desk.SaveUpdates(off) }, at: until},
+		"they are turned off and on again": {meanwhile: func(b *box) error {
+			return errors.Join(b.desk.SaveUpdates(off), b.desk.SaveUpdates(on))
+		}, at: until, ran: scheduled},
+		"an Administrator selects Update now": {meanwhile: func(b *box) error { return b.desk.UpdateNow() }, asked: "started visitor-update --now", at: until},
+		"an Administrator checks for updates": {meanwhile: func(b *box) error { return b.desk.CheckNow() }, asked: "started visitor-update --check", at: until, ran: scheduled},
+		"the request can no longer be read":   {meanwhile: func(b *box) error { return os.WriteFile(request(b), []byte("not a request\n"), 0o644) }, at: until},
+		"the request file is removed":         {meanwhile: func(b *box) error { return os.Remove(request(b)) }, at: until},
+	} {
+		b := newBox(t)
+		if err := b.desk.SaveUpdates(on); err != nil {
+			t.Fatal(err)
+		}
+		b.run(noon)
+		b.waits(friday, until)
+		if ran := b.run(night.Add(time.Minute)); ran != "" || !b.desk.Status().Due.Equal(until) {
+			t.Errorf("%s: a run in the wait ran %q and reported the start at %v, want no program and %v", name, ran, b.desk.Status().Due, until)
+		}
+		if c.meanwhile != nil {
+			if err := c.meanwhile(b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ran := b.run(night.Add(2 * time.Minute)); ran != c.asked {
+			t.Errorf("%s: the next run in the wait ran %q, want %q", name, ran, c.asked)
+		}
+		if ran := b.run(until.Add(-time.Minute)); ran != "" {
+			t.Errorf("%s: the last run in the wait ran %q, want no program", name, ran)
+		}
+		if ran := b.run(c.at); ran != c.ran {
+			t.Errorf("%s: the run at %v ran %q, want %q", name, c.at, ran, c.ran)
+		}
+		if ran := b.run(c.at.Add(time.Minute)); ran != "" {
+			t.Errorf("%s: the run one minute later ran %q, want no program", name, ran)
+		}
+	}
+
+	// A start that fails is made again in the next minute, and the run is
+	// the one of the day on which the wait began: the next Friday has its own.
+	b := newBox(t)
+	if err := b.desk.SaveUpdates(on); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon)
+	b.waits(friday, until)
+	tools := b.tools()
+	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
+	if err := run(context.Background(), b.paths, tools, until); err == nil {
+		t.Error("the run returned no error although the update run could not be started")
+	}
+	if ran := b.run(until.Add(time.Minute)); ran != scheduled || b.desk.Status().Scheduled != friday {
+		t.Errorf("the run after a start that failed ran %q with %+v, want %q and the date on which the wait began", ran, b.desk.Status(), scheduled)
+	}
+	waited := 0
+	for week := range 10 {
+		at := night.AddDate(0, 0, 7*(week+1))
+		ran := b.run(at)
+		status := b.desk.Status()
+		if status.Scheduled != at.Format(time.DateOnly) || ran == "" && !status.Due.After(at) || status.Due.After(at.Add(2*time.Hour)) {
+			t.Errorf("the run at %v ran %q with %+v, want the run of that Friday started or waiting for up to two hours", at, ran, status)
+		}
+		if ran == "" {
+			waited++
+		}
+	}
+	if waited == 0 {
+		t.Error("none of ten scheduled runs waited, with a random delay of up to two hours")
+	}
+
+	// The schedule that stands in for a request that cannot be read begins no
+	// wait either, which would outlast the damage.
+	b = newBox(t)
+	if err := b.desk.SaveUpdates(on); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon)
+	saved := b.read(request(b))
+	b.write(request(b), "not a request\n")
+	b.run(night.Add(-21 * time.Hour))
+	b.write(request(b), saved)
+	b.run(night.Add(-21*time.Hour + time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || status.Scheduled != "" || !status.Due.IsZero() {
+		t.Errorf("after a request that could not be read at the hour of the defaults: %+v, want no problem and no run of the day", status)
+	}
+}
+
+// The wait is a whole number of minutes up to the limit, each as likely, and
+// without a limit there is none.
+func TestDelayIsDrawnUpToItsLimit(t *testing.T) {
+	t.Parallel()
+	seen := map[time.Duration]bool{}
+	for range 5000 {
+		seen[delayed(15)] = true
+	}
+	for minutes := range 16 {
+		if !seen[time.Duration(minutes)*time.Minute] {
+			t.Errorf("no wait of %d minutes in 5,000 draws of up to 15", minutes)
+		}
+	}
+	if len(seen) != 16 || delayed(0) != 0 {
+		t.Errorf("%d different waits of up to 15 minutes, and one of %v without a delay; want 16, and none", len(seen), delayed(0))
 	}
 }
 
@@ -889,9 +1044,7 @@ func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 	if ran := b.run(friday.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "" {
 		t.Errorf("after the request file was deleted: ran %q, status %+v; want no program and no problem", ran, b.desk.Status())
 	}
-	if ran := b.run(friday.Add(14 * time.Hour)); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("the night after the request file was deleted ran %q, want \"started visitor-update --scheduled 30\"", ran)
-	}
+	b.scheduled(friday.Add(14 * time.Hour))
 }
 
 // A request that an earlier release could not read during a rollback counts

@@ -614,13 +614,13 @@ story_caddy() {
   in_kiosk "$update --check" || fail "the update check that finds Caddy $caddy failed"
   in_kiosk "grep -q ' Update available: Caddy $caddy\.\$' /var/lib/visitor-update/log" || fail "the update check does not name Caddy $caddy"
   [ "$(programs)" = "$before" ] || fail 'the update check built or restarted a program'
-  in_kiosk "$update --scheduled 0" || fail "the update run that installs Caddy $caddy failed"
+  in_kiosk "$update --scheduled" || fail "the update run that installs Caddy $caddy failed"
   serves "$caddy" || fail "the web server is not a build of Caddy $caddy after its release"
   [ "$(programs | sed -n '1p;3p')" = "$service" ] || fail 'the update run that installs a release of Caddy built or restarted the service'
   in_kiosk 'apk info --quiet --installed caddy' && fail "Alpine's package of Caddy is still installed beside two builds of the kiosk's own"
   play fips held
   before=$(programs)
-  in_kiosk "$update --scheduled 0" || fail 'an update run with nothing to install failed after the release of Caddy'
+  in_kiosk "$update --scheduled" || fail 'an update run with nothing to install failed after the release of Caddy'
   [ "$(programs)" = "$before" ] || fail 'an update run with nothing to install built or restarted a program'
 
   step 'the server restarts with FIPS mode in force, which ends with the settings file and on the page'

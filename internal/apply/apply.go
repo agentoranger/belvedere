@@ -21,11 +21,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -176,11 +176,14 @@ type state struct {
 	// handled, and Check the serial of the last update check request.
 	UpdateNow int64 `json:"update_now"`
 	Check     int64 `json:"check"`
-	// Scheduled is the date of the last scheduled start. Asked is whether
-	// the last run found a request file: the run that finds it gone starts
-	// the schedule of the defaults as a first run does.
-	Scheduled string `json:"scheduled"`
-	Asked     bool   `json:"asked,omitempty"`
+	// Scheduled is the date on which the schedule last started an update
+	// run, and Due is when that run starts, while it waits for its random
+	// delay. Asked is whether the last run found a request file: the run
+	// that finds it gone starts the schedule of the defaults as a first run
+	// does.
+	Scheduled string    `json:"scheduled"`
+	Due       time.Time `json:"due,omitzero"`
+	Asked     bool      `json:"asked,omitempty"`
 	// Started is when an update run or an update check was last started,
 	// and Updated when an update run was.
 	Started time.Time `json:"started,omitzero"`
@@ -598,6 +601,12 @@ func (st *state) expire(p Paths, request system.Request, now time.Time) (failed 
 	return ""
 }
 
+// delayed draws the wait of a scheduled run of up to so many minutes, so that
+// installations do not all reach the mirrors at once.
+func delayed(minutes int) time.Duration {
+	return time.Duration(rand.IntN(minutes+1)) * time.Minute
+}
+
 // updateRun saves the state and starts at most one update run: a requested
 // run first, else a requested check, else the scheduled run. The start is
 // saved before it is made: a state that cannot be saved would otherwise start
@@ -607,6 +616,10 @@ func (st *state) expire(p Paths, request system.Request, now time.Time) (failed 
 // first run, or the one that finds the request file removed, whose schedule
 // is the defaults' from now on. unread reports a request that could not be
 // read, whose stand-in schedule starts nothing.
+//
+// A scheduled run waits for its random delay here, not by itself, so that
+// none starts once automatic updates were turned off. One whose time passed
+// while the container was off starts up to an hour late, or not at all.
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (failed string) {
 	// A saved serial exceeds the request's only when the count started
 	// again: the file was deleted (the way to recover from choices that lock
@@ -617,22 +630,25 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 		st.UpdateNow, st.Check = 0, 0
 	}
 	before := *st
+	if !unread && request.Updates.Due(now, st.Scheduled) {
+		st.Scheduled, st.Due = now.Format(time.DateOnly), now.Truncate(time.Minute).Add(delayed(request.Updates.Delay))
+	}
 	var due []string
 	switch {
 	case first:
-		st.Scheduled = request.Updates.Unstarted(now)
+		st.Scheduled, st.Due = request.Updates.Unstarted(now), time.Time{}
 		st.UpdateNow, st.Check = request.UpdateNow, request.Check
 	case request.UpdateNow > st.UpdateNow:
 		// An update run checks for a newer release itself, so it also
-		// satisfies a pending check request.
+		// satisfies a pending check request, and a scheduled run that waits.
 		due = []string{"--now"}
-		st.UpdateNow, st.Check, st.Started, st.Updated = request.UpdateNow, request.Check, now, now
+		st.UpdateNow, st.Check, st.Started, st.Updated, st.Due = request.UpdateNow, request.Check, now, now, time.Time{}
 	case request.Check > st.Check:
 		due = []string{"--check"}
 		st.Check, st.Started = request.Check, now
-	case !unread && request.Updates.Due(now, st.Scheduled):
-		due = []string{"--scheduled", strconv.Itoa(request.Updates.Delay)}
-		st.Scheduled, st.Started, st.Updated = now.Format(time.DateOnly), now, now
+	case !unread && request.Updates.Automatic && !now.Before(st.Due) && now.Sub(st.Due) < time.Hour:
+		due = []string{"--scheduled"}
+		st.Started, st.Updated, st.Due = now, now, time.Time{}
 	}
 	if err := st.remember(p); err != nil {
 		*st = before
@@ -660,7 +676,7 @@ func answered(p Paths) (last system.Status) {
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, failed string, now time.Time) error {
 	active := st.inForce(p)
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Since: st.Since, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Since: st.Since, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Due: st.Due, Repository: repository(p.Repository), Caddy: st.Caddy,
 		Web: system.WebState{Capabilities: st.Capabilities, Active: &active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState, LogDays: st.LogDays}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)

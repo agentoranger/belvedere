@@ -621,6 +621,38 @@ func TestUpdatesPageDatesAnOldProblem(t *testing.T) {
 	}
 }
 
+// A scheduled run waits for its random delay after its hour. Meanwhile the
+// page shows when it starts, which has the delay in it.
+func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	shows := func(when, next string, delayed bool, body string) {
+		t.Helper()
+		if !strings.Contains(body, "<dt>Next scheduled update</dt><dd>"+next+"</dd>") {
+			t.Errorf("%s, the page does not show the next update as %q", when, next)
+		}
+		if strings.Contains(body, "<dt>Random delay</dt>") != delayed {
+			t.Errorf("%s, the page shows a random delay beside the next update: %t, want %t", when, !delayed, delayed)
+		}
+	}
+	for when, c := range map[string]struct {
+		due     time.Time
+		next    string
+		delayed bool
+	}{
+		"while the run waits":     {f.now.Add(17 * time.Minute), "Dec 10, 2026, 12:17:00 PM", false},
+		"once it should have run": {f.now, "Dec 11, 2026, 2:00:00 AM", true},
+		"without a run waiting":   {time.Time{}, "Dec 11, 2026, 2:00:00 AM", true},
+	} {
+		f.rootStatus(system.Status{Due: c.due})
+		shows(when, c.next, c.delayed, f.request("GET", "/admin/updates", session, nil).Body.String())
+	}
+	f.rootStatus(system.Status{Due: f.now.Add(17 * time.Minute)})
+	w := f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
+	shows("turned off while the run waits", "Not scheduled", false, w.Body.String())
+}
+
 // The components are what an Administrator holds against SECURITY.md, so
 // each is there with the version that runs: the test program's own here.
 func TestUpdatesPageListsTheComponents(t *testing.T) {

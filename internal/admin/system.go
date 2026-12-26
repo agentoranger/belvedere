@@ -587,7 +587,10 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	if status.At.IsZero() {
 		started = updates.Unstarted(now)
 	}
-	if next, ok := updates.Next(now, started); ok {
+	if updates.Automatic && status.Due.After(now) {
+		// This run waits for its random delay, which this time has in it.
+		page.Next, page.Later = timeIn(h.viewer(r), status.Due), ""
+	} else if next, ok := updates.Next(now, started); ok {
 		page.Next = timeIn(h.viewer(r), next)
 	}
 	progress := h.system.Progress(state, h.now())

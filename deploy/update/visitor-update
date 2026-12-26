@@ -1,9 +1,9 @@
 #!/bin/sh
 # The update run. Root's per-minute job (`visitor system`) starts it with
-# --scheduled [MINUTES] when the Updates page's schedule is due, or --now
-# when an Administrator asks; provisioning runs it once with --now to build
-# the first release. --check performs every step, reports what it would
-# install and changes nothing. Without an argument it is a repair (see due).
+# --scheduled when the Updates page's schedule is due, or --now when an
+# Administrator asks; provisioning runs it once with --now to build the
+# first release. --check performs every step, reports what it would install
+# and changes nothing. Without an argument it is a repair (see due).
 #
 # It keeps two programs at their newest release, each in a part of the run
 # that does not stop the other: the service, from this repository, and
@@ -64,7 +64,7 @@ case $mode in
 --scheduled) headline="$kind started (scheduled)" ;;
 '') ;;
 *)
-  echo 'usage: visitor-update [--now | --check | --scheduled [MINUTES]]' >&2
+  echo 'usage: visitor-update [--now | --check | --scheduled]' >&2
   exit 2
   ;;
 esac
@@ -140,17 +140,6 @@ say() {
 plain() {
   tr -cd '\11\12\40-\176'
 }
-
-# A scheduled run waits a random delay of up to MINUTES (default 30), so
-# that installations do not all reach the mirrors at once. No other run
-# waits: someone watches a manual run, and a rebuild's service is down.
-if [ "$mode" = --scheduled ]; then
-  delay=${2:-30}
-  case $delay in
-  *[!0-9]*) delay=30 ;;
-  esac
-  [ "$delay" -eq 0 ] || sleep $(($(od -An -N2 -tu2 /dev/urandom) % (delay * 60)))
-fi
 
 # unsettled: true while a change of the web server's settings is still to be
 # confirmed or undone, under which a run must not put another web server,
