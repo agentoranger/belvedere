@@ -208,7 +208,7 @@ func TestStoreTimeBudget(t *testing.T) {
 	measure("a check-in", 10*time.Millisecond, func(i int) error {
 		ids[i] = newVisitID(i + 1)
 		d := visit.Detail{VisitID: ids[i], Name: fmt.Sprintf("Budget Guest%d", i), Company: "Acme Corp", Host: "Host Number1", Purpose: "Meeting"}
-		repeat, err := f.CheckIn(ctx, k, d, f.nda.ID, "", true, t0)
+		repeat, err := f.CheckIn(ctx, k, d, f.nda.SHA256, "", true, t0)
 		if err == nil && repeat {
 			err = fmt.Errorf("the check-in of %s was taken for a repeat", ids[i])
 		}
@@ -343,7 +343,7 @@ func workBounds(t *testing.T) {
 		}
 		w.idleClose = pages(closeAll)
 		d := visit.Detail{VisitID: newVisitID(1), Name: "Budget Guest", Company: "Acme Corp", Host: "Host Number1", Purpose: "Meeting"}
-		if _, err := f.CheckIn(ctx, f.kiosks["S10"], d, f.nda.ID, "", true, t0); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosks["S10"], d, f.nda.SHA256, "", true, t0); err != nil {
 			t.Fatal(err)
 		}
 		w.closeAfterCheckIn = pages(closeAll)

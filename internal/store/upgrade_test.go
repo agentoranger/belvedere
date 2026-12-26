@@ -140,7 +140,7 @@ func TestRolledBackReleaseIgnoresNewColumnsAndEventTypes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, used.ID, true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, used.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(t, 2, "Grace Hopper", t0)

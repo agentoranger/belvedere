@@ -70,7 +70,7 @@ type Store interface {
 	RemoveExpected(ctx context.Context, id string, by store.User) error
 
 	CurrentNDA(ctx context.Context) (store.NDA, error)
-	CurrentNDAID(ctx context.Context) (int64, error)
+	CurrentNDADigest(ctx context.Context) (string, error)
 	NDAs(ctx context.Context) ([]store.NDA, error)
 	PublishNDA(ctx context.Context, body, by string, now time.Time) (store.NDA, error)
 

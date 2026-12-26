@@ -70,7 +70,7 @@ func detail(n int, name string) visit.Detail {
 
 func (f fixture) checkIn(t *testing.T, n int, name string, at time.Time) {
 	t.Helper()
-	if _, err := f.CheckIn(t.Context(), f.kiosk, detail(n, name), f.nda.ID, "", true, at); err != nil {
+	if _, err := f.CheckIn(t.Context(), f.kiosk, detail(n, name), f.nda.SHA256, "", true, at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -148,7 +148,7 @@ func TestCheckInRetryIsIdempotent(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 
-	first, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
+	first, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestCheckInRetryIsIdempotent(t *testing.T) {
 
 	// A retry with different content reports a repeat and changes nothing.
 	again := detail(1, "Someone Else")
-	repeat, err := f.CheckIn(ctx, f.kiosk, again, f.nda.ID, "", true, t0.Add(time.Minute))
+	repeat, err := f.CheckIn(ctx, f.kiosk, again, f.nda.SHA256, "", true, t0.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestRepeatedCheckInWritesNothingWhateverBecameOfTheVisit(t *testing.T) {
 		}
 		before := everything(t, f.Store)
 		for _, k := range []Kiosk{f.kiosk, {ID: f.kiosk.ID + 1, Site: "PIT"}} {
-			repeat, err := f.CheckIn(ctx, k, detail(1, "Someone Else"), f.nda.ID, entry.ID, false, t0)
+			repeat, err := f.CheckIn(ctx, k, detail(1, "Someone Else"), f.nda.SHA256, entry.ID, false, t0)
 			if err != nil || !repeat {
 				t.Errorf("the check-in sent again from %s after %s: repeat %v, error %v, want true and no error", k.Site, step.after, repeat, err)
 			}
@@ -237,12 +237,50 @@ func TestCheckInRejectsStaleNDA(t *testing.T) {
 	if _, err := f.PublishNDA(ctx, "A newer text.", "admin@example.com", t0); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
+	_, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0)
 	if !errors.Is(err, ErrStaleNDA) {
-		t.Fatalf("check-in with a replaced NDA version: error %v, want ErrStaleNDA", err)
+		t.Fatalf("check-in with a replaced NDA text: error %v, want ErrStaleNDA", err)
 	}
 	if report := f.verify(t, nil); report.Events != 2 {
 		t.Errorf("events after the rejected check-in: %d, want 2", report.Events)
+	}
+}
+
+// The text published after a restore takes the number of one that the restore
+// took away. A tablet that still shows the lost text, because it was offline
+// meanwhile, must not record that its guest accepted the other.
+func TestCheckInRejectsATextThatARestoreTookAway(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := setup(t)
+	path := snapshot(t, f.Store)
+	lost, err := f.PublishNDA(ctx, "A text with a mistake.", admin, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stage(t, f.Store, path); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := ApplyPending(ctx, f.path, t0); err != nil {
+		t.Fatal(err)
+	}
+	s := reopen(t, f.path)
+	current, err := s.PublishNDA(ctx, "The corrected text.", admin, t0)
+	if err != nil || current.ID != lost.ID {
+		t.Fatalf("the text published after the restore: %+v, error %v, want it under the lost text's number %d, which this test is about", current, err, lost.ID)
+	}
+	if digest, err := s.CurrentNDADigest(ctx); err != nil || digest != current.SHA256 {
+		t.Errorf("the digest that tells tablets to reload: %q, error %v, want the current text's %q", digest, err, current.SHA256)
+	}
+	if _, err := s.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), lost.SHA256, "", true, t0); !errors.Is(err, ErrStaleNDA) {
+		t.Errorf("a check-in at a tablet that shows the lost text: error %v, want ErrStaleNDA", err)
+	}
+	if _, err := s.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), current.SHA256, "", true, t0); err != nil {
+		t.Errorf("the check-in once the tablet shows the current text: %v", err)
+	}
+	if record, err := s.Record(ctx, storetest.VisitID(1)); err != nil || record.NDA != current {
+		t.Errorf("the text that the record says the guest accepted: %+v, error %v, want %+v", record.NDA, err, current)
 	}
 }
 
@@ -435,7 +473,7 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 		t.Helper()
 		d := detail(0, name)
 		d.VisitID = storetest.VisitID(n)
-		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1724,7 +1762,7 @@ func TestRecordOfVisitWhoseKioskHasNoRow(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	gone := Kiosk{ID: f.kiosk.ID + 98, Site: f.kiosk.Site}
-	if _, err := f.CheckIn(ctx, gone, detail(1, "Jane Doe"), f.nda.ID, "", true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, gone, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0); err != nil {
 		t.Fatal(err)
 	}
 	record, err := f.Record(ctx, storetest.VisitID(1))

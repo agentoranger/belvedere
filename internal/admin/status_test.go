@@ -64,7 +64,7 @@ func TestStaffPagesAfterMidnightAtOneOfTwoSites(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := visit.Detail{VisitID: storetest.VisitID(2), Name: "Nora Late", Host: "Sam Host", Purpose: "Meeting"}
-	if _, err := f.store.CheckIn(ctx, side, late, f.nda.ID, "", true, midnight.Add(-30*time.Minute)); err != nil {
+	if _, err := f.store.CheckIn(ctx, side, late, f.nda.SHA256, "", true, midnight.Add(-30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if closed, err := f.store.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 1 {

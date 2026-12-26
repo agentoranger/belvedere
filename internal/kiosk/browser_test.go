@@ -279,13 +279,20 @@ func agreementScene(t *testing.T) {
 		f.handler.ServeHTTP(w, r)
 	}))
 
+	// publish returns the condition that the page shows the text and names it.
+	publish := func(text string) string {
+		t.Helper()
+		nda, err := f.store.PublishNDA(t.Context(), text, "admin@example.com", f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`document.body.dataset.nda === %q && [...document.querySelectorAll('#nda p')].map((p) => p.textContent).join('\n\n') === %q`, nda.SHA256, strings.TrimSpace(text))
+	}
+
 	// A new NDA text: the idle kiosk reloads (polls every 30 seconds, here
 	// 0.6). The text is long, so I agree waits for a scroll to its end.
 	long := strings.Repeat("Everything you see here is confidential.\n\n", 80)
-	if _, err := f.store.PublishNDA(t.Context(), long, "admin@example.com", f.now); err != nil {
-		t.Fatal(err)
-	}
-	b.Wait("the page to load the new NDA text", `document.body.dataset.nda === '2'`, 10*time.Second)
+	b.Wait("the page to load the new NDA text", publish(long), 10*time.Second)
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
 	b.screen("about")
@@ -316,11 +323,9 @@ func agreementScene(t *testing.T) {
 
 	// Replaced while the guest reads: the check-in is rejected and the new
 	// text loads, the guest stays on the agreement, nothing typed is lost.
-	if _, err := f.store.PublishNDA(t.Context(), "A third text.", "admin@example.com", f.now); err != nil {
-		t.Fatal(err)
-	}
+	loaded := publish("A third text.")
 	b.Click("#agree")
-	b.Wait("the page to load the third NDA text", `document.body.dataset.nda === '3' && document.querySelector('#nda').textContent.includes('A third text.')`, 5*time.Second)
+	b.Wait("the page to load the third NDA text", loaded, 5*time.Second)
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 0 {
 		t.Errorf("%d visits after the rejected check-in, error %v, want 0 and no error", len(visits), err)
@@ -343,10 +348,7 @@ func agreementScene(t *testing.T) {
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Do(`document.querySelector('#about form').elements.name.value = 'Half Typed'`)
-	if _, err := f.store.PublishNDA(t.Context(), "A fourth text.", "admin@example.com", f.now); err != nil {
-		t.Fatal(err)
-	}
-	b.Wait("the page to load the fourth NDA text", `document.body.dataset.nda === '4' && document.querySelector('#nda').textContent.includes('A fourth text.')`, 10*time.Second)
+	b.Wait("the page to load the fourth NDA text", publish("A fourth text."), 10*time.Second)
 	if typed := b.Do(`document.querySelector('#about form').elements.name.value`); typed != "Half Typed" || b.Do(`document.querySelector('#about').hidden`) != false {
 		t.Errorf("after the new NDA text the name field contains %v, want Half Typed on a visible About you screen", typed)
 	}
@@ -374,10 +376,7 @@ func agreementScene(t *testing.T) {
 	if dimmed := b.Do(`getComputedStyle(document.querySelector('#agreement .actions')).opacity`); dimmed != "0.45" {
 		t.Errorf("the buttons of the agreement screen have the opacity %v while the check-in is pending, want 0.45", dimmed)
 	}
-	if _, err := f.store.PublishNDA(t.Context(), long, "admin@example.com", f.now); err != nil {
-		t.Fatal(err)
-	}
-	b.Wait("the page to load the fifth NDA text while the check-in is pending", `document.body.dataset.nda === '5' && document.querySelector('#agreement .actions').inert`, 5*time.Second)
+	b.Wait("the page to load the fifth NDA text while the check-in is pending", publish(long)+` && document.querySelector('#agreement .actions').inert`, 5*time.Second)
 	release()
 	b.Wait("the response to the check-in that was held", `!document.querySelector('#agreement .actions').inert`, 5*time.Second)
 	// The rejection fetches the text again; nothing shows when that ends.
@@ -403,10 +402,7 @@ func agreementScene(t *testing.T) {
 		t.Errorf("visits of the guest after the check-in under the fifth NDA text: %+v, want 1 visit with NDA version 5", visits)
 	}
 	// The page goes on polling after a check-in.
-	if _, err := f.store.PublishNDA(t.Context(), "A sixth text.", "admin@example.com", f.now); err != nil {
-		t.Fatal(err)
-	}
-	b.Wait("the page to load the sixth NDA text", `document.body.dataset.nda === '6'`, 10*time.Second)
+	b.Wait("the page to load the sixth NDA text", publish("A sixth text."), 10*time.Second)
 	f.intact()
 }
 
@@ -946,8 +942,8 @@ func namesScene(t *testing.T) {
 	}
 }
 
-// The idle page reloads when an hour old, when its look changes, and when its
-// kiosk is revoked.
+// The idle page stays as it is while nothing changes, and reloads when an
+// hour old, when its look changes, and when its kiosk is revoked.
 func reloadScene(t *testing.T) {
 	f := setup(t)
 	b := tablet(t, f, f.handler)
@@ -959,6 +955,8 @@ func reloadScene(t *testing.T) {
 	if accent := b.Do(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`); accent != "#265DFA" {
 		t.Errorf("the page's --accent color is %v, want #265DFA", accent)
 	}
+	// A page that reloads after a poll begins to count again.
+	b.Wait("the idle page to poll twice without reloading itself", `performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('/healthz')).length >= 2`, 5*time.Second)
 
 	// The suggested names are part of the page, so an hour-old page idle on
 	// Welcome reloads to get the latest sync's. The page's clock is moved.

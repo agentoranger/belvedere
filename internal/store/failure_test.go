@@ -60,7 +60,7 @@ func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
 	ctx := t.Context()
 	before := headOf(t, s)
 	faults.Fail("WHERE visit_id = ? AND type = 'check_in')", 0, errBroken)
-	repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
+	repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0)
 	if !errors.Is(err, errBroken) || repeat {
 		t.Errorf("CheckIn while the record cannot be read: repeat %v, error %v, want the error of the failed read", repeat, err)
 	}
@@ -70,7 +70,7 @@ func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
 	if after := headOf(t, s); after != before {
 		t.Errorf("the chain head after the failed check-in: %+v, was %+v", after, before)
 	}
-	if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0); err != nil || repeat {
+	if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0); err != nil || repeat {
 		t.Errorf("the same check-in once the database works: repeat %v, error %v, want it stored as a first request", repeat, err)
 	}
 }
@@ -506,7 +506,7 @@ func TestGuestWhoActsWhileTheMidnightCloseReads(t *testing.T) {
 	}
 	f.checkIn(t, 1, "Leaves Now", evening)
 	f.checkIn(t, 2, "Stays Over", evening)
-	if _, err := f.CheckIn(ctx, annex, detail(3, "Comes Back"), f.nda.ID, "", true, evening); err != nil {
+	if _, err := f.CheckIn(ctx, annex, detail(3, "Comes Back"), f.nda.SHA256, "", true, evening); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.CheckOut(ctx, annex, storetest.VisitID(3), yesterday, left); err != nil {
@@ -637,6 +637,18 @@ func TestSettingsFailWhenARowCannotBeRead(t *testing.T) {
 	faults.Spoil("SELECT key, value FROM setting")
 	if all, err := s.Settings(t.Context()); err == nil {
 		t.Errorf("Settings with a row that cannot be read: %v and no error, want the error", all)
+	}
+}
+
+// Taken for "none published", it would make every idle tablet load itself
+// again at each poll.
+func TestCurrentNDADigestFailsWhenItCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	fit(t, s)
+	faults.Fail("SELECT body_sha256 FROM nda_version", 0, errBroken)
+	if digest, err := s.CurrentNDADigest(t.Context()); !errors.Is(err, errBroken) {
+		t.Errorf("CurrentNDADigest while the database cannot be read: %q, error %v, want the error of the failed read", digest, err)
 	}
 }
 

@@ -295,7 +295,7 @@ func killedWriter(t *testing.T, write, path string) {
 			at = t0.Add(-48 * time.Hour)
 		}
 		d := detail(n+1, fmt.Sprintf("Guest %02d", n))
-		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
 			t.Fatal(err)
 		}
 		// Only a write whose commit returned is acknowledged.
@@ -317,7 +317,7 @@ func killedWriter(t *testing.T, write, path string) {
 		large := detail(99, "In Flight")
 		large.Purpose = strings.Repeat("A long purpose. ", 3<<16)
 		faults.After(headRead, stay)
-		f.CheckIn(ctx, f.kiosk, large, f.nda.ID, "", true, t0)
+		f.CheckIn(ctx, f.kiosk, large, f.nda.SHA256, "", true, t0)
 	case "purge":
 		// Stop after the first delete, before its purge event: the run
 		// reads the chain head once, at its first append.

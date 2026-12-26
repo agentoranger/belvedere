@@ -43,7 +43,7 @@ func TestRunsReadTheHeadOncePerTransaction(t *testing.T) {
 	}
 	other.Site = "STL"
 	for n := range 3 {
-		if _, err := f.CheckIn(ctx, other, detail(n+20, "Visitor"), f.nda.ID, "", true, t0); err != nil {
+		if _, err := f.CheckIn(ctx, other, detail(n+20, "Visitor"), f.nda.SHA256, "", true, t0); err != nil {
 			t.Fatal(err)
 		}
 	}

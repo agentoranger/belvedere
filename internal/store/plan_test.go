@@ -115,7 +115,7 @@ func hotPaths() []hotPath {
 	// checkIn checks a visit in at S10 now and returns its id.
 	checkIn := func(ctx context.Context, f scaledStore) (string, error) {
 		d := newDetail()
-		_, err := f.CheckIn(ctx, f.kiosks["S10"], d, f.nda.ID, "", true, t0)
+		_, err := f.CheckIn(ctx, f.kiosks["S10"], d, f.nda.SHA256, "", true, t0)
 		return d.VisitID, err
 	}
 	visits := func(filter Filter) func(context.Context, scaledStore) error {
@@ -135,7 +135,7 @@ func hotPaths() []hotPath {
 			return err
 		}},
 		{name: "a health check", run: func(ctx context.Context, f scaledStore) error {
-			_, err := f.CurrentNDAID(ctx)
+			_, err := f.CurrentNDADigest(ctx)
 			return errors.Join(err, f.Writable(ctx))
 		}},
 		{name: "a check-in", run: func(ctx context.Context, f scaledStore) error {
@@ -317,9 +317,9 @@ func planProblems(query, plan string, path hotPath, tables []string) (problems, 
 			aliases[m[2]] = m[1]
 		}
 	}
-	// A plain scan of the event table in the order of its key, for the one
+	// A plain scan of one of these tables in the order of its key, for the one
 	// newest row, reads one row.
-	newest := strings.Contains(query, "ORDER BY seq DESC LIMIT 1")
+	newest := map[string]string{"event": "ORDER BY seq DESC LIMIT 1", "nda_version": "ORDER BY id DESC LIMIT 1"}
 	for line := range strings.Lines(plan) {
 		line = strings.TrimSpace(line)
 		switch {
@@ -334,7 +334,7 @@ func planProblems(query, plan string, path hotPath, tables []string) (problems, 
 		case strings.HasPrefix(line, "SCAN ") && !strings.Contains(line, " USING "):
 			table := aliases[strings.Fields(line)[1]]
 			switch {
-			case table == "" || newest && table == "event":
+			case table == "" || newest[table] != "" && strings.Contains(query, newest[table]):
 			case slices.Contains(path.scans, table):
 				used = append(used, table)
 			default:
@@ -435,7 +435,7 @@ func TestHotPathPlans(t *testing.T) {
 // or sort is not reported.
 func TestPlanProblems(t *testing.T) {
 	t.Parallel()
-	tables := []string{"event", "visitor_detail", "user"}
+	tables := []string{"event", "nda_version", "visitor_detail", "user"}
 	for _, c := range []struct {
 		query, plan string
 		path        hotPath
@@ -445,6 +445,8 @@ func TestPlanProblems(t *testing.T) {
 		{"SELECT 1 FROM event WHERE site = ?", "SCAN event\n", hotPath{}, "a full scan of event: SCAN event"},
 		{"SELECT 1 FROM event c", "SCAN c USING INDEX event_check_in_every_site\n", hotPath{}, ""},
 		{"SELECT seq, row_hash FROM event ORDER BY seq DESC LIMIT 1", "SCAN event\n", hotPath{}, ""},
+		{"SELECT id FROM nda_version ORDER BY id DESC LIMIT 1", "SCAN nda_version\n", hotPath{}, ""},
+		{"SELECT id FROM nda_version ORDER BY id DESC", "SCAN nda_version\n", hotPath{}, "a full scan of nda_version: SCAN nda_version"},
 		{"SELECT 1 FROM visitor_detail d", "SCAN d\n", hotPath{scans: []string{"visitor_detail"}}, ""},
 		{"SELECT 1 FROM user u ORDER BY name", "SCAN u\nUSE TEMP B-TREE FOR ORDER BY\n", hotPath{scans: []string{"user"}}, "a sort of the result: USE TEMP B-TREE FOR ORDER BY"},
 		{"SELECT 1 FROM user u ORDER BY name", "SCAN u\nUSE TEMP B-TREE FOR ORDER BY\n", hotPath{scans: []string{"user"}, sorts: true}, ""},

@@ -179,7 +179,7 @@ func TestPurgeDuringCheckInsTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 			random := rand.New(rand.NewPCG(uint64(w), 7))
 			for i := range 40 {
 				n := 1 + w*1000 + i
-				if _, err := f.CheckIn(ctx, f.kiosk, detail(n, "Guest"), f.nda.ID, "", true, t0.Add(-time.Duration(random.IntN(20))*day)); err != nil {
+				if _, err := f.CheckIn(ctx, f.kiosk, detail(n, "Guest"), f.nda.SHA256, "", true, t0.Add(-time.Duration(random.IntN(20))*day)); err != nil {
 					t.Error(err)
 					return
 				}

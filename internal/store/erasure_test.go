@@ -234,7 +234,7 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 		if n%2 == 1 {
 			at = t0
 		}
-		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
 			t.Fatal(err)
 		}
 	}

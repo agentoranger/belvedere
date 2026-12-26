@@ -601,7 +601,7 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	// expected guests.
 	unbroken := visit.Detail{VisitID: storetest.VisitID(2), Name: "Grace Brewster Hopper", Company: "Example Works", Email: strings.Repeat("averylongmailboxname", 4) + "@subdomain.example.org",
 		Host: "Sam Host", Purpose: strings.Repeat("unbroken", 20), USPerson: true}
-	if _, err := f.store.CheckIn(t.Context(), f.kiosk, unbroken, f.nda.ID, "", true, f.now.Add(-time.Minute)); err != nil {
+	if _, err := f.store.CheckIn(t.Context(), f.kiosk, unbroken, f.nda.SHA256, "", true, f.now.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// The log with a field that has no place to break, and forwarded with a

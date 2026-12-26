@@ -115,12 +115,16 @@ func (s *Store) CurrentNDA(ctx context.Context) (NDA, error) {
 	return scanNDA(s.row(ctx, `SELECT `+ndaColumns+` FROM nda_version ORDER BY id DESC LIMIT 1`))
 }
 
-// CurrentNDAID returns the newest NDA's id, or zero. The health route
-// reports it; the kiosk reloads when it changes.
-func (s *Store) CurrentNDAID(ctx context.Context) (int64, error) {
-	var id sql.NullInt64
-	err := s.row(ctx, "SELECT MAX(id) FROM nda_version").Scan(&id)
-	return id.Int64, err
+// CurrentNDADigest returns the SHA-256 of the newest NDA text, or an empty
+// string while none is published. The health route reports it; the kiosk
+// reloads when it changes.
+func (s *Store) CurrentNDADigest(ctx context.Context) (string, error) {
+	var digest string
+	err := s.row(ctx, "SELECT body_sha256 FROM nda_version ORDER BY id DESC LIMIT 1").Scan(&digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return digest, err
 }
 
 // NDA returns one NDA text by its id.

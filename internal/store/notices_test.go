@@ -25,15 +25,15 @@ func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 	}
 	picked, typed, other := enter("Ada Lovelace", sam), enter("Bob Typed", Person{}), enter("Cy Young", sam)
 
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, picked.ID, true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, picked.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Bob Typed"), f.nda.ID, typed.ID, true, t0.Add(time.Minute)); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Bob Typed"), f.nda.SHA256, typed.ID, true, t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	elsewhere := detail(3, "Cy Young")
 	elsewhere.Host = "Somebody Else"
-	if _, err := f.CheckIn(ctx, f.kiosk, elsewhere, f.nda.ID, other.ID, true, t0.Add(2*time.Minute)); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, elsewhere, f.nda.SHA256, other.ID, true, t0.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(t, 4, "Dee Walkin", t0.Add(3*time.Minute))

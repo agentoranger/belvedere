@@ -383,7 +383,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	mux.Handle(web.StaticPattern, web.Static(build, frontend.Static))
 	mux.Handle(web.LookPattern, web.Styles(frontend.Static, func() web.Sheets { return live.Get().Sheets() }))
 	mux.Handle(media.Pattern, library)
-	mux.Handle(web.HealthPattern, web.Health{Version: build, Alerts: alerts, Writable: db.Writable, NDA: db.CurrentNDAID,
+	mux.Handle(web.HealthPattern, web.Health{Version: build, Alerts: alerts, Writable: db.Writable, NDA: db.CurrentNDADigest,
 		Look: func() string { return live.Get().Look }})
 	server := &http.Server{
 		Handler:           web.Stack(logger, admin.Bodies(), mux),

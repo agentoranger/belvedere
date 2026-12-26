@@ -98,7 +98,8 @@ func TestKioskWithoutNDAGetsAttentionPage(t *testing.T) {
 func TestKioskPage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	if _, err := f.store.PublishNDA(t.Context(), "First paragraph.\n\nSecond <script>alert(1)</script> paragraph.\r\n\r\nThird.", "admin@example.com", f.now); err != nil {
+	nda, err := f.store.PublishNDA(t.Context(), "First paragraph.\n\nSecond <script>alert(1)</script> paragraph.\r\n\r\nThird.", "admin@example.com", f.now)
+	if err != nil {
 		t.Fatal(err)
 	}
 	// The page suggests only this site's names, escaped as plain text.
@@ -114,7 +115,7 @@ func TestKioskPage(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-version="v1.2.3-abc1234"`,
-		`data-nda="2"`,
+		`data-nda="` + nda.SHA256 + `"`,
 		`href="/look/` + f.settings.Get().Look + `/kiosk.css"`,
 		`data-look="` + f.settings.Get().Look + `"`,
 		`src="/static/v1.2.3-abc1234/kiosk.js"`,
@@ -162,37 +163,37 @@ func TestKioskPage(t *testing.T) {
 func TestVisitKeepsTheTextItsGuestAgreedTo(t *testing.T) {
 	t.Parallel()
 	f, faults := failing(t)
+	texts := []store.NDA{{}, f.nda} // by version
 	publish := func(text string) {
 		t.Helper()
-		if _, err := f.store.PublishNDA(t.Context(), text, "admin@example.com", f.now); err != nil {
+		nda, err := f.store.PublishNDA(t.Context(), text, "admin@example.com", f.now)
+		if err != nil {
 			t.Fatal(err)
 		}
+		texts = append(texts, nda)
 	}
-	// The page's version number and the last paragraph of its text.
-	agreement := regexp.MustCompile(`(?s) data-nda="(\d+)".*<p>([^<]*)</p>\s*<span id="nda-end">`)
-	shows := func(when, want string) {
+	// The digest that the page names and the last paragraph of its text.
+	agreement := regexp.MustCompile(`(?s) data-nda="(\w*)".*<p>([^<]*)</p>\s*<span id="nda-end">`)
+	shows := func(when string, version int) {
 		t.Helper()
 		code, body, _ := f.get("/", f.token)
-		got := "no agreement"
-		if found := agreement.FindStringSubmatch(body); found != nil {
-			got = found[1] + ": " + found[2]
-		}
-		if code != http.StatusOK || got != want {
-			t.Errorf("the page %s: status %d, version and text %q, want 200 and %q", when, code, got, want)
+		got := append(agreement.FindStringSubmatch(body), "", "", "")
+		if want := texts[version]; code != http.StatusOK || got[1] != want.SHA256 || got[2] != want.Body {
+			t.Errorf("the page %s: status %d, digest %q and text %q, want 200 and those of version %d, %q and %q", when, code, got[1], got[2], version, want.SHA256, want.Body)
 		}
 	}
-	agree := func(when string, version int64, want int) {
+	agree := func(when string, version, want int) {
 		t.Helper()
-		f.nda.ID = version // the version that visitBody names
+		f.nda = texts[version] // the text that visitBody names
 		if w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, f.visitBody("Jane Doe")); w.Code != want {
 			t.Errorf("the check-in that names version %d, %s: status %d, body %s, want %d", version, when, w.Code, w.Body, want)
 		}
 	}
 
 	faults.After("FROM nda_version ORDER BY id DESC", func() { publish("A second text.") })
-	shows("built while the second text was published", "1: Keep it confidential.")
+	shows("built while the second text was published", 1)
 	agree("after it was replaced", 1, http.StatusConflict)
-	shows("loaded again", "2: A second text.")
+	shows("loaded again", 2)
 	agree("under the same id", 2, http.StatusCreated)
 	// The answer is lost, and a third text is published before the guest
 	// taps again.

@@ -93,7 +93,7 @@ func (w *writer) checkIn() string {
 	w.b.Helper()
 	id := w.nextID()
 	d := visit.Detail{VisitID: id, Name: fmt.Sprintf("Bench Guest%d", w.made), Company: "Acme Corp", Host: "Host Number1", Purpose: "Meeting", USPerson: true}
-	if repeat, err := w.f.CheckIn(w.b.Context(), w.k, d, w.f.nda.ID, "", true, w.tick()); err != nil || repeat {
+	if repeat, err := w.f.CheckIn(w.b.Context(), w.k, d, w.f.nda.SHA256, "", true, w.tick()); err != nil || repeat {
 		w.b.Fatalf("check-in: repeat %v, error %v", repeat, err)
 	}
 	return id
@@ -173,13 +173,13 @@ func BenchmarkKiosk(b *testing.B) {
 			}
 		}
 	})
-	// Each tablet polls the health check every 30 seconds: the NDA version
+	// Each tablet polls the health check every 30 seconds: the NDA's digest
 	// and a write transaction that is rolled back.
 	b.Run("a health check", func(b *testing.B) {
 		f := openScaled(b, size)
 		for b.Loop() {
-			if id, err := f.CurrentNDAID(b.Context()); err != nil || id != f.nda.ID {
-				b.Fatalf("CurrentNDAID: %d, error %v, want %d", id, err, f.nda.ID)
+			if digest, err := f.CurrentNDADigest(b.Context()); err != nil || digest != f.nda.SHA256 {
+				b.Fatalf("CurrentNDADigest: %q, error %v, want %q", digest, err, f.nda.SHA256)
 			}
 			if err := f.Writable(b.Context()); err != nil {
 				b.Fatal(err)
@@ -252,7 +252,7 @@ func BenchmarkKiosk(b *testing.B) {
 		last := f.plan[len(f.plan)-1]
 		d := visit.Detail{VisitID: last.id, Name: last.name, Company: last.company, Host: last.host, Purpose: "Meeting"}
 		for b.Loop() {
-			if repeat, err := f.CheckIn(b.Context(), f.kiosks[last.site], d, f.nda.ID, "", true, t0); err != nil || !repeat {
+			if repeat, err := f.CheckIn(b.Context(), f.kiosks[last.site], d, f.nda.SHA256, "", true, t0); err != nil || !repeat {
 				b.Fatalf("a repeated check-in: repeat %v, error %v, want true and no error", repeat, err)
 			}
 		}
@@ -304,7 +304,7 @@ func BenchmarkKiosk(b *testing.B) {
 			var mu sync.Mutex
 			first := 0
 			errs := together(attempts, func(int) error {
-				repeat, err := f.CheckIn(b.Context(), w.k, d, f.nda.ID, "", true, now)
+				repeat, err := f.CheckIn(b.Context(), w.k, d, f.nda.SHA256, "", true, now)
 				mu.Lock()
 				defer mu.Unlock()
 				if err == nil && !repeat {
@@ -627,7 +627,7 @@ func BenchmarkDirectorySync(b *testing.B) {
 					return know(b.Context(), f.Store, SourceOIDC, lists[i%2])
 				}
 				began := time.Now()
-				_, err := f.CheckIn(b.Context(), w.k, d, f.nda.ID, "", true, now)
+				_, err := f.CheckIn(b.Context(), w.k, d, f.nda.SHA256, "", true, now)
 				took = time.Since(began)
 				return err
 			})

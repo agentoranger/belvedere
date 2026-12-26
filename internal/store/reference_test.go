@@ -134,7 +134,7 @@ func addAdversarial(t *testing.T, f scaledStore) {
 		t.Helper()
 		n++
 		d := visit.Detail{VisitID: newVisitID(n), Name: name, Company: "Acme Corp", Host: "Host Number2", Purpose: "Meeting"}
-		if _, err := f.CheckIn(ctx, f.kiosks[site], d, f.nda.ID, "", true, at); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosks[site], d, f.nda.SHA256, "", true, at); err != nil {
 			t.Fatalf("check-in of %s at %s: %v", name, site, err)
 		}
 		return d.VisitID

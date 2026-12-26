@@ -109,8 +109,9 @@ type Health struct {
 	Alerts  *Alerts
 	// Writable returns an error unless the database accepts writes.
 	Writable func(ctx context.Context) error
-	// NDA returns the id of the current NDA text, or zero if there is none.
-	NDA func(ctx context.Context) (int64, error)
+	// NDA returns the SHA-256 of the current NDA text, or an empty string if
+	// there is none.
+	NDA func(ctx context.Context) (string, error)
 	// Look returns the name of the pages' current look.
 	Look func() string
 }
@@ -120,7 +121,7 @@ type Health struct {
 type Status struct {
 	Status  string   `json:"status"`
 	Version string   `json:"version"`
-	NDA     int64    `json:"nda"`
+	NDA     string   `json:"nda"`
 	Look    string   `json:"look"`
 	Alerts  []string `json:"alerts"`
 }

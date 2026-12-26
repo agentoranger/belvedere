@@ -248,8 +248,14 @@ func (b *browser) upload(path string, parts ...string) page {
 type health struct {
 	Status  string   `json:"status"`
 	Version string   `json:"version"`
-	NDA     int64    `json:"nda"`
+	NDA     any      `json:"nda"` // names the published agreement; a check-in repeats it
 	Alerts  []string `json:"alerts"`
+}
+
+// agreement reports whether an agreement is published. The previous release
+// names it by a number, zero for none.
+func (h health) agreement() bool {
+	return h.NDA != nil && h.NDA != "" && h.NDA != 0.0
 }
 
 // ask reads the status route. A kiosk that is restarting does not respond,

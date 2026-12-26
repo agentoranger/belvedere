@@ -194,11 +194,10 @@ func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user stor
 // its record is safe, in order.
 func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	now := h.settings.Get()
-	version, err := h.store.CurrentNDAID(r.Context())
+	published, err := h.store.CurrentNDADigest(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	published := version != 0
 	tablets, err := h.store.Kiosks(r.Context())
 	if err != nil {
 		return nil, err
@@ -207,7 +206,7 @@ func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	steps := []todo{
 		{Text: "Set the organization name", Link: "/admin/settings", LinkText: "Settings", Done: now.Organization != ""},
 		{Text: "Add a site", Link: "/admin/sites", LinkText: "Sites", Done: len(now.Sites) > 0},
-		{Text: "Publish the Agreement", Link: "/admin/nda", LinkText: "Agreements", Done: published},
+		{Text: "Publish the Agreement", Link: "/admin/nda", LinkText: "Agreements", Done: published != ""},
 		{Text: "Register and enroll a kiosk", Link: "/admin/kiosks", LinkText: "Kiosks", Done: enrolled},
 		{Text: "Set the retention period", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
 		{Text: "Configure external backups or auditing", Link: "/admin/backup", LinkText: "Backups", Done: h.unkept() == ""},

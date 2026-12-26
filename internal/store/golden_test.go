@@ -69,7 +69,7 @@ func TestRecordOfAFixedWorkloadIsUnchanged(t *testing.T) {
 		f.checkIn(t, n+1, fmt.Sprintf("Guest %d", n), midnight.Add(-time.Duration(3-n/4)*day+time.Duration(n)*time.Hour))
 	}
 	for n := range 4 {
-		if _, err := f.CheckIn(ctx, other, detail(100+n, fmt.Sprintf("Visitor %d", n)), f.nda.ID, "", true, midnight.Add(time.Duration(n)*time.Hour)); err != nil {
+		if _, err := f.CheckIn(ctx, other, detail(100+n, fmt.Sprintf("Visitor %d", n)), f.nda.SHA256, "", true, midnight.Add(time.Duration(n)*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}

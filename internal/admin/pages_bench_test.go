@@ -83,7 +83,7 @@ func BenchmarkStaffPages(b *testing.B) {
 	for i := range shown + 20 {
 		at := f.now.Add(-time.Duration(shown+20-i) * 20 * time.Minute)
 		d := visit.Detail{VisitID: storetest.VisitID(i), Name: fmt.Sprintf("Guest Number%d", i), Company: "Example Works", Host: "Sam Host", Purpose: "Meeting"}
-		if _, err := f.store.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+		if _, err := f.store.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
 			b.Fatal(err)
 		}
 	}

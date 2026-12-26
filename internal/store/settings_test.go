@@ -116,7 +116,7 @@ func TestSiteAddedAgainHasItsVisitsAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.checkIn(t, 1, "Jane Doe", t0)
-	if _, err := f.CheckIn(ctx, dock, detail(2, "John Roe"), f.nda.ID, "", true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, dock, detail(2, "John Roe"), f.nda.SHA256, "", true, t0); err != nil {
 		t.Fatal(err)
 	}
 

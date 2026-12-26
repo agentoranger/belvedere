@@ -428,7 +428,7 @@ func (sc *scaled) act(ctx context.Context, s *Store, a action, since time.Time, 
 	switch a.kind {
 	case actCheckIn, actRepeat:
 		d := visit.Detail{VisitID: v.id, Name: v.name, Company: v.company, Host: v.host, Purpose: "Meeting", USPerson: v.n%3 == 0}
-		repeat, err := s.CheckIn(ctx, k, d, sc.nda.ID, "", true, a.at)
+		repeat, err := s.CheckIn(ctx, k, d, sc.nda.SHA256, "", true, a.at)
 		if err == nil && repeat != (a.kind == actRepeat) {
 			err = fmt.Errorf("check-in: repeat %v", repeat)
 		}

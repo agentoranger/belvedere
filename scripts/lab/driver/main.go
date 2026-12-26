@@ -327,7 +327,7 @@ func play(scene, kiosk string, args []string) {
 	case "replaced":
 		// The safety copy of the reset was put in place by hand: the record
 		// and the visit from before the reset are back.
-		admin.until(time.Minute, "the agreement from before the reset (nda not 0)", func(h health) bool { return h.NDA != 0 })
+		admin.until(time.Minute, "the agreement from before the reset", health.agreement)
 		admin.signIn()
 		p := admin.get("/admin/visits/" + state("visit"))
 		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, guest), "the page of the first kiosk's visit after the reset was undone by hand: want status 200 and the guest's name in the body")
@@ -337,7 +337,7 @@ func play(scene, kiosk string, args []string) {
 		p := admin.post("/admin/backup/reset", url.Values{"confirm": {"not-the-name"}})
 		want(p.StatusCode != http.StatusAccepted, "a reset confirmed with the wrong host name returned 202 Accepted")
 		admin.post("/admin/backup/reset", url.Values{"confirm": {kioskHost}}).returned("reset confirmed with the kiosk's host name", http.StatusAccepted)
-		admin.until(time.Minute, "an empty record (nda 0)", func(h health) bool { return h.NDA == 0 })
+		admin.until(time.Minute, "an empty record, without an agreement", func(h health) bool { return !h.agreement() })
 		admin.signIn()
 		seq, _ := head(admin.verify().body)
 		want(seq == 1, "after the reset the chain head is at sequence number %d, want 1 (only the reset event)", seq)
@@ -411,7 +411,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	p = tablet.get("/")
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "kiosk.js"), "GET / from the enrolled tablet: status %d, want 200 and the kiosk page (a body that contains \"kiosk.js\")", p.StatusCode)
 	h, ok := admin.ask()
-	want(ok && h.NDA != 0, "the status route reports no published agreement: %+v, want a response with nda not 0", h)
+	want(ok && h.agreement(), "the status route reports no published agreement: %+v", h)
 	id := visitID()
 	p = tablet.json(http.MethodPut, "/api/visits/"+id, map[string]any{
 		"nda": h.NDA, "name": guest, "company": "Analytical Engines", "email": "ada@example.com",
@@ -647,7 +647,7 @@ func delivered(admin *browser, kiosk string) {
 	}
 	tablet := enrolled(kiosk)
 	h, ok := admin.ask()
-	want(ok && h.NDA != 0, "the status route reports no published agreement: %+v, want a response with nda not 0", h)
+	want(ok && h.agreement(), "the status route reports no published agreement: %+v", h)
 	arrive := func(guest, visiting, entry string) {
 		form := map[string]any{"nda": h.NDA, "name": guest, "company": "Flight Research", "email": "", "host": visiting, "purpose": "A review"}
 		if entry == "" {
@@ -727,9 +727,11 @@ func delivered(admin *browser, kiosk string) {
 	m = told(graphSink, mailAlerts, "alert raised")
 	want(strings.Contains(m.Text, "Raised: The last synchronization of"), "the email about a raised alert does not contain \"Raised: The last synchronization of\":\n%s", m.Text)
 	made := written("the new item for the visit", func(w oidctest.Written) bool { return w.Made && w.Fields["Title"] == id })
+	version, err := strconv.ParseFloat(find(admin.get("/admin/visits/"+id).body, `Agreement Version (\d+)`, "the agreement's version on the visit's page")[1], 64)
+	must(err)
 	for column, value := range map[string]any{
 		"VisitSite": "LAB", "VisitorName": "Mae Jemison", "VisitorCompany": "Flight Research", "VisitorEmail": "mae@example.com", "VisitHost": "Alan Turing",
-		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": float64(h.NDA), "VisitState": "On site", "DetailsPurged": false,
+		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": version, "VisitState": "On site", "DetailsPurged": false,
 	} {
 		want(made.Fields[column] == value, "the new SharePoint list item: column %s is %v, which is not the expected value; the write: %+v", column, made.Fields[column], made)
 	}
@@ -804,7 +806,7 @@ func restore(admin *browser, kiosk, file string) {
 	h := admin.until(time.Minute, "the status of a new installation (\"degraded\", with the alert default_password)", func(h health) bool {
 		return h.Status == "degraded" && slices.Contains(h.Alerts, "default_password")
 	})
-	want(h.NDA == 0, "the new kiosk has a published agreement before the restore: %+v, want nda 0", h)
+	want(!h.agreement(), "the new kiosk has a published agreement before the restore: %+v", h)
 	admin.signIn()
 
 	upload := func(confirm string) page {
@@ -816,7 +818,7 @@ func restore(admin *browser, kiosk, file string) {
 
 	// The service exits, the supervisor restarts it, and on that start the
 	// service moves the uploaded database into place.
-	admin.until(time.Minute, "the restored agreement (nda not 0)", func(h health) bool { return h.NDA != 0 })
+	admin.until(time.Minute, "the restored agreement", health.agreement)
 	p = admin.stay().get("/admin/visits")
 	want(p.StatusCode == http.StatusSeeOther, "GET /admin/visits with the session from before the restore: status %d, want 303 (the session is no longer valid)", p.StatusCode)
 	admin = newBrowser(kiosk, true)

@@ -256,7 +256,7 @@ func TestRun(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if code != 200 || status.Status != "degraded" || status.Version != "v1.2.3-abc1234" || status.NDA != 0 || len(status.Alerts) != 1 || status.Alerts[0] != web.DefaultPassword {
+	if code != 200 || status.Status != "degraded" || status.Version != "v1.2.3-abc1234" || status.NDA != "" || len(status.Alerts) != 1 || status.Alerts[0] != web.DefaultPassword {
 		t.Errorf("GET /healthz: status %d, body %+v; want 200, the status \"degraded\", the version v1.2.3-abc1234, NDA 0 and the default password alert as the only alert", code, status)
 	}
 	signIn, err := client.PostForm("http://visitor/admin/login", url.Values{"name": {auth.DefaultUser}, "password": {auth.DefaultPassword}})
@@ -858,7 +858,8 @@ func TestRunChainsNDATextsOfAnOlderRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = raw.ExecContext(t.Context(), "INSERT INTO nda_version (body, body_sha256, published_at, published_by) VALUES ('Keep it confidential.', '', '2026-12-01T00:00:00Z', 'admin@example.com')")
+	const digest = "efd8757b0a3945e80081c87d0f8fae15a98d725fb85e2998770da41229719425"
+	_, err = raw.ExecContext(t.Context(), "INSERT INTO nda_version (body, body_sha256, published_at, published_by) VALUES ('Keep it confidential.', ?, '2026-12-01T00:00:00Z', 'admin@example.com')", digest)
 	if err = errors.Join(err, raw.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -866,8 +867,8 @@ func TestRunChainsNDATextsOfAnOlderRecord(t *testing.T) {
 	running := serve(t, p, nil)
 	status := running.status()
 	logs := running.stop()
-	if !strings.Contains(logs, `"msg":"the published NDA texts were added to the chain","texts":1`) || status.NDA != 1 || slices.Contains(status.Alerts, web.ChainBroken) {
-		t.Errorf("the start with an NDA text that the chain does not cover: NDA %d, the alerts %v; want NDA 1, no alert %s, and the log line that one text was added:\n%s", status.NDA, status.Alerts, web.ChainBroken, logs)
+	if !strings.Contains(logs, `"msg":"the published NDA texts were added to the chain","texts":1`) || status.NDA != digest || slices.Contains(status.Alerts, web.ChainBroken) {
+		t.Errorf("the start with an NDA text that the chain does not cover: NDA %q, the alerts %v; want the text's digest, no alert %s, and the log line that one text was added:\n%s", status.NDA, status.Alerts, web.ChainBroken, logs)
 	}
 	if logs := served(t, p, nil); strings.Contains(logs, "the published NDA texts were added to the chain") {
 		t.Errorf("the second start added the NDA texts to the chain again:\n%s", logs)
@@ -1163,7 +1164,7 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	guest := visit.Detail{VisitID: "3f2b8c1e-5d4a-4f6b-9a7c-000000000001", Name: "Jane Doe", Host: "Sam Host", Purpose: "Meeting"}
-	if _, err := s.db.CheckIn(ctx, kiosk, guest, nda.ID, "", true, then); err != nil {
+	if _, err := s.db.CheckIn(ctx, kiosk, guest, nda.SHA256, "", true, then); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Expect(ctx, store.Expected{Site: "NYC", Day: "2026-12-08", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "A demonstration", EnteredBy: "Sam Host"}, then); err != nil {
@@ -1271,7 +1272,7 @@ func TestJobsCloseEachSiteAtItsOwnMidnight(t *testing.T) {
 		if step.arrives != "" {
 			guests++
 			guest := visit.Detail{VisitID: storetest.VisitID(guests), Name: "Jane Doe", Host: "Sam Host", Purpose: "Meeting"}
-			if _, err := s.db.CheckIn(ctx, kiosks[step.arrives], guest, nda.ID, "", true, now); err != nil {
+			if _, err := s.db.CheckIn(ctx, kiosks[step.arrives], guest, nda.SHA256, "", true, now); err != nil {
 				t.Fatal(err)
 			}
 		}

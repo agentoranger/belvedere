@@ -33,8 +33,8 @@ type kioskPage struct {
 	Logo, LogoDark, Background string
 	Video, Backed              bool
 	Version                    string
-	NDA                        int64
-	Text                       []string // the NDA text's paragraphs
+	NDA                        string   // the SHA-256 of the NDA text
+	Text                       []string // its paragraphs
 	Site                       string
 	// Hosts are the names the page suggests for the host.
 	Hosts []string
@@ -134,7 +134,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		Video:      backdrop.Video,
 		Backed:     now.Background != settings.BackgroundNone,
 		Version:    h.version,
-		NDA:        nda.ID,
+		NDA:        nda.SHA256,
 		Text:       visit.Paragraphs(nda.Body),
 		Site:       d.Site,
 		Hosts:      hosts,

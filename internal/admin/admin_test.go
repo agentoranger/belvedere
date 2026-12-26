@@ -414,7 +414,7 @@ func (f *fixture) signIn() map[string]string {
 func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 	f.t.Helper()
 	d := visit.Detail{VisitID: storetest.VisitID(n), Name: name, Company: company, Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: true}
-	if _, err := f.store.CheckIn(f.t.Context(), f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+	if _, err := f.store.CheckIn(f.t.Context(), f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -1061,7 +1061,7 @@ func TestSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := visit.Detail{VisitID: storetest.VisitID(4), Name: "Nora Late", Host: "Sam Host", Purpose: "Meeting"}
-	if _, err := f.store.CheckIn(t.Context(), side, late, f.nda.ID, "", true, time.Date(2026, 12, 10, 5, 30, 0, 0, time.UTC)); err != nil {
+	if _, err := f.store.CheckIn(t.Context(), side, late, f.nda.SHA256, "", true, time.Date(2026, 12, 10, 5, 30, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(2, "Raj Patel", "Initech", start)

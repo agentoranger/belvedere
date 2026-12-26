@@ -66,7 +66,7 @@ func withVisits(tb testing.TB, n int, tuning store.Tuning) (*fixture, map[string
 			VisitID: storetest.VisitID(i), Name: fmt.Sprintf("Guest Number%d", i), Company: fmt.Sprintf("Example Corp %d", i%300),
 			Email: fmt.Sprintf("guest%d@example.com", i), Host: fmt.Sprintf("Host Number%d", i%40), Purpose: "Meeting", USPerson: i%3 == 0,
 		}
-		if _, err := f.store.CheckIn(ctx, kiosks[site], d, f.nda.ID, "", true, start.Add(-3*time.Duration(i)*time.Minute)); err != nil {
+		if _, err := f.store.CheckIn(ctx, kiosks[site], d, f.nda.SHA256, "", true, start.Add(-3*time.Duration(i)*time.Minute)); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -330,7 +330,7 @@ func TestExportFileMatchesTheRecord(t *testing.T) {
 		{6, f.kiosk, visit.Detail{Name: "Purged Guest", Company: "Gone", Host: "Sam Host", Purpose: "Visit"}, time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "a visit whose details are purged"},
 	} {
 		v.d.VisitID = storetest.VisitID(v.n)
-		if _, err := f.store.CheckIn(ctx, v.k, v.d, f.nda.ID, "", true, v.at); err != nil {
+		if _, err := f.store.CheckIn(ctx, v.k, v.d, f.nda.SHA256, "", true, v.at); err != nil {
 			t.Fatalf("check in visit %d, %s: %v", v.n, v.where, err)
 		}
 	}
@@ -531,7 +531,7 @@ func TestExportStalledClientHoldsUpNoCheckpoint(t *testing.T) {
 	}
 	ctx := t.Context()
 	d := visit.Detail{VisitID: storetest.VisitID(100000), Name: "During Export", Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
-	if _, err := f.store.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, f.now); err != nil {
+	if _, err := f.store.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, f.now); err != nil {
 		t.Errorf("a check-in while a client stalls an export: %v", err)
 	}
 	if purged, err := f.store.Purge(ctx, start.Add(-12*time.Hour), f.now); err != nil || purged == 0 {

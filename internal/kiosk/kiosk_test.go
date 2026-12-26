@@ -99,7 +99,7 @@ func build(t *testing.T, s *store.Store, nda bool) *fixture {
 	h.Register(mux)
 	mux.Handle(web.StaticPattern, web.Static(version, frontend.Static))
 	mux.Handle(web.LookPattern, web.Styles(frontend.Static, func() web.Sheets { return live.Get().Sheets() }))
-	mux.Handle(web.HealthPattern, web.Health{Version: version, Alerts: &web.Alerts{}, Writable: s.Writable, NDA: s.CurrentNDAID, Look: func() string { return live.Get().Look }})
+	mux.Handle(web.HealthPattern, web.Health{Version: version, Alerts: &web.Alerts{}, Writable: s.Writable, NDA: s.CurrentNDADigest, Look: func() string { return live.Get().Look }})
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), nil, mux)
 
 	if nda {
@@ -161,7 +161,7 @@ func (f *fixture) send(method, path, token, body string) *httptest.ResponseRecor
 
 func (f *fixture) visitBody(name string) string {
 	body, _ := json.Marshal(map[string]any{
-		"nda": f.nda.ID, "name": name, "company": "Acme", "email": "",
+		"nda": f.nda.SHA256, "name": name, "company": "Acme", "email": "",
 		"host": "Sam Host", "purpose": "Meeting", "us_person": true,
 	})
 	return string(body)
@@ -372,7 +372,9 @@ func TestCheckInRejectsInvalidRequests(t *testing.T) {
 		{"no purpose", "/api/visits/" + storetest.VisitID(1), edit("purpose", ""), 422, "invalid", "purpose"},
 		{"an invalid email address", "/api/visits/" + storetest.VisitID(1), edit("email", "jane at acme"), 422, "invalid", "email"},
 		{"no answer to the US person question", "/api/visits/" + storetest.VisitID(1), edit("us_person", nil), 422, "invalid", "us_person"},
-		{"an NDA version that is not current", "/api/visits/" + storetest.VisitID(1), edit("nda", f.nda.ID+1), 409, "stale_nda", ""},
+		{"the digest of another NDA text", "/api/visits/" + storetest.VisitID(1), edit("nda", strings.Repeat("0", 64)), 409, "stale_nda", ""},
+		{"an NDA version, as the page of an earlier release sends it", "/api/visits/" + storetest.VisitID(1), edit("nda", f.nda.ID), 409, "stale_nda", ""},
+		{"no NDA", "/api/visits/" + storetest.VisitID(1), edit("nda", nil), 409, "stale_nda", ""},
 		{"a body over the limit", "/api/visits/" + storetest.VisitID(1), edit("purpose", strings.Repeat("a", web.MaxBody)), 413, "too_large", ""},
 	}
 	for _, tt := range tests {
@@ -393,13 +395,13 @@ func TestCheckInRejectsInvalidRequests(t *testing.T) {
 func TestCheckInRejectsStaleNDA(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	body := f.visitBody("Jane Doe") // names the NDA version the guest read
+	body := f.visitBody("Jane Doe") // names the NDA text the guest read
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
 	w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, body)
 	if w.Code != http.StatusConflict || reason(t, w).Error != "stale_nda" {
-		t.Errorf("check-in that names a replaced NDA version: status %d, body %s, want 409 with the error \"stale_nda\"", w.Code, w.Body)
+		t.Errorf("check-in that names a replaced NDA text: status %d, body %s, want 409 with the error \"stale_nda\"", w.Code, w.Body)
 	}
 }
 

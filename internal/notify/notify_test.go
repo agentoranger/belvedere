@@ -178,7 +178,7 @@ func (f *fixture) arrive(site, guest, host, expected string) string {
 	f.visits++
 	id := storetest.VisitID(10 + f.visits)
 	d := visit.Detail{VisitID: id, Name: guest, Company: "Acme Tooling", Host: host, Purpose: "Meeting", USPerson: true}
-	if _, err := f.store.CheckIn(f.t.Context(), f.kiosks[site], d, f.nda.ID, expected, true, f.now); err != nil {
+	if _, err := f.store.CheckIn(f.t.Context(), f.kiosks[site], d, f.nda.SHA256, expected, true, f.now); err != nil {
 		f.t.Fatal(err)
 	}
 	return id
@@ -296,7 +296,7 @@ func TestNotificationsLeaveOutTheGuestsEmailPurposeAndAnswer(t *testing.T) {
 	// She arrives, and once more for a host whom only the front desk may know.
 	for n, visited := range []struct{ host, entry string }{{ada.Name, entry.ID}, {"Nobody Known", ""}} {
 		d := visit.Detail{VisitID: storetest.VisitID(n), Name: "Jane Doe", Company: "Acme Tooling", Email: "jane@example.org", Host: visited.host, Purpose: "Export audit", USPerson: true}
-		if _, err := f.store.CheckIn(ctx, f.kiosks["NYC"], d, f.nda.ID, visited.entry, true, f.now); err != nil {
+		if _, err := f.store.CheckIn(ctx, f.kiosks["NYC"], d, f.nda.SHA256, visited.entry, true, f.now); err != nil {
 			t.Fatal(err)
 		}
 	}

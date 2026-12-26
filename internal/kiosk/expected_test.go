@@ -106,7 +106,7 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 	checkIn := func(n int, expected string) *http.Response {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{
-			"nda": f.nda.ID, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "ada@example.org",
+			"nda": f.nda.SHA256, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "ada@example.org",
 			"host": "Sam Host", "purpose": "A longer demonstration", "us_person": false, "expected": expected,
 		})
 		return f.send("PUT", "/api/visits/"+storetest.VisitID(n), f.token, string(body)).Result()
@@ -201,7 +201,7 @@ func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {
 		t.Errorf("fetching one expected guest: status %d, body %s, want 200, five fields and no email address", w.Code, w.Body)
 	}
 	body, _ := json.Marshal(map[string]any{
-		"nda": f.nda.ID, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "",
+		"nda": f.nda.SHA256, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "",
 		"host": "Sam Host", "purpose": "A demonstration", "us_person": false, "expected": ada.ID,
 	})
 	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, string(body)); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "example.org") {
@@ -220,7 +220,7 @@ func TestExpectedGuestKeepsOwnUSPersonAnswer(t *testing.T) {
 	f := setup(t)
 	for n, guest := range []store.Expected{f.expect("NYC", 0, "Ada Lovelace"), f.expect("NYC", 0, "Grace Hopper", false)} {
 		body, _ := json.Marshal(map[string]any{
-			"nda": f.nda.ID, "name": guest.Name, "company": "", "email": "",
+			"nda": f.nda.SHA256, "name": guest.Name, "company": "", "email": "",
 			"host": "Sam Host", "purpose": "A demonstration", "us_person": true, "expected": guest.ID,
 		})
 		if w := f.send("PUT", "/api/visits/"+storetest.VisitID(n), f.token, string(body)); w.Code != http.StatusCreated {
@@ -249,7 +249,7 @@ func TestExpectedGuestWithHostAnswerSkipsUSPersonQuestion(t *testing.T) {
 	}
 	checkIn := func(n int, name, expected string, answer any) *httptest.ResponseRecorder {
 		t.Helper()
-		fields := map[string]any{"nda": f.nda.ID, "name": name, "company": "", "email": "", "host": "Sam Host", "purpose": "A demonstration", "expected": expected}
+		fields := map[string]any{"nda": f.nda.SHA256, "name": name, "company": "", "email": "", "host": "Sam Host", "purpose": "A demonstration", "expected": expected}
 		if answer != nil {
 			fields["us_person"] = answer
 		}

@@ -90,7 +90,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 - On SIGTERM the server stops accepting connections, drains in-flight requests, checkpoints the WAL and closes the database.
 - Only startup opens the database. It applies a pending restore or reset, then the migrations, removes sampled index keys from `sqlite_stat4`, and serves. The scheduler's first job verifies the hash chain.
 - Settings saved in the database are read through `internal/settings` and take effect on the next request. No setting is required for startup: with none, the staff pages show what is not yet configured.
-- `/healthz` is the only status route: 200 while the process is up and the database accepts a write transaction, 503 otherwise, and no visitor data. Its JSON body holds `status` (`ok`, or `degraded` in every 503 and in a 200 while an alert is raised), `version` (tag and commit), `nda` (the current NDA text's id), `look` (changes with each build and with any page content an Administrator changes), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `tls_failed`, `acme_failed`, `backup_failed`, `disk_low`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`, `syslog_failed`, `syslog_certificate_expiring`, `sharepoint_failed`.
+- `/healthz` is the only status route: 200 while the process is up and the database accepts a write transaction, 503 otherwise, and no visitor data. Its JSON body holds `status` (`ok`, or `degraded` in every 503 and in a 200 while an alert is raised), `version` (tag and commit), `nda` (the SHA-256 of the current NDA text, empty while none is published), `look` (changes with each build and with any page content an Administrator changes), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `tls_failed`, `acme_failed`, `backup_failed`, `disk_low`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`, `syslog_failed`, `syslog_certificate_expiring`, `sharepoint_failed`.
 
 ### Frontend rules (**must**)
 
@@ -148,7 +148,7 @@ Kiosk behavior (**must**):
 
 - **Idle reset.** A screen holding entered data returns to Welcome after 60 seconds without a touch or a scroll; the Agreement screen allows 5 minutes.
 - **Double taps.** A screen takes no tap in its first half second, so the second half of a double tap never presses what has come under the finger, such as I agree after Continue.
-- **Staying current.** The page polls `/healthz`. Idle on Welcome, it reloads when the server's build, appearance or NDA id differs from the page's, and when the page is an hour old. Partway through a check-in, a new NDA text is loaded in place and the guest keeps what they typed; a guest on Agreement is told and reads it to its end again. A new text appears within 30 seconds.
+- **Staying current.** The page polls `/healthz`. Idle on Welcome, it reloads when the server's build, appearance or NDA text differs from the page's, and when the page is an hour old. Partway through a check-in, a new NDA text is loaded in place and the guest keeps what they typed; a guest on Agreement is told and reads it to its end again. A new text appears within 30 seconds.
 - **Suggested names.** Who you are visiting is suggested from a `datalist` in the page, filtered by the browser without script or request: the site's people (members of the directory groups selected for the site, plus its assigned Hosts), by display name only, at most 1,000. The record stores the field's text, selected or typed.
 - **I am expected** lists the site's expected guests for today by first name and last initial, with the search box of the check-out list. A tap fills in that guest's name, company, host and purpose; the guest then answers the US person question and agrees. If the host already answered it, the tap leads directly to the agreement. The tablet learns only that an answer exists, never the answer. Anyone in the lobby can tap a name and see those four fields.
 - **Before the kiosk page.** Until an NDA text is published, `GET /` shows an enrolled tablet a neutral "this kiosk needs attention" page in the installation's theme, which checks again every minute. A device not enrolled gets the enrollment page, which renews the cookie of a browser that still holds a tablet's key ("Kiosk trust").
@@ -160,7 +160,7 @@ Kiosk behavior (**must**):
 
 The kiosk generates the visit id with `crypto.randomUUID()` and sends the visit as `PUT /api/visits/{id}`. The id is the visit's key, so the request is idempotent: a retry finds the visit stored, receives the same body with status 200 (the first received 201), and changes nothing. The response holds only data the request sent, so another visit's id reveals nothing.
 
-The request carries the NDA version the guest was shown. The server rejects a version that is not current, and the kiosk then loads the new text, so no one agrees to a replaced text.
+The request carries the SHA-256 of the NDA text the guest was shown. The server rejects any but the current text's, and the kiosk then loads the new text, so no one agrees to a replaced text.
 
 Tapping I agree is the acceptance. The check-in event records the NDA version, the server's time, the site, the kiosk, and a digest of the visit's details, which commits the record to the name and company exactly as the Agreement screen displayed them. The record view states it in one plain sentence.
 
@@ -231,7 +231,7 @@ Routes open to a tablet and to any client on the network:
 | `GET /static/{version}/{file}` | Any | Embedded assets, immutable |
 | `GET /look/{look}/{file}` | Any | A stylesheet preceded by the theme's rules, immutable under the look's name |
 | `GET /media/{file}` | Any | An uploaded logo or background, named by its content, immutable |
-| `GET /healthz` | Any | Status, build version, NDA id, alerts |
+| `GET /healthz` | Any | Status, build version, digest of the NDA text, alerts |
 | `/admin/login`, `/admin/login/oidc`, `/admin/callback`, `/admin/logout` | Any | Sign-in with a password or through Entra ID, and sign-out |
 
 The staff routes are one table, `routes` in `internal/admin`, and each route names the role it requires: Staff (a Host or an Administrator) or Admin. A Host gets responses only for their assigned sites: a visit or an expected guest at another site returns not found. A test checks the table against a second table of what each role must get, and fails for any route without a decision.

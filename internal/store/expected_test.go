@@ -33,12 +33,12 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 
 	// detail says US person: a guest not asked gets the entry's answer, and
 	// a guest who answered keeps their own.
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, ada.ID, false, t0); err != nil {
 		t.Fatal(err)
 	}
 	own := detail(2, "Cy Young")
 	own.USPerson = false
-	if _, err := f.CheckIn(ctx, f.kiosk, own, f.nda.ID, cy.ID, true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, own, f.nda.SHA256, cy.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	visits, err := f.Visits(ctx, Filter{})
@@ -49,7 +49,7 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 	// Without an answer from a usable entry, a guest not asked is rejected,
 	// and nothing is stored or removed.
 	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry already used by a check-in": ada.ID, "another guest's entry": dee.ID, "no entry": ""} {
-		if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Bob Asked"), f.nda.ID, entry, false, t0); !errors.Is(err, ErrUnanswered) {
+		if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Bob Asked"), f.nda.SHA256, entry, false, t0); !errors.Is(err, ErrUnanswered) {
 			t.Errorf("check-in of a guest who was not asked, with %s: error %v, want ErrUnanswered", why, err)
 		}
 	}
@@ -62,7 +62,7 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 		t.Errorf("visits after the rejected check-ins: %+v, error %v, want 2 visits", visits, err)
 	}
 	// A retry is still a retry after its entry is removed.
-	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil || !again {
+	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, ada.ID, false, t0); err != nil || !again {
 		t.Errorf("retry of a stored check-in whose entry was removed: repeat %v, error %v, want true and no error", again, err)
 	}
 	if report := f.verify(t, nil); !report.OK() {
@@ -99,7 +99,7 @@ func TestCheckInUsesExpectedGuestEmail(t *testing.T) {
 		entry  string
 	}{{detail(1, "Ada Lovelace"), ada.ID}, {own, cy.ID}, {detail(3, "Di Lane"), ada.ID}, {detail(4, "Ed Moses"), ""},
 		{detail(5, "Flo Other"), bea.ID}, {detail(6, "Gil Away"), away.ID}} {
-		if _, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.ID, in.entry, true, t0); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.SHA256, in.entry, true, t0); err != nil {
 			t.Fatalf("check-in of %s: %v", in.detail.Name, err)
 		}
 	}
@@ -159,7 +159,7 @@ func TestCheckInUsesOnlyTheEntryItNamesAmongNamesakes(t *testing.T) {
 		{detail(3, "Ada Lovelace"), pats.ID, false, ErrUnanswered},
 		{detail(3, "Ada Lovelace"), pats.ID, true, nil},
 	} {
-		if repeat, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.ID, in.entry, in.answered, t0); !errors.Is(err, in.want) || repeat {
+		if repeat, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.SHA256, in.entry, in.answered, t0); !errors.Is(err, in.want) || repeat {
 			t.Fatalf("check-in %s that names the entry %q, answered %v: repeat %v, error %v, want false and %v", in.detail.VisitID, in.entry, in.answered, repeat, err, in.want)
 		}
 	}
@@ -233,7 +233,7 @@ func TestExpectedGuests(t *testing.T) {
 	}
 
 	// A check-in that names an expected guest removes that entry.
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, ada.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ExpectedGuest(ctx, ada.ID); !errors.Is(err, ErrNotFound) {
@@ -241,13 +241,13 @@ func TestExpectedGuests(t *testing.T) {
 	}
 	// No entry is removed by a check-in at another site, a rejected
 	// check-in, or a retry.
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Mallory"), f.nda.ID, other.ID, true, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Mallory"), f.nda.SHA256, other.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Aaron Zed"), f.nda.ID+1, zed.ID, true, t0); !errors.Is(err, ErrStaleNDA) {
-		t.Fatalf("check-in that names an NDA version other than the current one: error %v, want ErrStaleNDA", err)
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Aaron Zed"), "another text's digest", zed.ID, true, t0); !errors.Is(err, ErrStaleNDA) {
+		t.Fatalf("check-in that names an NDA text other than the current one: error %v, want ErrStaleNDA", err)
 	}
-	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, zed.ID, true, t0); err != nil || !again {
+	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, zed.ID, true, t0); err != nil || !again {
 		t.Fatalf("retry of a stored check-in that names another entry: repeat %+v, error %v, want true and no error", again, err)
 	}
 	if got := names(f.ExpectedGuests(ctx, nil)); got != "Yes Terday; aaron Zed; Other Site; Tom Morrow; " {

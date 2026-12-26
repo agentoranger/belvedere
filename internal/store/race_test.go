@@ -27,7 +27,7 @@ func TestSameCheckInAtOnceIsStoredOnce(t *testing.T) {
 	calls := make([]func() error, requests)
 	for i := range calls {
 		calls[i] = func() error {
-			repeat, err := f.CheckIn(t.Context(), f.kiosk, detail(1, fmt.Sprintf("Guest %d", i)), f.nda.ID, "", true, t0)
+			repeat, err := f.CheckIn(t.Context(), f.kiosk, detail(1, fmt.Sprintf("Guest %d", i)), f.nda.SHA256, "", true, t0)
 			first[i] = err == nil && !repeat
 			return err
 		}
@@ -173,7 +173,7 @@ func TestCheckInHoldsWhatItDecidesOnUntilItIsStored(t *testing.T) {
 		record string // the types of all events, in order
 	}{
 		"a new agreement is published": {
-			"SELECT MAX(id) FROM nda_version",
+			"SELECT id, body_sha256 FROM nda_version",
 			func(ctx context.Context, f fixture, _ string) error {
 				_, err := f.PublishNDA(ctx, "A newer text.", "admin@example.com", t0)
 				return err
@@ -183,7 +183,7 @@ func TestCheckInHoldsWhatItDecidesOnUntilItIsStored(t *testing.T) {
 		"a second check-in names the same entry": {
 			"FROM expected_guest WHERE id = ? AND site = ? AND name = ?",
 			func(ctx context.Context, f fixture, entry string) error {
-				_, err := f.CheckIn(ctx, f.kiosk, detail(2, "Ada Lovelace"), f.nda.ID, entry, false, t0)
+				_, err := f.CheckIn(ctx, f.kiosk, detail(2, "Ada Lovelace"), f.nda.SHA256, entry, false, t0)
 				return err
 			},
 			ErrUnanswered, "[publish check_in]",
@@ -208,7 +208,7 @@ func TestCheckInHoldsWhatItDecidesOnUntilItIsStored(t *testing.T) {
 					runtime.Gosched()
 				}
 			})
-			if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, entry.ID, false, t0); err != nil || repeat {
+			if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.SHA256, entry.ID, false, t0); err != nil || repeat {
 				t.Fatalf("the check-in: repeat %v, error %v, want it stored as a first request", repeat, err)
 			}
 			if answer == nil {

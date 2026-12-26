@@ -254,7 +254,7 @@ func TestHealth(t *testing.T) {
 		Version:  "v1.2.3 (abc1234)",
 		Alerts:   alerts,
 		Writable: func(context.Context) error { return broken },
-		NDA:      func(context.Context) (int64, error) { return 3, unread },
+		NDA:      func(context.Context) (string, error) { return "the text's digest", unread },
 		Look:     func() string { return "0123456789abcdef" },
 	}
 	get := func() (int, Status) {
@@ -271,8 +271,8 @@ func TestHealth(t *testing.T) {
 	}
 
 	code, s := get()
-	if code != 200 || s.Status != "ok" || s.Version != h.Version || s.NDA != 3 || s.Look != "0123456789abcdef" || s.Alerts == nil || len(s.Alerts) != 0 {
-		t.Errorf("healthy service: status %d, body %+v, want 200 with the status ok, the version, NDA 3, the look's name and an empty alerts list", code, s)
+	if code != 200 || s.Status != "ok" || s.Version != h.Version || s.NDA != "the text's digest" || s.Look != "0123456789abcdef" || s.Alerts == nil || len(s.Alerts) != 0 {
+		t.Errorf("healthy service: status %d, body %+v, want 200 with the status ok, the version, the NDA's digest, the look's name and an empty alerts list", code, s)
 	}
 
 	alerts.Set(UpdateFailed, true)
@@ -303,7 +303,7 @@ func TestFailedHealthCheckIsLoggedWithItsCause(t *testing.T) {
 	mux.Handle(HealthPattern, Health{
 		Alerts:   &Alerts{},
 		Writable: func(context.Context) error { return errors.New("disk full") },
-		NDA:      func(context.Context) (int64, error) { return 3, nil },
+		NDA:      func(context.Context) (string, error) { return "", nil },
 		Look:     func() string { return "0123456789abcdef" },
 	})
 	w := httptest.NewRecorder()

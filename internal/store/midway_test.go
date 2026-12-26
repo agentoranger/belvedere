@@ -168,7 +168,7 @@ func TestCheckInThatFailsMidwayLeavesNothing(t *testing.T) {
 	t.Parallel()
 	guest := detail(1, "Ada Lovelace")
 	checkIn := func(ctx context.Context, f fixture, entry string) error {
-		repeat, err := f.CheckIn(ctx, f.kiosk, guest, f.nda.ID, entry, true, t0)
+		repeat, err := f.CheckIn(ctx, f.kiosk, guest, f.nda.SHA256, entry, true, t0)
 		if err == nil && repeat {
 			return errors.New("the check-in was taken for a repeat")
 		}

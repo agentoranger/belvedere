@@ -37,7 +37,7 @@ type Store interface {
 	KioskByKey(ctx context.Context, key []byte) (store.Kiosk, error)
 	Reenroll(ctx context.Context, id int64) (string, error)
 	CurrentNDA(ctx context.Context) (store.NDA, error)
-	CheckIn(ctx context.Context, k store.Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error)
+	CheckIn(ctx context.Context, k store.Kiosk, d visit.Detail, shown, expected string, answered bool, now time.Time) (repeat bool, err error)
 	OpenVisits(ctx context.Context, site string, since time.Time) ([]store.OpenVisit, error)
 	CheckOut(ctx context.Context, k store.Kiosk, id string, since, now time.Time) error
 	UndoCheckOut(ctx context.Context, k store.Kiosk, id string, now time.Time) error
@@ -264,10 +264,12 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// checkInRequest is the body of a check-in. NDA is the version the Agreement
-// screen showed; Expected the expected guest's id, if the form came from one.
+// checkInRequest is the body of a check-in. NDA is the SHA-256 of the text
+// the Agreement screen showed; Expected the expected guest's id, if the form
+// came from one. A page that an earlier release served sends a number as NDA.
+// No text has that digest, so the answer makes the page load itself again.
 type checkInRequest struct {
-	NDA      int64  `json:"nda"`
+	NDA      any    `json:"nda"`
 	Name     string `json:"name"`
 	Company  string `json:"company"`
 	Email    string `json:"email"`
@@ -331,7 +333,8 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	}
 	detail.VisitID = id
 
-	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, body.NDA, body.Expected, answered, now)
+	shown, _ := body.NDA.(string)
+	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, shown, body.Expected, answered, now)
 	switch {
 	case errors.Is(err, store.ErrUnanswered):
 		// The entry has no answer or is gone: the kiosk asks the guest.

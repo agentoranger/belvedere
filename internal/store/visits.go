@@ -20,7 +20,7 @@ import (
 var (
 	// ErrNotFound: a lookup by key found no row, or no valid one.
 	ErrNotFound = errors.New("not found")
-	// ErrStaleNDA: a check-in names an NDA version that is not current.
+	// ErrStaleNDA: a check-in names an NDA text that is not the current one.
 	ErrStaleNDA = errors.New("the NDA text was replaced")
 	// ErrUnanswered: a guest was not asked the US person question and no
 	// expected guest entry answers it.
@@ -49,16 +49,20 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 // CheckIn stores a visit under the kiosk-chosen id, the visit's key: a
 // retry after a dropped connection returns repeat and writes nothing.
 //
-// ndaVersion, the text the guest was shown, must be current. expected is
-// the entry the form came from, or empty; it is deleted with the check-in.
-// If its Host picked the person the guest names, that person is kept beside
-// the visit, outside the record, for the arrival notification.
+// shown is the SHA-256 of the text the guest was shown, which must be the
+// current one. Its version number would not do: after a restore, the next
+// text published takes the number of one that the restore took away.
+//
+// expected is the entry the form came from, or empty; it is deleted with
+// the check-in. If its Host picked the person the guest names, that person
+// is kept beside the visit, outside the record, for the arrival
+// notification.
 //
 // answered means the detail holds the guest's US person answer; otherwise
 // the entry's answer is used, or ErrUnanswered stores nothing. A missing
 // email also comes from the entry. Both only if the entry's name matches
 // the form: a retyped name is a different guest who tapped the wrong line.
-func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error) {
+func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, shown, expected string, answered bool, now time.Time) (repeat bool, err error) {
 	err = s.compiledTx(ctx, func(tx *compiled) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event
 			WHERE visit_id = ? AND type = 'check_in')`, d.VisitID).Scan(&repeat)
@@ -66,12 +70,14 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 			return err
 		}
 
-		var current sql.NullInt64
-		if err := tx.QueryRowContext(ctx, "SELECT MAX(id) FROM nda_version").Scan(&current); err != nil {
-			return err
-		}
-		if !current.Valid || current.Int64 != ndaVersion {
+		var version int64
+		var current string
+		err = tx.QueryRowContext(ctx, "SELECT id, body_sha256 FROM nda_version ORDER BY id DESC LIMIT 1").Scan(&version, &current)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && current != shown {
 			return ErrStaleNDA
+		}
+		if err != nil {
+			return err
 		}
 		var picked Person
 		var enteredBy string
@@ -110,7 +116,7 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 			Site:         k.Site,
 			KioskID:      k.ID,
 			At:           now,
-			NDAVersion:   ndaVersion,
+			NDAVersion:   version,
 			DetailDigest: visit.DetailDigest(d),
 		})
 		if err != nil {

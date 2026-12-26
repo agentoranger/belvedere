@@ -89,7 +89,7 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		case i%13 == 0:
 			d.Host = "Jo Doe"
 		}
-		if _, err := f.CheckIn(ctx, kiosks[busy[i%4]], d, f.nda.ID, "", true, t0.Add(time.Duration(i*7%10)*hour)); err != nil {
+		if _, err := f.CheckIn(ctx, kiosks[busy[i%4]], d, f.nda.SHA256, "", true, t0.Add(time.Duration(i*7%10)*hour)); err != nil {
 			t.Fatal(err)
 		}
 	}

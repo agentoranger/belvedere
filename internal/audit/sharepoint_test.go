@@ -154,7 +154,7 @@ func (f *fixture) open() *Service {
 func (f *fixture) checkIn(n int, name string) {
 	f.t.Helper()
 	d := visit.Detail{VisitID: storetest.VisitID(n), Name: name, Company: "Acme", Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: n%2 == 1}
-	if _, err := f.store.CheckIn(f.t.Context(), f.kiosk, d, f.nda.ID, "", true, f.now); err != nil {
+	if _, err := f.store.CheckIn(f.t.Context(), f.kiosk, d, f.nda.SHA256, "", true, f.now); err != nil {
 		f.t.Fatal(err)
 	}
 }

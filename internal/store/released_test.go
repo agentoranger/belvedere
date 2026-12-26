@@ -259,7 +259,7 @@ func TestDatabaseOfEveryReleaseIsUpdatedAndRestored(t *testing.T) {
 				}
 				lobby, err := s.KioskByToken(ctx, "token of the tablet in the lobby")
 				if err == nil {
-					_, arrived := s.CheckIn(ctx, lobby, detail(6, "Katherine Johnson"), 2, "GUESTEXPECTEDATNEWYORKA234", true, t0)
+					_, arrived := s.CheckIn(ctx, lobby, detail(6, "Katherine Johnson"), "16442158152962bed5b360e3e4bb2a159db361d86844bc38e0720f9585de8da2", "GUESTEXPECTEDATNEWYORKA234", true, t0)
 					err = errors.Join(arrived, s.CheckOut(ctx, lobby, storetest.VisitID(4), midnight, t0))
 				}
 				if err != nil {

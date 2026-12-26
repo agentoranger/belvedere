@@ -36,7 +36,7 @@ func recorded(b *testing.B) fixture {
 	const record = 5000
 	for i := range record {
 		d := visit.Detail{VisitID: storetest.VisitID(i), Name: fmt.Sprintf("Guest Number%d", i), Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
-		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, t0.Add(-time.Duration(record-i)*72*time.Minute)); err != nil {
+		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, t0.Add(-time.Duration(record-i)*72*time.Minute)); err != nil {
 			b.Fatal(err)
 		}
 	}

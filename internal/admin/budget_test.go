@@ -39,7 +39,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 	for i := range record {
 		at := f.now.Add(-time.Duration(record-i) * 72 * time.Minute)
 		d := visit.Detail{VisitID: storetest.VisitID(i), Name: fmt.Sprintf("Guest Number%d", i), Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
-		if _, err := f.store.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+		if _, err := f.store.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
 			t.Fatal(err)
 		}
 	}

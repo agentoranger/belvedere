@@ -172,7 +172,7 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 		t.Helper()
 		for i := from; i <= to; i++ {
 			d := visit.Detail{VisitID: storetest.VisitID(i), Name: "Guest " + strconv.Itoa(i), Host: "Sam Host", Purpose: "Meeting"}
-			if _, err := f.store.CheckIn(t.Context(), f.kiosk, d, f.nda.ID, "", true, start.Add(time.Duration(i)*time.Second)); err != nil {
+			if _, err := f.store.CheckIn(t.Context(), f.kiosk, d, f.nda.SHA256, "", true, start.Add(time.Duration(i)*time.Second)); err != nil {
 				t.Fatal(err)
 			}
 		}

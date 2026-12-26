@@ -2,7 +2,7 @@
 // no request to the server, and a check-in is a single request at the end.
 // Nothing a guest types is stored anywhere except in the form.
 
-const page = document.body.dataset; // the version and NDA id of what the page shows
+const page = document.body.dataset; // the version and the NDA's digest of what the page shows
 const screens = new Map([...document.querySelectorAll('main > section')].map((s) => [s.id, s]));
 const $ = (selector) => document.querySelector(selector);
 const form = $('#about form');
@@ -152,7 +152,7 @@ async function renewAgreement() {
   if (fresh.body.dataset.nda === page.nda) return true;
   $('#nda').replaceChildren(...text.childNodes);
   page.nda = fresh.body.dataset.nda;
-  if (visit) visit.fields.nda = Number(page.nda);
+  if (visit) visit.fields.nda = page.nda;
   if (current === 'agreement') {
     watchEndOfText();
     say('The agreement has been updated. Please read it again.');
@@ -185,7 +185,7 @@ function proceed() {
   const data = new FormData(form);
   const text = (key) => data.get(key).trim();
   const fields = {
-    nda: Number(page.nda),
+    nda: page.nda,
     name: text('name'),
     company: text('company'),
     email: text('email'),
@@ -387,7 +387,7 @@ setInterval(async () => {
   if (!ok || !data?.version) return;
   // Another build, or another look: its colors, or the name on Welcome.
   const build = data.version !== page.version || data.look !== page.look;
-  const text = String(data.nda) !== page.nda;
+  const text = data.nda !== page.nda;
   if (current === 'welcome') {
     if (build || text || Math.abs(Date.now() - loaded) > STALE) location.reload();
   } else if (text && data.version === page.version) {

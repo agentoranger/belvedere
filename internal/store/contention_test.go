@@ -197,7 +197,7 @@ func (tb *simTablet) request(ctx context.Context, i int) error {
 	id := newVisitID(tb.base + i/2)
 	if i%2 == 0 {
 		d := visit.Detail{VisitID: id, Name: fmt.Sprintf("Contended Guest%d", tb.base+i/2), Company: "Acme Corp", Host: "Host Number1", Purpose: "Meeting"}
-		repeat, err := tb.f.CheckIn(ctx, tb.k, d, tb.f.nda.ID, "", true, now)
+		repeat, err := tb.f.CheckIn(ctx, tb.k, d, tb.f.nda.SHA256, "", true, now)
 		if err == nil && repeat {
 			err = fmt.Errorf("the check-in of %s was taken for a repeat", id)
 		}
@@ -261,17 +261,17 @@ func staffClients(f scaledStore, n, rounds int, every time.Duration) []client {
 	return clients
 }
 
-// healthClients returns n tablets' polls of the health route: the NDA id,
-// then a rolled-back write transaction. Spread, the polls are spaced evenly
+// healthClients returns n tablets' polls of the health route: the NDA's
+// digest, then a rolled-back write transaction. Spread, the polls are evenly
 // over the interval (pages loaded at different moments); otherwise all poll
 // at once (pages loaded together).
 func healthClients(f scaledStore, n, rounds int, every time.Duration, spread bool) []client {
 	var clients []client
 	for i := range n {
 		c := client{name: "a health check", rounds: rounds, every: every, run: func(ctx context.Context, _ int) error {
-			id, err := f.CurrentNDAID(ctx)
-			if err == nil && id != f.nda.ID {
-				err = fmt.Errorf("the health check read NDA %d, want %d", id, f.nda.ID)
+			digest, err := f.CurrentNDADigest(ctx)
+			if err == nil && digest != f.nda.SHA256 {
+				err = fmt.Errorf("the health check read the NDA digest %q, want %q", digest, f.nda.SHA256)
 			}
 			if err == nil {
 				err = f.Writable(ctx)

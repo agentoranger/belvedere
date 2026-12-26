@@ -120,7 +120,7 @@ func TestAKeptStatementSurvivesATransactionThatFails(t *testing.T) {
 	f := fit(t, s)
 	f.checkIn(t, 1, "First Guest", t0)
 	faults.Fail("INSERT INTO event", 0, errBroken)
-	if _, err := f.CheckIn(t.Context(), f.kiosk, detail(2, "Second Guest"), f.nda.ID, "", true, t0); err == nil {
+	if _, err := f.CheckIn(t.Context(), f.kiosk, detail(2, "Second Guest"), f.nda.SHA256, "", true, t0); err == nil {
 		t.Fatal("a check-in whose event cannot be written: no error")
 	}
 	f.checkIn(t, 3, "Third Guest", t0)
