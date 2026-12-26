@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -799,6 +800,9 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 	silent := func(_ http.ResponseWriter, r *http.Request) {
 		taken <- struct{}{}
 		<-r.Context().Done()
+		// Returning would answer 200, which a caller that is just giving up
+		// may still take.
+		panic(http.ErrAbortHandler)
 	}
 	brokenOff := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 	status := func(code int) http.HandlerFunc {
@@ -870,14 +874,23 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 			}
 			now.Store(int32(i))
 			ctx, giveUp := context.WithCancel(t.Context())
+			// The server can have the whole message before the service's own
+			// hook, which runs before this one, has noted that it went out.
+			// The channel has room for every request of the call, also one
+			// that nobody waits for.
+			written := make(chan struct{}, 4)
+			traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				WroteRequest: func(httptrace.WroteRequestInfo) { written <- struct{}{} },
+			})
 			go func() {
 				select {
 				case <-taken:
+					<-written
 				case <-ctx.Done():
 				}
 				giveUp()
 			}()
-			err := f.service.SendMail(ctx, mailbox, message)
+			err := f.service.SendMail(traced, mailbox, message)
 			giveUp()
 			if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed != tt.unconfirmed || !errors.Is(err, ErrUnavailable) {
 				t.Errorf("%s: a message that %s: error %v, unconfirmed %v; want ErrUnavailable, unconfirmed %v", protocol, tt.name, err, unconfirmed, tt.unconfirmed)

@@ -1295,6 +1295,8 @@ func TestGraphRefusalOfOneMessageDoesNotBlockTheNext(t *testing.T) {
 				tenant.ServeHTTP(w, r)
 				return
 			}
+			// Read first, as in the stand-in's sendMail.
+			_, _ = io.Copy(io.Discard, r.Body)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(int(status.Load()))
 			_, _ = io.WriteString(w, `{"error":{"code":"Some_Code","message":"Some words."}}`)

@@ -259,9 +259,12 @@ func (p *Provider) unwell(w http.ResponseWriter, r *http.Request, out bool, code
 	switch {
 	case p.Stalled.Load():
 		// The server notices a caller that gave up only once the request's
-		// body has been read, so the body is read before the wait.
+		// body has been read, so the body is read before the wait. A handler
+		// that returned would answer 200, which a caller that is just giving
+		// up may still take.
 		_, _ = io.Copy(io.Discard, r.Body)
 		<-r.Context().Done()
+		panic(http.ErrAbortHandler)
 	case out:
 		if p.RetryAfter != "" {
 			w.Header().Set("Retry-After", p.RetryAfter)
@@ -394,6 +397,9 @@ func (p *Provider) Mail() []Sent {
 // if it has the Graph permission Mail.Send.
 func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
 	p.count("mail")
+	// Read before any refusal: a message's connection is closed after the
+	// answer, and a caller still writing to it would not see the answer.
+	body, unread := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
 	if !p.allowed(w, r) {
 		return
 	}
@@ -411,8 +417,7 @@ func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
 		refuseGraph(w, http.StatusBadRequest, "BadRequest", "A message in MIME format is sent as text/plain.")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
-	if err != nil {
+	if unread != nil {
 		refuseGraph(w, http.StatusRequestEntityTooLarge, "ErrorMessageSizeExceeded", "The message exceeds the maximum supported size.")
 		return
 	}

@@ -27,13 +27,15 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 	const test = "/admin/notifications/teams"
 
+	// Teams rejected somebody, whom the page counts only while Teams is on.
+	f.missed = 1
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<h2>Test Teams Notification</h2>", `<p class="note">Teams notifications are disabled or not configured.</p>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Notifications page does not contain %q", want)
 		}
 	}
-	if strings.Contains(page, test) || strings.Contains(page, "Teams rejected") || strings.Contains(page, "app registration is not configured") {
+	if strings.Contains(page, test) || strings.Contains(page, "Rejected by Teams") || strings.Contains(page, "app registration is not configured") {
 		t.Errorf("while Teams notifications are disabled, the Notifications page offers the test notification or shows a Teams warning: %s", page)
 	}
 	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: Teams notifications are disabled or not configured. Enable them and save.`) {
@@ -61,7 +63,6 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// delivery alert.
 	f.provider.Installed = map[string]bool{me.UPN: true}
 	f.alerts.Set(web.TeamsFailed, true)
-	f.missed = 1
 	code, body = post(test, session, nil)
 	if f.reached != me.ID || strings.Contains(body, "Rejected by Teams") {
 		t.Errorf("after Teams accepted a test notification: accepted for %q, page %s; want it noted for the user's object ID, and the page without the user among the rejected", f.reached, body)
@@ -121,7 +122,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 
 	// Without the box, Teams is off and the count is gone.
-	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Teams rejected") || strings.Contains(body, test) {
+	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Rejected by Teams") || strings.Contains(body, test) {
 		t.Errorf("disabling Teams: status %d, body %s; want 200, Teams off, no rejection count and no test form", code, body)
 	}
 
