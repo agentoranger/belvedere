@@ -165,7 +165,7 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 	nightly := Defaults().Updates
 	weekend := Updates{Automatic: true, Hour: 23, Days: []string{"sat", "sun"}}
 	off := Updates{Hour: 2, Days: []string{"mon"}}
-	afternoon := nightly
+	afternoon, weekly := nightly, Updates{Automatic: true, Hour: 23, Days: []string{"thu"}}
 	afternoon.Hour = 14
 	tests := []struct {
 		name    string
@@ -181,6 +181,7 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 		{"nightly schedule, later that day, after a missed start", nightly, at(10, 15, 0), "2026-12-09", true, "2026-12-10 15:01"},
 		{"nightly schedule turned on later that day", nightly, at(10, 10, 30), "", true, "2026-12-10 10:31"},
 		{"start time moved later on a day already started", afternoon, at(10, 10, 0), "2026-12-10", false, "2026-12-11 14:00"},
+		{"start time moved later on the only day, already started", weekly, at(10, 10, 0), "2026-12-10", false, "2026-12-17 23:00"},
 		{"weekend schedule, on a weekday", weekend, at(10, 23, 30), "", false, "2026-12-12 23:00"},
 		{"weekend schedule, Saturday at the start time", weekend, at(12, 23, 0), "2026-12-06", true, "2026-12-12 23:01"},
 		{"weekend schedule, Sunday before the start time", weekend, at(13, 9, 0), "2026-12-12", false, "2026-12-13 23:00"},
@@ -210,6 +211,45 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 		_, err := Updates{Automatic: true, Hour: hour, Days: []string{"mon"}}.Clean()
 		if (err == nil) != want || err != nil && !strings.Contains(problem(err), "Invalid start time") {
 			t.Errorf("Updates.Clean with the hour %d: error %v; want no error for an hour from 0 to 23, and the problem \"Invalid start time\" for any other", hour, err)
+		}
+	}
+}
+
+// Where the clocks go forward at the start time, that night has no such hour,
+// and the run starts with the hour after it. The page names that start, also in
+// the last hour before it.
+func TestUpdateScheduleOnANightThatSkipsTheStartTime(t *testing.T) {
+	t.Parallel()
+	const minute = "2006-01-02 15:04"
+	for _, tt := range []struct {
+		zone, days string
+		hour       int
+		now, next  string
+	}{
+		{"America/New_York", "mon tue wed thu fri sat sun", 2, "2027-03-13 12:00", "2027-03-14 03:00"},
+		{"America/New_York", "mon tue wed thu fri sat sun", 2, "2027-03-14 01:30", "2027-03-14 03:00"},
+		{"America/New_York", "mon tue wed thu fri sat sun", 2, "2027-03-14 12:00", "2027-03-15 02:00"},
+		// The day begins at 1:00, and is the only one of the schedule.
+		{"America/Santiago", "sun", 0, "2027-09-04 12:00", "2027-09-05 01:00"},
+		// The clocks go forward by half an hour.
+		{"Australia/Lord_Howe", "sun", 2, "2027-10-02 12:00", "2027-10-03 02:30"},
+		// The hour is the last of the only day, which ends without it.
+		{"America/Nuuk", "sat", 23, "2027-03-21 12:00", "2027-04-03 23:00"},
+		// The clocks stay, but the hours begin a quarter after those of UTC.
+		{"Asia/Kathmandu", "sun", 2, "2027-03-13 12:00", "2027-03-14 02:00"},
+	} {
+		zone, err := time.LoadLocation(tt.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := time.ParseInLocation(minute, tt.now, zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates := Updates{Automatic: true, Hour: tt.hour, Days: strings.Fields(tt.days)}
+		// Started today, if its hour has passed.
+		if next, ok := updates.Next(now, updates.Unstarted(now)); !ok || next.Format(minute) != tt.next || !updates.Due(next, "") {
+			t.Errorf("%s at %s, a schedule for %d:00 on %s: Next returned %s, ok %v; want %s, at which a run is due", tt.zone, tt.now, tt.hour, tt.days, next.Format(minute), ok, tt.next)
 		}
 	}
 }

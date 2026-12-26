@@ -356,20 +356,15 @@ func (u Updates) Unstarted(now time.Time) string {
 	return ""
 }
 
-// Next returns when the schedule next starts a run, by the rule of Due and
-// with the same started: the next minute if one is due now, since the root
-// job takes it up then. It returns false if the schedule never starts one.
+// Next returns when the schedule next starts a run, with the same started: the
+// next minute if one is due, since the root job takes it up then. It returns
+// false if none starts within 15 days: the only day of a schedule may have had
+// its run, or lack the hour, and the next is a week later. It asks Due for each
+// quarter of an hour, at which the hours of every time zone begin, because a
+// night that sets the clocks forward may skip the start time.
 func (u Updates) Next(now time.Time, started string) (time.Time, bool) {
-	if u.Due(now, started) {
-		return now.Truncate(time.Minute).Add(time.Minute), true
-	}
-	if !u.Automatic {
-		return time.Time{}, false
-	}
-	for ahead := range 8 {
-		day := now.AddDate(0, 0, ahead)
-		at := time.Date(day.Year(), day.Month(), day.Day(), u.Hour, 0, 0, 0, now.Location())
-		if at.After(now) && slices.Contains(u.Days, dayOf(at)) && at.Format(time.DateOnly) != started {
+	for at := now.Truncate(time.Minute).Add(time.Minute); at.Sub(now) <= 15*24*time.Hour; at = at.Truncate(15 * time.Minute).Add(15 * time.Minute) {
+		if u.Due(at, started) {
 			return at, true
 		}
 	}
