@@ -75,8 +75,13 @@ func TestSites(t *testing.T) {
 		{url.Values{"code": {"NYC"}, "name": {strings.Repeat("n", 61)}, "zone": {"America/New_York"}}, "Site name must be at most 60 characters."},
 	} {
 		code, body := post("/admin/sites", test.form)
-		if code != http.StatusBadRequest || !strings.Contains(body, test.want) || !strings.Contains(body, `name="code" value="`+test.form.Get("code")+`"`) {
-			t.Errorf("adding a site with the invalid form %v: status %d; want 400, the validation message and the form with the entered code", test.form, code)
+		if code != http.StatusBadRequest || !strings.Contains(body, test.want) {
+			t.Errorf("saving a site with the invalid form %v: status %d; want 400 and the validation message", test.form, code)
+		}
+		for field, values := range test.form {
+			if field != "add" && !strings.Contains(body, `name="`+field+`" value="`+values[0]+`"`) {
+				t.Errorf("saving a site with the invalid form %v: the page does not hold its %s as it was sent", test.form, field)
+			}
 		}
 	}
 	if n := len(f.settings.Get().Sites); n != 3 {

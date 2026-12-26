@@ -60,8 +60,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Error("the look name did not change with the welcome message, so a tablet would not reload its page")
 	}
 	if w := f.request("POST", "/admin/appearance/welcome", session, url.Values{"welcome": {strings.Repeat("a", 201)}}); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), "at most 200 characters") {
-		t.Errorf("saving a welcome message of 201 characters: status %d; want 400 and \"at most 200 characters\"", w.Code)
+		!strings.Contains(w.Body.String(), "at most 200 characters") || !strings.Contains(w.Body.String(), `name="welcome" value="`+strings.Repeat("a", 201)+`"`) {
+		t.Errorf("saving a welcome message of 201 characters: status %d; want 400, \"at most 200 characters\" and the message in the form as it was sent", w.Code)
 	}
 	w = f.request("POST", "/admin/appearance/welcome", session, url.Values{"welcome": {" "}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully removed the welcome message.") || f.settings.Get().Welcome != "" {

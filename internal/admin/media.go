@@ -69,7 +69,14 @@ func (h *Handler) refuseUpload(w http.ResponseWriter, r *http.Request, user stor
 }
 
 func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store.User) {
-	err := h.settings.SaveWelcome(r.Context(), r.PostFormValue("welcome"))
+	welcome := r.PostFormValue("welcome")
+	err := h.settings.SaveWelcome(r.Context(), welcome)
+	if problem, refused := problemOf(err); refused {
+		page := h.appearanceData(h.settings.Get().Theme)
+		page.Welcome = welcome
+		h.reject(w, r, user, page, problem)
+		return
+	}
 	done := "Successfully saved the welcome message. Kiosks update within one minute."
 	if err == nil && h.settings.Get().Welcome == "" {
 		done = "Successfully removed the welcome message. Kiosks update within one minute."

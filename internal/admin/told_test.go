@@ -33,8 +33,9 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		t.Errorf("saving a front desk email address for NYC: status %d, site %+v, body %s; want 200, the trimmed address stored and shown, and an empty front desk field with its placeholder", code, now, body)
 	}
 	site.Set("desk", "the front desk")
-	if code, body := post("/admin/sites", session, site); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Front desk email must be a single email address`) {
-		t.Errorf("saving an invalid front desk email address: status %d, body %s; want 400 and the alert \"Front desk email must be a single email address\"", code, body)
+	if code, body := post("/admin/sites", session, site); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Front desk email must be a single email address`) ||
+		!strings.Contains(body, `name="desk" value="the front desk" maxlength="254" placeholder="None" spellcheck="false" autocomplete="off" form="site-NYC"`) {
+		t.Errorf("saving an invalid front desk email address: status %d, body %s; want 400, the alert \"Front desk email must be a single email address\" and the row as it was sent", code, body)
 	}
 	added := url.Values{"add": {"1"}, "code": {"LAX"}, "zone": {"America/Gotham"}, "desk": {"lax@example.com"}}
 	if code, body := post("/admin/sites", session, added); code != http.StatusBadRequest || !strings.Contains(body, `name="desk" value="lax@example.com"`) {

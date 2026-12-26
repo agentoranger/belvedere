@@ -88,6 +88,12 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
 			if adding {
 				p.Code, p.Name, p.Zone, p.Desk = code, name, zone, desk
+				return
+			}
+			for i := range p.Rows {
+				if row := &p.Rows[i]; row.Code == code {
+					row.Name, row.ZoneName, row.Desk = name, zone, desk
+				}
 			}
 		})
 		return
