@@ -175,8 +175,8 @@ func (k kept) restore(copied []byte) error {
 }
 
 // inForce returns the choices in force, in the FIPS mode that the web server
-// starts in: the one that the options file of its service states. Root can
-// state it there too, and that ends the mode where nothing else can.
+// starts in: the one that the options file of its service states. The saved
+// state may be lost, or name a mode that ended without a web server.
 func (st *state) inForce(p Paths) system.Web {
 	choices := system.Defaults().Web
 	if st.Active != nil {
@@ -190,17 +190,6 @@ func (st *state) inForce(p Paths) system.Web {
 		return choices
 	}
 	return choices.RequireFIPS()
-}
-
-// requiresFIPS reports whether the choices kept last require FIPS mode. The
-// options file states the mode and the state holds the choices: either is
-// enough, so that losing one does not end the mode. Only `caddy_fips=off` in
-// that file does.
-func (st *state) requiresFIPS(p Paths) bool {
-	if j := readJournal(p); j != nil {
-		return j.Active != nil && j.Active.FIPS == system.FIPSRequired
-	}
-	return st.inForce(p).FIPS == system.FIPSRequired
 }
 
 // repair makes whole again what the web server starts from: the generated

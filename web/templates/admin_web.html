@@ -40,8 +40,6 @@ in force follow it until then. */ -}}
   <details>
     <summary>Recovery instructions</summary>
     <p class="note">As root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
-    {{with .InForce}}{{if .FIPS}}<p class="note">FIPS 140-3 mode stays on.</p>
-    <p class="note">To end it, set <code>caddy_fips=off</code> in <code>/etc/conf.d/caddy</code> next.</p>{{end}}{{end}}
   </details>
   </section>
 

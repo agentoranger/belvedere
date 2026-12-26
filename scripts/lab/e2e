@@ -604,7 +604,7 @@ story_caddy() {
   in_kiosk "$update --scheduled 0" || fail 'an update run with nothing to install failed after the release of Caddy'
   [ "$(programs)" = "$before" ] || fail 'an update run with nothing to install built or restarted a program'
 
-  step 'the server restarts, FIPS mode is still in force, and it is turned off'
+  step 'the server restarts with FIPS mode in force, which ends with the settings file and on the page'
   # The restart begins a new count (looked_at).
   in_kiosk 'grep -qx "oom_kill 0" /sys/fs/cgroup/memory.events' || fail 'the kernel ended a process for lack of memory'
   in_kiosk 'touch /run/before && reboot' || true
@@ -619,6 +619,11 @@ story_caddy() {
   # The root job, which applies the change, starts with a full minute.
   kiosk_until 70 "pgrep -x -f '/usr/local/bin/visitor system watch' >/dev/null" ||
     fail 'the root job did not start within 70 seconds of the restart'
+  in_kiosk 'rm /var/lib/visitor/system/request.json'
+  kiosk_until 20 'grep -q "\"serial\": 0," /var/lib/visitor-update/system.json' ||
+    fail 'the root job did not report on the removed request within 20 seconds'
+  # It starts by finding the mode off.
+  play fips required
   play fips off
 
   step 'inspect the kiosk from inside after its web server was replaced'

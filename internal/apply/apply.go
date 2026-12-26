@@ -416,11 +416,11 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 		st.Tried = ""
 	}
 	st.settle(ctx, p, tools, request, now)
-	// A request that is gone gives the defaults, except that FIPS mode stays:
-	// nothing tells whether root removed the file or it was lost. What root
-	// states about the mode counts, also after a change that was just undone.
-	if !asked && st.requiresFIPS(p) {
-		request.Web = request.Web.RequireFIPS()
+	// The defaults of a missing request end FIPS mode, too. While no web
+	// server is left to apply them, the next one must start without the mode,
+	// in which perhaps none does.
+	if !asked && st.CaddyFile == "" && st.inForce(p).FIPS != "" {
+		_ = put(p.Options, []byte(options(p, request.Web)), 0o644, "")
 	}
 	st.repair(ctx, p, tools, request, problem != "")
 	st.webServer(ctx, p, data, tools, request, asked, !asked || copied, problem, now)
@@ -534,8 +534,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// every minute (restarting the web server each time) nor by a request of
 	// another kind: they wait for other choices, a new certificate, or the
 	// Administrator's retry. The defaults of a missing request do not wait,
-	// also once root has ended FIPS mode for them, and neither does one that
-	// follows a request that could not be read.
+	// and neither does one that follows a request that could not be read.
 	wanted := digest(request.Web)
 	fresh := st.Serial != request.Serial && (wanted != st.Tried || !asked || st.Serial < 0) || !asked && wanted != st.Tried
 	switch {

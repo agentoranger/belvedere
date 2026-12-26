@@ -569,8 +569,8 @@ func TestInstalledProgramMustBeTheOneThatServes(t *testing.T) {
 	if err := os.Remove(b.paths.Caddy); err != nil {
 		t.Fatal(err)
 	}
-	if b.run(noon); b.desk.Status().Web.Verified.Problem != "The web server's program is missing." {
-		t.Errorf("without any program: %+v, want that it is missing", b.desk.Status().Web.Verified)
+	if b.run(noon); b.desk.Status().Web.Verified.Problem != "The web server's program is missing." || b.read(b.paths.Options) != "" {
+		t.Errorf("without any program: %+v and the options %q, want that it is missing, and no options where nothing was chosen", b.desk.Status().Web.Verified, b.read(b.paths.Options))
 	}
 }
 
@@ -627,11 +627,10 @@ func required(t *testing.T) (*box, system.Web) {
 
 // What the web server starts from may be lost in part or as a whole, with the
 // saved state, and beside any request. What is left puts the choices back in
-// force without a confirmation, and FIPS mode stays required, also through
-// the next request. The trouble is that the web server started without the
-// files, and that the service does not answer for two runs. A request that is
-// gone may have been lost, too: then the other choices go back to the
-// defaults, but not the mode.
+// force without a confirmation, FIPS mode among them. The trouble is that the
+// web server started without the files, and that the service does not answer
+// for two runs. With a request that is gone, all choices go back to the
+// defaults, and so they do with the next request after a damaged one.
 func TestLostFilesChangeNothingInForce(t *testing.T) {
 	t.Parallel()
 	for _, fips := range []bool{false, true} {
@@ -647,8 +646,7 @@ func TestLostFilesChangeNothingInForce(t *testing.T) {
 						b.save(web)
 						b.run(noon)
 					}
-					saved := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
-					mode, wants := map[bool]string{false: "off", true: "on"}[fips], web
+					saved, wants := filepath.Join(b.paths.Data, system.Folder, system.RequestFile), web
 					switch request {
 					case "refused":
 						b.refuse = true
@@ -657,9 +655,7 @@ func TestLostFilesChangeNothingInForce(t *testing.T) {
 					case "damaged":
 						b.write(saved, "{")
 					case "removed", "removed before":
-						if wants = system.Defaults().Web; fips {
-							wants = wants.RequireFIPS()
-						}
+						wants = system.Defaults().Web
 						if err := os.Remove(saved); err != nil {
 							t.Fatal(err)
 						}
@@ -682,8 +678,9 @@ func TestLostFilesChangeNothingInForce(t *testing.T) {
 						}
 						ran = b.run(noon.Add(time.Duration(minute) * time.Minute))
 					}
+					modes := map[string]string{"": "off", system.FIPSRequired: "on"}
 					status, config := b.desk.Status(), b.config()
-					if active := status.Web.Active; strings.Contains(ran, "restart") || status.Web.Pending != nil || active == nil || (active.FIPS != "") != fips || b.mode != mode || config == "" || b.serves != config {
+					if active := status.Web.Active; strings.Contains(ran, "restart") || status.Web.Pending != nil || active == nil || active.FIPS != wants.FIPS || b.mode != modes[wants.FIPS] || config == "" || b.serves != config {
 						t.Errorf("%s: the last run ran %q with %+v waiting and %+v in force, and the web server is in FIPS mode %q with the generated configuration %t; want no restart, nothing waiting, and what was in force served",
 							when, ran, status.Web.Pending, active, b.mode, config != "" && b.serves == config)
 					}
@@ -691,12 +688,15 @@ func TestLostFilesChangeNothingInForce(t *testing.T) {
 						t.Errorf("%s: left another configuration than that of %+v, or the health check at %q", when, wants, host)
 					}
 					b.refuse = false
+					if request == "damaged" {
+						wants = system.Defaults().Web
+					}
 					if err := b.desk.CheckNow(); err != nil {
 						t.Fatal(err)
 					}
 					b.run(noon.Add(62 * time.Minute))
-					if active := b.desk.Status().Web.Active; active == nil || (active.FIPS != "") != fips || b.mode != mode {
-						t.Errorf("%s: a check for updates left %+v in force and the web server in FIPS mode %q, want the mode as it was", when, active, b.mode)
+					if active := b.desk.Status().Web.Active; active == nil || active.FIPS != wants.FIPS || b.mode != modes[wants.FIPS] || b.config() != wants.Caddyfile() {
+						t.Errorf("%s: a check for updates left %+v in force and the web server in FIPS mode %q, want %+v", when, active, b.mode, wants)
 					}
 				}
 			}
@@ -728,22 +728,16 @@ func TestLostStateKeepsNoUnconfirmedChange(t *testing.T) {
 	}
 }
 
-// Root ends FIPS mode by stating so in the options file, once the request is
-// gone, whose choice the root job would put back there. The mode does not
-// come back if the defaults cannot be applied at first, or that is cut short.
-func TestRootEndsFIPSModeInTheOptionsFile(t *testing.T) {
+// A removed request ends FIPS mode with the other choices. Where that is cut
+// short, the next run finishes it. Where the defaults do not come into force,
+// the mode stays with the rest until they are tried again.
+func TestRemovedRequestEndsFIPSMode(t *testing.T) {
 	t.Parallel()
-	for _, trouble := range []string{"none", "before", "after", "cut short"} {
-		b, _ := required(t)
+	for _, trouble := range []string{"none", "cut short", "no answer"} {
+		b, web := required(t)
 		if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 			t.Fatal(err)
 		}
-		b.down = trouble == "before"
-		b.run(noon.Add(time.Minute))
-		if status := b.desk.Status(); status.Web.Active.FIPS != system.FIPSRequired || (status.Problem != "") != b.down {
-			t.Fatalf("trouble %s, after root removed the request: %+v, want FIPS mode still required", trouble, status)
-		}
-		b.write(b.paths.Options, strings.Replace(b.read(b.paths.Options), "caddy_fips=on", "caddy_fips=off\t# ended by the operator", 1))
 		if trouble == "cut short" {
 			config := filepath.Join(b.paths.Web, configFile)
 			if _, _, err := begin(b.paths, &state{Active: b.desk.Status().Web.Active}, 0, system.Defaults().Web, []kept{{Path: config}, {Path: b.paths.Options}}); err != nil {
@@ -751,47 +745,66 @@ func TestRootEndsFIPSModeInTheOptionsFile(t *testing.T) {
 			}
 			b.write(config, "half of the def")
 		}
-		b.down = trouble == "after"
-		for _, minute := range []int{2, 3, 4} {
+		wants, mode := system.Defaults().Web, "off"
+		if b.down = trouble == "no answer"; b.down {
+			wants, mode = web, "on"
+		}
+		for minute := 1; minute < 5; minute++ {
 			b.run(noon.Add(time.Duration(minute) * time.Minute))
 			b.down = false
-			if status := b.desk.Status(); status.Web.Active.FIPS != "" || b.mode != "off" {
-				t.Errorf("trouble %s, minute %d after root stated the mode as off: %+v and the web server in FIPS mode %q, want it off", trouble, minute, status, b.mode)
+			if status := b.desk.Status(); (status.Problem != "") != (mode == "on") || status.Web.Pending != nil || status.Web.Active.FIPS != wants.FIPS || b.mode != mode || b.serves != wants.Caddyfile() {
+				t.Errorf("trouble %q, minute %d after the request was removed: %+v and the web server in FIPS mode %q, want it %s", trouble, minute, status, b.mode, mode)
 			}
 		}
 		b.run(noon.Add(time.Hour))
 		if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != "" || b.mode != "off" || b.serves != system.Defaults().Web.Caddyfile() || !strings.HasSuffix(b.read(b.paths.Options), "\ncaddy_fips=off\n") {
-			t.Errorf("trouble %s, an hour later: %+v with the options %q, want the defaults without FIPS mode", trouble, status, b.read(b.paths.Options))
+			t.Errorf("trouble %q, an hour later: %+v with the options %q, want the defaults without FIPS mode", trouble, status, b.read(b.paths.Options))
 		}
 	}
 }
 
-// So root ends it also while no program serves in it: what is built next is
-// judged without the mode, and then the defaults follow, which could not be
-// applied before.
-func TestRootEndsFIPSModeWithoutAWebServer(t *testing.T) {
+// Where no web server is left, perhaps because none serves in FIPS mode, what
+// is built next must serve in it, also beside a request that cannot be read.
+// Only once the request is removed is the build judged without the mode, and
+// then the defaults follow, which could not be applied before.
+func TestRemovedRequestEndsFIPSModeWithoutAWebServer(t *testing.T) {
 	t.Parallel()
-	b, _ := required(t)
-	if err := errors.Join(os.Remove(b.paths.Caddy), os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile))); err != nil {
-		t.Fatal(err)
-	}
-	b.write(b.paths.Options, b.read(b.paths.Options)+"caddy_fips=off\n")
-	b.refuse, b.down = true, true
-	b.run(noon.Add(time.Minute))
-	if status := b.desk.Status(); status.Problem == "" || status.Web.Active.FIPS != "" {
-		t.Errorf("without a web server: %+v, want a problem, and the mode reported as ended", status)
-	}
-	if ran := b.run(noon.Add(2 * time.Minute)); strings.Contains(ran, "validate") {
-		t.Errorf("the run after that ran %q, want no further attempt without a program", ran)
-	}
-	b.refuse, b.down, b.weak = false, false, true
-	b.write(b.paths.Caddy, "the next build of the web server\n")
-	if judged, proven := b.ask("verify", b.paths.Caddy), b.ask("verify"); judged != "" || proven != "" {
-		t.Errorf("a build that runs without the mode: %q and %q, want no reason against it", judged, proven)
-	}
-	b.run(noon.Add(3 * time.Minute))
-	if status := b.desk.Status(); status.Problem != "" || status.Web.Verified.Problem != "" || status.Web.Active.FIPS != "" || b.config() != system.Defaults().Web.Caddyfile() {
-		t.Errorf("after the build: %+v, want the defaults in force without FIPS mode", status)
+	for _, request := range []string{"kept", "damaged", "removed"} {
+		b, _ := required(t)
+		if err := os.Remove(b.paths.Caddy); err != nil {
+			t.Fatal(err)
+		}
+		saved := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+		wants, mode := system.FIPSRequired, "on"
+		switch request {
+		case "damaged":
+			b.write(saved, "{")
+		case "removed":
+			wants, mode = "", "off"
+			if err := os.Remove(saved); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.refuse, b.down = true, true
+		b.run(noon.Add(time.Minute))
+		if status := b.desk.Status(); (status.Problem == "") != (request == "kept") || status.Web.Active.FIPS != wants || !strings.HasSuffix(b.read(b.paths.Options), "\ncaddy_fips="+mode+"\n") {
+			t.Errorf("without a web server, the request %s: %+v with the options %q, want the mode %s", request, status, b.read(b.paths.Options), mode)
+		}
+		if ran := b.run(noon.Add(2 * time.Minute)); strings.Contains(ran, "validate") {
+			t.Errorf("the run after that, the request %s, ran %q, want no further attempt without a program", request, ran)
+		}
+		b.refuse, b.down, b.weak = false, false, true
+		b.write(b.paths.Caddy, "the next build of the web server\n")
+		b.serves, b.mode = b.config(), mode
+		if judged, proven := b.ask("verify", b.paths.Caddy), b.ask("verify"); judged != "" || (proven == "") != (mode == "off") {
+			t.Errorf("a build that serves only without the mode, the request %s: %q and %q, want it accepted exactly while the mode is off", request, judged, proven)
+		}
+		if b.run(noon.Add(3 * time.Minute)); mode == "on" {
+			continue
+		}
+		if status := b.desk.Status(); status.Problem != "" || status.Web.Verified.Problem != "" || status.Web.Active.FIPS != "" || b.config() != system.Defaults().Web.Caddyfile() {
+			t.Errorf("after the build: %+v, want the defaults in force without FIPS mode", status)
+		}
 	}
 }
 
@@ -820,10 +833,9 @@ func TestLostFIPSModeIsStatedWithARestart(t *testing.T) {
 	}
 }
 
-// A change to FIPS mode that no browser confirmed is no policy to keep: with
-// the request gone, the defaults are back without the mode. So it is the
-// other way round, where the mode was confirmed before.
-func TestRemovedRequestKeepsNoUnconfirmedFIPSMode(t *testing.T) {
+// A request removed while a change waits for its confirmation ends FIPS mode,
+// too, whether that change turned the mode on or was made under it.
+func TestRemovedRequestEndsFIPSModeDuringAChange(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.info = validatedInfo
@@ -853,8 +865,8 @@ func TestRemovedRequestKeepsNoUnconfirmedFIPSMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.run(noon.Add(2 * time.Minute))
-	if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != system.FIPSRequired {
-		t.Errorf("after an unconfirmed change under FIPS mode lost its request: %+v, want the mode still required", status)
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != "" || b.mode != "off" || b.config() != system.Defaults().Web.Caddyfile() {
+		t.Errorf("after an unconfirmed change under FIPS mode lost its request: %+v, want the defaults without it", status)
 	}
 }
 

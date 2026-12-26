@@ -520,10 +520,10 @@ func TestDeskKeepsARequestItCannotRead(t *testing.T) {
 	}
 }
 
-// With the request file gone or damaged, the next request keeps the FIPS mode
-// that is in force, whatever it asks for. It brings back no other choice: root
-// may have removed the file to get rid of one that locked everyone out.
-func TestRequestAfterALostOneKeepsOnlyFIPSMode(t *testing.T) {
+// With the request file gone or damaged, the next request starts from the
+// defaults, whatever it asks for. It brings back no choice that is in force:
+// root may have removed the file to get rid of one that locked everyone out.
+func TestRequestAfterALostOneStartsFromTheDefaults(t *testing.T) {
 	t.Parallel()
 	active := Defaults().Web.RequireFIPS()
 	active.Restrict, active.Names, active.TLS12 = true, []string{"visitor.example.com"}, true
@@ -544,7 +544,7 @@ func TestRequestAfterALostOneKeepsOnlyFIPSMode(t *testing.T) {
 		if err := desk.CheckNow(); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := desk.Request().Web, Defaults().Web.RequireFIPS(); got.Caddyfile() != want.Caddyfile() || got.FIPS != want.FIPS {
+		if got, want := desk.Request().Web, Defaults().Web; got.Caddyfile() != want.Caddyfile() || got.FIPS != want.FIPS {
 			t.Errorf("after a check for updates over a request that is %s: %+v, want %+v", what, got, want)
 		}
 	}

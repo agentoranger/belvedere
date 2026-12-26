@@ -1048,18 +1048,17 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 	required.FIPS, required.Groups = system.FIPSRequired, []string{"secp256r1", "secp384r1"}
 	const support = "<dt>FIPS 140-3 module</dt><dd>v1.26.0-cd900eea (CMVP #5581)</dd>"
 	const verified, unverified = "<dt>Approved mode</dt><dd>Verified</dd>", "<dt>Approved mode</dt><dd>Not verified</dd>"
-	const stays = "FIPS 140-3 mode stays on."
 	for _, c := range []struct {
 		when        string
 		web         system.WebState
 		wants, bans []string
 	}{
 		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
-			[]string{support, "Reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>", stays}},
+			[]string{support, "Reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
 		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Off</dd>", "Available. Approved mode is checked at each restart."}, []string{"<dt>Approved mode</dt>", "Unavailable", stays}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Off</dd>", "Available. Approved mode is checked at each restart."}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
 		{"the mode is on and verified", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", verified, stays}, []string{unverified}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", verified}, []string{unverified}},
 		{"the mode is on and its verification failed", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now, Problem: "Approved mode was not verified."}},
 			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", unverified}, []string{verified}},
 		{"the mode is on and not verified yet", system.WebState{Capabilities: caps, Active: &required}, []string{unverified}, []string{verified}},
