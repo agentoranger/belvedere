@@ -1,7 +1,7 @@
 -- Everyone who may sign in to the staff pages: an Administrator or a Host.
 -- Each person comes from one of three sources. `subject` is the identifier
 -- that source uses for the person: a local account's sign-in name, the
--- subject of an Entra ID token, or a directory entry's objectGUID.
+-- object ID in Entra ID, or a directory entry's objectGUID.
 CREATE TABLE user (
   id          INTEGER PRIMARY KEY,
   source      TEXT NOT NULL,

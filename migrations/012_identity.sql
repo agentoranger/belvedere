@@ -1,16 +1,18 @@
 -- A directory person is one user row, however many directories contain
 -- them. Each directory's stable identifier for the person is an identity of
--- that row: the entry's objectGUID in Active Directory, the token subject in
--- Entra ID. An identity also stores the values that link the two
--- directories: the person's sign-in name in that directory, their user
--- principal name in lower case, and the security identifier of their Active
--- Directory account, which Entra ID repeats for an account synchronized
--- from Active Directory. A local account has no identity and is never
--- merged with another person's row.
+-- that row: the entry's objectGUID in Active Directory, the object ID in
+-- Entra ID. (Releases before v0.17.0 stored the token subject instead, which
+-- the person's next sign-in replaces.) An identity also stores the values
+-- that link the two directories: the person's sign-in name in that
+-- directory, their user principal name in lower case, and the security
+-- identifier of their Active Directory account, which Entra ID repeats for
+-- an account synchronized from Active Directory. A local account has no
+-- identity and is never merged with another person's row.
 --
--- user.source and user.subject keep the values the row was created with.
--- They show whether an account is local, and an older binary looks up a
--- person by them. user.sign_in is no longer read.
+-- user.source and user.subject are those of an identity the row has, at
+-- first the one it was created with. They show whether an account is local,
+-- and an older binary looks up a person by them. user.sign_in is no longer
+-- read.
 CREATE TABLE user_identity (
   source  TEXT NOT NULL,
   subject TEXT NOT NULL,

@@ -64,7 +64,8 @@ type Site struct {
 	Name string
 	Zone *time.Location
 	// Desk is the front desk's email address, notified of a guest whose host
-	// matches no person the site knows; empty for none.
+	// cannot be matched to one person of the site with an email address;
+	// empty for none.
 	Desk string
 }
 
