@@ -132,15 +132,22 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// A server that takes the message and does not confirm it may have
 	// delivered it, so the page does not say the send failed.
 	server.Mute(true)
-	if code, body := post("/admin/notifications/test", url.Values{"to": {"lee@example.com"}}); code != http.StatusGatewayTimeout ||
-		!strings.Contains(body, `role="alert">The test email was sent to lee@example.com, but the mail server did not confirm it. Check whether it arrives.`) {
-		t.Errorf("sending a test email to an SMTP server that does not confirm it: status %d, body %s; want 504 and the alert that the server did not confirm it", code, body)
+	for range 2 {
+		if code, body := post("/admin/notifications/test", url.Values{"to": {"lee@example.com"}}); code != http.StatusGatewayTimeout ||
+			!strings.Contains(body, `role="alert">The test email was sent to lee@example.com, but the mail server did not confirm it. Check whether it arrives.`) {
+			t.Errorf("sending a test email to an SMTP server that does not confirm it: status %d, body %s; want 504 and the alert that the server did not confirm it", code, body)
+		}
 	}
 	server.Mute(false)
 	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test email: the SMTP server did not respond.`) {
 		t.Errorf("sending a test email to an SMTP server that is down: status %d, body %s; want 502 and the alert \"Failed to send the test email: the SMTP server did not respond.\"", code, body)
+	}
+	// Whatever became of a test email, it raises nothing for everyone, nor does
+	// the second in a row that is not confirmed.
+	if slices.Contains(f.alerts.List(), web.MailFailed) {
+		t.Errorf("alerts after test emails that were rejected, not confirmed and not sent: %v, want no web.MailFailed", f.alerts.List())
 	}
 
 	// Unencrypted SMTP shows a warning while in effect and refuses
