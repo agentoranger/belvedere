@@ -265,6 +265,31 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+// The log names the cause of a failed health check, and the response does not.
+func TestFailedHealthCheckIsLoggedWithItsCause(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	mux := http.NewServeMux()
+	mux.Handle(HealthPattern, Health{
+		Alerts:   &Alerts{},
+		Writable: func(context.Context) error { return errors.New("disk full") },
+		NDA:      func(context.Context) (int64, error) { return 3, nil },
+		Look:     func() string { return "0123456789abcdef" },
+	})
+	w := httptest.NewRecorder()
+	Stack(slog.New(slog.NewJSONHandler(&out, nil)), nil, mux).ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+	var line map[string]any
+	if err := json.Unmarshal([]byte(out.String()), &line); err != nil {
+		t.Fatalf("the log after a failed health check: error %v, want one line: %s", err, out.String())
+	}
+	if line["error"] != "disk full" || line["status"] != float64(503) {
+		t.Errorf("the log line of a failed health check is %v, want the status 503 and the error \"disk full\"", line)
+	}
+	if strings.Contains(w.Body.String(), "disk full") {
+		t.Errorf("the response of a failed health check names the error: %s", w.Body.String())
+	}
+}
+
 func TestStaticFilesAreImmutableUnderVersion(t *testing.T) {
 	t.Parallel()
 	files := fstest.MapFS{"kiosk.js": {Data: []byte("export {}")}}

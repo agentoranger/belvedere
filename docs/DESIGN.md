@@ -685,7 +685,7 @@ A broken system package cannot be rolled back automatically, because Alpine keep
 
 ### Alerts
 
-An alert appears as a code in `/healthz`, as a banner listing the codes on every Administrator page, and as an error in the log. Each change to the list is emailed to the alerts address while email is on ("Notifications"). A container that is down, or whose mail fails, sends no email, so a monitor can watch `/healthz` without a code change. The alerts of the four destinations (`mail_failed`, `teams_failed`, `syslog_failed`, `sharepoint_failed`) are stored while raised, so a restart does not clear them.
+An alert appears as a code in `/healthz` and as a sentence in a banner on every Administrator page. The service log does not replace it: a failed update, a `chain_broken` that Verify on the Visit Log Integrity page raises, `certificate_expiring`, `tls_failed`, `acme_failed`, `m365_certificate_expiring` and `default_password` write no error there. Each change to the list is emailed to the alerts address while email is on ("Notifications"). A container that is down, or whose mail fails, sends no email, so a monitor can watch `/healthz` without a code change. The alerts of the four destinations (`mail_failed`, `teams_failed`, `syslog_failed`, `sharepoint_failed`) are stored while raised, so a restart does not clear them.
 
 ## Operations
 

@@ -2,14 +2,15 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
 )
 
-// The alert codes. An alert shows as a code in the health route, a banner on
-// every admin page and an error in the log; a change to the list is emailed
-// to the alerts address, if set.
+// The alert codes. An alert shows as a code in the health route and a banner
+// on every admin page; a change to the list is emailed to the alerts address,
+// if set.
 const (
 	ChainBroken         = "chain_broken"
 	UpdateFailed        = "update_failed"
@@ -111,6 +112,7 @@ func (h Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body.NDA = nda
 	switch {
 	case err != nil:
+		Note(r.Context(), slog.String("error", err.Error()))
 		body.Status = "degraded"
 		code = http.StatusServiceUnavailable
 	case len(body.Alerts) > 0:
