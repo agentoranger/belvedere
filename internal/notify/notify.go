@@ -369,8 +369,8 @@ func (s *Service) sendDue(ctx context.Context, now time.Time, minute bool) error
 // expected guests. It reports false if a message could not be sent, which
 // blocks every later one.
 func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error) {
-	// An off channel owes nothing, ever, and stores nothing: turned on, it
-	// starts at the end.
+	// Nothing new is owed through an off channel, and it stores nothing:
+	// turned on, it starts at the end.
 	if s.off(w) {
 		w.misses = 0
 		return false, errors.Join(w.state.Forget(ctx), s.forget(ctx, w.keys...))
@@ -515,7 +515,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		w.took(ctx, to, true)
 		return true
 	case errors.Is(err, email.ErrOff) || !w.on():
-		// Turned off meanwhile: nothing is owed.
+		// Turned off meanwhile, which is no failure.
 		return false
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.

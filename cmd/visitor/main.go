@@ -332,7 +332,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return err
 	}
-	// Nobody is notified about what came with a restore or reset.
+	// No arrival and no alert that came with a restore or reset is notified.
+	// A message still owed about an expected guest is sent.
 	if replaced != nil {
 		if err := telling.Skip(ctx); err != nil {
 			return err

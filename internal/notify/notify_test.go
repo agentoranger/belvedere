@@ -1111,7 +1111,7 @@ func TestInterruptedSendIsNoFailure(t *testing.T) {
 	}
 }
 
-// A channel turned off while a message was on its way owes nothing. A send
+// A channel turned off while a message was on its way has not failed. A send
 // that failed meanwhile raises no alert, which would stand over a channel
 // that is off, and logs no failure.
 func TestSendThatFailsAsItsChannelIsTurnedOffIsNoFailure(t *testing.T) {
