@@ -157,9 +157,7 @@ func visitScene(t *testing.T) {
 	}
 	// A landscape tablet leaves a browser tab about 620 pixels of height: the
 	// form fits unscrolled, each optional mark on its label's line.
-	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 620, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
-		t.Fatal(err)
-	}
+	b.Resize(1280, 620)
 	b.Wait("a window of 1280 by 620 pixels", `innerWidth === 1280 && innerHeight === 620`, 3*time.Second)
 	if wrong := b.Do(`(() => {
 		const form = document.querySelector('#about form');
@@ -171,9 +169,7 @@ func visitScene(t *testing.T) {
 	})()`); wrong != "" {
 		t.Errorf("the About you form in a window of 1280 by 620: %v", wrong)
 	}
-	if err := b.Call("Emulation.clearDeviceMetricsOverride", nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	b.Resize(1280, 800)
 	// An empty form cannot be submitted, and neither can an address the
 	// server would reject after the guest read the agreement.
 	b.Do(`document.querySelector('#about form').requestSubmit()`)

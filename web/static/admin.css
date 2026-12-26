@@ -167,9 +167,9 @@ small {
 
 /* The page list scrolls in a short window, keeping the account and Sign out
    in view; its padding keeps focus outlines inside the scroller. Every page
-   is a new load, so the list opens with the current page's entry in view:
-   the scroll padding, less than the list's height in any window, leaves the
-   list at its top for an entry that shows there. */
+   is a new load, so the list opens with the current page's entry in view: at
+   first it snaps to where that entry ends, which for an entry near the top
+   is the top of the list, and then it scrolls freely. */
 .side nav {
   display: grid;
   gap: .15rem;
@@ -177,8 +177,8 @@ small {
   margin: -.3rem;
   padding: .3rem;
   overflow-y: auto;
-  scroll-padding-block-start: max(0px, 100dvh - 18rem);
   scrollbar-width: thin;
+  animation: opens .3s step-end;
 
   & h2 {
     margin-block-start: .9rem;
@@ -191,7 +191,13 @@ small {
   }
 
   & [aria-current] {
-    scroll-initial-target: nearest;
+    scroll-snap-align: end;
+  }
+}
+
+@keyframes opens {
+  from {
+    scroll-snap-type: y mandatory;
   }
 }
 
@@ -1029,16 +1035,25 @@ button.danger {
   background: var(--page);
 }
 
-/* A focused field scrolls to above the Save bar, not behind it. The browser
+/* A focused field scrolls to above the Save bar, not behind it. Chrome
    brings a text area into view only as far as its caret on the first line,
    so while one has the focus the space kept clear also holds its other
-   lines. */
+   lines. Firefox scrolls to a field only if none of it shows, so each field
+   keeps its own height clear besides. */
 :root:has(.save) {
   scroll-padding-block-end: 4.5rem;
 
   &:has(textarea:focus) {
     scroll-padding-block-end: 12rem;
   }
+}
+
+main :is(a, button, input, select, summary) {
+  scroll-margin-block: 2.7rem;
+}
+
+main textarea {
+  scroll-margin-block: 10.5rem;
 }
 
 /* Tables and lists of facts. */

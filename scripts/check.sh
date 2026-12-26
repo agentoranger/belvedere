@@ -110,12 +110,13 @@ if [ -n "$secret" ]; then
 fi
 
 # The browser tag adds the tests that drive the kiosk and staff pages in the
-# builder's headless Chromium. Random order catches a test that depends on
-# another; a failed run prints its seed for -shuffle=<seed>. checkptr is off
-# for the SQLite library alone (C translated to Go): it makes the tests a
-# third slower and tests no code of ours. Coverage counts the service's own
-# packages, not the test doubles (names ending in "test") or the lab driver.
-step 'tests, with the race detector and the browser, in parallel and in random order'
+# builder's headless Chromium and Firefox. Random order catches a test that
+# depends on another; a failed run prints its seed for -shuffle=<seed>.
+# checkptr is off for the SQLite library alone (C translated to Go): it makes
+# the tests a third slower and tests no code of ours. Coverage counts the
+# service's own packages, not the test doubles (names ending in "test") or
+# the lab driver.
+step 'tests, with the race detector and the browsers, in parallel and in random order'
 covered=$(go list ./cmd/... ./internal/... ./web/... ./migrations/... | grep -v 'test$' | paste -sd, -)
 if ! CGO_ENABLED=1 go test -race -count=1 -shuffle=on -tags browser \
   -gcflags='modernc.org/...=-d=checkptr=0' \
@@ -193,6 +194,8 @@ echo "release binary: $size bytes"
   go tool staticcheck -version
   shellcheck --version | sed -n 2p
   chromium-headless-shell --version
+  # It warns besides that a container allows it no sandbox of its own.
+  firefox-esr --version 2>/dev/null
   gcc --version | sed -n 1p
 } >"$records/tools.txt"
 

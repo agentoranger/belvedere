@@ -2,8 +2,9 @@
 
 package admin
 
-// The staff pages in a real browser. The handler tests prove every page
-// works without JavaScript; these prove what the JavaScript adds.
+// The staff pages in a real browser: Chromium, and for what a browser decides
+// by itself Firefox, too. The handler tests prove every page works without
+// JavaScript; these prove what the JavaScript adds.
 //
 //	go test -tags browser -run InABrowser ./internal/admin
 
@@ -116,6 +117,10 @@ func typed(field, text string) string {
 // package's other tests use every core, so it runs in parallel.
 func TestStaffPagesInABrowser(t *testing.T) {
 	t.Parallel()
+	browsertest.Each(t, staffPages)
+}
+
+func staffPages(t *testing.T, b *browsertest.Browser) {
 	f := setup(t)
 	session := f.signIn()
 	// looks counts script requests, which do not extend the session.
@@ -128,7 +133,6 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		service.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
 
@@ -408,7 +412,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	// A POST that would discard a guarded form's changes is left to the
 	// browser, which asks first; the form's own POST saves them.
 	b.Do(typed("input[name=welcome]", "Good morning"))
-	if taken := b.Do(`(() => { const event = new Event('submit', { bubbles: true, cancelable: true }); ` + dark + `.form.dispatchEvent(event); return event.defaultPrevented; })()`); taken != false {
+	if taken := b.Do(`(() => { let taken; addEventListener('submit', (event) => { taken = event.defaultPrevented; event.preventDefault(); }, { once: true }); ` + dark + `.click(); return taken; })()`); taken != false {
 		t.Error("the script sent another form's POST although a guarded form has unsaved changes")
 	}
 	b.Do(`document.querySelector('input[name=welcome]').form.requestSubmit()`)
@@ -573,6 +577,10 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 // phone. Five seconds per page is enough in parallel.
 func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	t.Parallel()
+	browsertest.Each(t, staffPagesFit)
+}
+
+func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	f := setup(t)
 	f.local("jo.host", store.RoleHost, "NYC")
 	f.checkIn(1, "Ada Guest", "Example Works", f.now.Add(-time.Hour))
@@ -617,14 +625,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	}
 	server := httptest.NewTLSServer(f.handler)
 	t.Cleanup(server.Close)
-	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
-	resize := func(width, height int) {
-		t.Helper()
-		if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
 	// covered lists the controls that are behind a bar when they have the
 	// focus, down the page and up again: a control comes into view at the end
 	// of the window that it is nearer to.
@@ -632,6 +633,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		const bars = [...document.querySelectorAll('.save, form.notice')];
 		const controls = [...document.querySelectorAll('main :is(a[href], button, input, select, textarea, summary):not(:disabled)')]
 			.filter((el) => bars.length && el.getClientRects().length && !bars.some((bar) => bar.contains(el)));
+		document.activeElement.blur();
 		const found = [...controls, ...controls.toReversed()].filter((el) => {
 			el.focus();
 			const at = el.getBoundingClientRect();
@@ -698,7 +700,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	// fits measures the page, and again with each of the sources selected.
 	fits := func(path string, sources ...string) {
 		t.Helper()
-		resize(1366, 768)
+		b.Resize(1366, 768)
 		b.Open(server.URL + path)
 		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)
 		measure := func(what string) {
@@ -716,7 +718,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 			measure(path + " with the source " + source)
 		}
 		// On a phone, both bars have more lines.
-		resize(390, 844)
+		b.Resize(390, 844)
 		if found := b.Do(covered); found != "" {
 			t.Errorf("%s at 390 by 844 pixels: behind a bar with the focus: %v", path, found)
 		}
@@ -732,9 +734,13 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	fits("/admin/certificate", "acme", "request", "self")
 	fits("/admin/updates")
 	fits("/admin/web")
+	// The list of pages, open at the entry of a page near its end, is then
+	// free to be scrolled.
+	b.Resize(1366, 768)
+	b.Wait("the list of pages to scroll to its top", `(() => { const list = document.querySelector('.side nav'); list.scrollTop = 0; return list.scrollTop === 0; })()`, 5*time.Second)
 	// In a window as low as at 400 percent zoom, the box and the Save bar
 	// would leave no room for the page, so the box scrolls away with it.
-	resize(341, 192)
+	b.Resize(341, 192)
 	if away := b.Do(`scrollTo(0, 2000), document.querySelector('form.notice').getBoundingClientRect().bottom < 0`); away != true {
 		t.Error("in a window 192 pixels high, the box that asks for the confirmation still covers the page")
 	}
@@ -790,9 +796,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			wants = []string{"fits()", "columns(2)", "beside('active', 'verified')", "level('active', 'verified')",
 				"under('hosts', 'active')", "under('http', 'hosts')", "under('tls', 'verified')", "under('groups', 'tls')", "under('suites', 'groups')"}
 		}
-		if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
-			t.Fatal(err)
-		}
+		b.Resize(width, 900)
 		b.Open(server.URL + "/admin/web")
 		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
 		if found := failing(wants); found != "" {
@@ -1090,9 +1094,7 @@ func TestCertificatePageInABrowser(t *testing.T) {
 		return fmt.Sprint(b.Do(`(() => { const r = document.querySelector('` + selector + `').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)].join(); })()`))
 	}
 	for width, beside := range map[int]bool{1920: true, 1366: true, 768: false} {
-		if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
-			t.Fatal(err)
-		}
+		b.Resize(width, 900)
 		b.Open(server.URL + "/admin/certificate")
 		b.Wait("the TLS Certificate page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
 		layout := b.Do(`(() => {
@@ -1259,6 +1261,10 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 // wait. After it, an older refresh changes nothing.
 func TestUnansweredPostInABrowser(t *testing.T) {
 	t.Parallel()
+	browsertest.Each(t, unansweredPost)
+}
+
+func unansweredPost(t *testing.T, b *browsertest.Browser) {
 	f := setup(t)
 	session := f.signIn()
 	for _, name := range []string{"Ada Lovelace", "Grace Hopper", "Mary Shelley"} {
@@ -1269,7 +1275,6 @@ func TestUnansweredPostInABrowser(t *testing.T) {
 	service := &unsteady{Handler: f.handler}
 	server := httptest.NewTLSServer(service)
 	t.Cleanup(server.Close)
-	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
 

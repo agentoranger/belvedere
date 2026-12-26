@@ -56,12 +56,12 @@ echo "builder: installing the day's packages and Go release" >&2
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get upgrade -y -qq -o Dpkg::Options::=--force-confold >/dev/null
-# gcc and libc6-dev: the race detector needs cgo. The headless browser runs
-# the page tests; the backup tests compare key fingerprints with the real
+# gcc and libc6-dev: the race detector needs cgo. The two browsers run the
+# page tests; the backup tests compare key fingerprints with the real
 # ssh-keygen; the lab's Alpine template is an xz archive.
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl gcc libc6-dev git shellcheck chromium-headless-shell \
-  openssh-client xz-utils >/dev/null
+  firefox-esr openssh-client xz-utils >/dev/null
 apt-get clean
 
 version=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
