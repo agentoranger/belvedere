@@ -216,6 +216,36 @@ func TestAlertsReportOneAlert(t *testing.T) {
 	}
 }
 
+// Each change of an alert is one line of the log: an error when it is raised,
+// information when it is cleared. What the jobs find unchanged is none.
+func TestAlertsLogEachChangeOnce(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	alerts := &Alerts{Logger: slog.New(slog.NewJSONHandler(&out, nil))}
+	const raised, cleared = `"level":"ERROR","msg":"an alert was raised","alert":"`, `"level":"INFO","msg":"an alert was cleared","alert":"`
+	for i, step := range []struct {
+		code string
+		set  bool
+		want string
+	}{
+		{UpdateFailed, false, ""},
+		{UpdateFailed, true, raised + UpdateFailed + `"}`},
+		{UpdateFailed, true, ""},
+		{MailFailed, true, raised + MailFailed + `"}`},
+		{UpdateFailed, false, cleared + UpdateFailed + `"}`},
+		{UpdateFailed, false, ""},
+		{UpdateFailed, true, raised + UpdateFailed + `"}`},
+	} {
+		out.Reset()
+		alerts.Set(step.code, step.set)
+		// The time comes first in a line.
+		_, got, _ := strings.Cut(strings.TrimSuffix(out.String(), "\n"), ",")
+		if got != step.want {
+			t.Errorf("step %d, %s set to %v: the log holds %q after the time, want %q", i+1, step.code, step.set, got, step.want)
+		}
+	}
+}
+
 func TestHealth(t *testing.T) {
 	t.Parallel()
 	alerts := &Alerts{}

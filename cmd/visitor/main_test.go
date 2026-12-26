@@ -293,7 +293,8 @@ func TestRun(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the service did not shut down within 10 seconds")
 	}
-	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created with the default password`} {
+	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created with the default password`,
+		`"level":"ERROR","msg":"an alert was raised","alert":"default_password"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log does not contain %s: %s", want, logs)
 		}

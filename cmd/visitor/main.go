@@ -220,7 +220,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	} else if texts > 0 {
 		logger.Info("the published NDA texts were added to the chain", slog.Int("texts", texts))
 	}
-	alerts := &web.Alerts{}
+	alerts := &web.Alerts{Logger: logger}
 
 	library, err := media.Open(root)
 	if err != nil {

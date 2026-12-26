@@ -9,8 +9,8 @@ import (
 )
 
 // The alert codes. An alert shows as a code in the health route and a banner
-// on every admin page; a change to the list is emailed to the alerts address,
-// if set.
+// on every admin page; a change to the list is logged, and emailed to the
+// alerts address, if set.
 const (
 	ChainBroken         = "chain_broken"
 	UpdateFailed        = "update_failed"
@@ -39,21 +39,36 @@ const (
 // Alerts is the set of currently raised alerts. The zero value is ready to
 // use.
 type Alerts struct {
+	// Logger, if set, gets a line for every change.
+	Logger *slog.Logger
+
 	mu     sync.Mutex
 	raised map[string]bool
 }
 
-// Set raises or clears one alert.
+// Set raises or clears one alert. The jobs set what they find every minute,
+// so only a change is logged, and under the lock, which keeps the lines in the
+// order of the changes.
 func (a *Alerts) Set(code string, raised bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if raised == a.raised[code] {
+		return
+	}
 	if a.raised == nil {
 		a.raised = map[string]bool{}
 	}
+	// Raised is an error for every kind: each waits for a person, and a
+	// syslog server may pass on errors alone.
+	level, change := slog.LevelError, "an alert was raised"
 	if raised {
 		a.raised[code] = true
 	} else {
 		delete(a.raised, code)
+		level, change = slog.LevelInfo, "an alert was cleared"
+	}
+	if a.Logger != nil {
+		a.Logger.LogAttrs(context.Background(), level, change, slog.String("alert", code))
 	}
 }
 

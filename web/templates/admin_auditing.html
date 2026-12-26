@@ -24,7 +24,7 @@
   <p class="note" id="syslog_ca-hint">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .}}
   <p class="note">Sends every line of the service log as RFC 5424 (facility local0).</p>
-  <p class="note">Sign-ins, staff actions, and the daily chain head. No guest names.</p>
+  <p class="note">Sign-ins, staff actions, alerts, and chain heads. No guest names.</p>
   <p class="note">While the server is unreachable, lines wait in the service log.</p>
   <p class="note">An alert is raised after five minutes unreachable.</p>
   </section>
