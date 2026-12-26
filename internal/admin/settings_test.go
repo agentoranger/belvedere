@@ -385,7 +385,8 @@ func TestHomePage(t *testing.T) {
 		}
 	}
 
-	// Register guest is once on the page, in the card that every user has.
+	// Register guest is once on the page, in the card that every user with a
+	// site has.
 	if n := strings.Count(page, "<span>Register guest</span>"); n != 1 {
 		t.Errorf("the Administrator's home page has %d buttons Register guest, want 1", n)
 	}
