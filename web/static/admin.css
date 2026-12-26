@@ -177,6 +177,7 @@ small {
   margin: -.3rem;
   padding: .3rem;
   overflow-y: auto;
+  scroll-padding-block: .3rem;
   scrollbar-width: thin;
   animation: opens .3s step-end;
 
@@ -1035,25 +1036,26 @@ button.danger {
   background: var(--page);
 }
 
-/* A focused field scrolls to above the Save bar, not behind it. Chrome
+/* A focused control scrolls to above the Save bar, not behind it. A browser
    brings a text area into view only as far as its caret on the first line,
    so while one has the focus the space kept clear also holds its other
-   lines. Firefox scrolls to a field only if none of it shows, so each field
-   keeps its own height clear besides. */
+   lines, except those for which a low window has no room. */
 :root:has(.save) {
   scroll-padding-block-end: 4.5rem;
 
   &:has(textarea:focus) {
-    scroll-padding-block-end: 12rem;
+    scroll-padding-block-end: min(13rem, 100dvh - 3rem);
   }
 }
 
-main :is(a, button, input, select, summary) {
-  scroll-margin-block: 2.7rem;
-}
-
-main textarea {
-  scroll-margin-block: 10.5rem;
+/* Firefox leaves a control where it is while a line of it shows, so each one
+   keeps its own height clear besides, if the window has room for that. Only
+   with a visible focus, as the keyboard gives it: a click on a choice's words
+   focuses its box, too, and would move the choices away under the pointer. */
+@media (height >= 30rem) {
+  main :is(a, button, input, select, summary):focus-visible {
+    scroll-margin-block-end: 2.7rem;
+  }
 }
 
 /* Tables and lists of facts. */

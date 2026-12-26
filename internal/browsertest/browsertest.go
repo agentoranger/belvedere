@@ -180,9 +180,11 @@ func firefox(t *testing.T) *Browser {
 			return message, err
 		}}
 	b.must("session.new", map[string]any{"capabilities": map[string]any{"alwaysMatch": map[string]any{"acceptInsecureCerts": true}}}, nil)
-	var tree struct{ Contexts []struct{ Context string } }
-	b.must("browsingContext.getTree", map[string]any{}, &tree)
-	b.context = tree.Contexts[0].Context
+	// The first tab leaves the focus in the address bar, where no control of a
+	// page matches :focus. A new tab takes it.
+	var tab struct{ Context string }
+	b.must("browsingContext.create", map[string]any{"type": "tab"}, &tab)
+	b.context = tab.Context
 	b.must("script.addPreloadScript", map[string]any{"functionDeclaration": "() => " + faster}, nil)
 	b.Resize(1280, 800)
 	return b
@@ -214,6 +216,8 @@ func run(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
 	// The binary can be a script that starts the browser: they and the
 	// browser's helpers are one process group, so that all of them end.
+	// Firefox's crash helper leaves the group, and ends by itself once Firefox
+	// is gone.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", cmd.Path, err)
@@ -383,6 +387,25 @@ func (b *Browser) Wait(what, expression string, patience time.Duration) {
 func (b *Browser) Click(selector string) {
 	b.t.Helper()
 	b.Do(`document.querySelector('` + selector + `').click()`)
+}
+
+// Press presses the mouse at a point of the window, given in CSS pixels, and
+// releases it. Unlike Click, it gives the focus to what is there.
+func (b *Browser) Press(x, y float64) {
+	b.t.Helper()
+	if b.session != "" {
+		for _, kind := range []string{"mousePressed", "mouseReleased"} {
+			b.must("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}, nil)
+		}
+		return
+	}
+	b.must("input.performActions", map[string]any{"context": b.context, "actions": []any{map[string]any{
+		"type": "pointer", "id": "mouse", "actions": []any{
+			map[string]any{"type": "pointerMove", "x": int(x), "y": int(y)},
+			map[string]any{"type": "pointerDown", "button": 0},
+			map[string]any{"type": "pointerUp", "button": 0},
+		},
+	}}}, nil)
 }
 
 // Text returns the trimmed text of the first element that matches a

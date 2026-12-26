@@ -635,21 +635,38 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	t.Cleanup(server.Close)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	// covered lists the controls that are behind a bar when they have the
-	// focus, down the page and up again: a control comes into view at the end
-	// of the window that it is nearer to.
-	covered := `(() => {
+	// focus. Each gets it down the page and up again, as with the keyboard: it
+	// comes into view at the end of the window that it is nearer to. Then each
+	// gets it from two pixels behind a bar, where a browser can take it for in
+	// view.
+	covered := `(async () => {
 		const bars = [...document.querySelectorAll('.save, form.notice')];
 		const controls = [...document.querySelectorAll('main :is(a[href], button, input, select, textarea, summary):not(:disabled)')]
 			.filter((el) => bars.length && el.getClientRects().length && !bars.some((bar) => bar.contains(el)));
-		document.activeElement.blur();
-		const found = [...controls, ...controls.toReversed()].filter((el) => {
+		const found = new Set();
+		const focus = async (el) => {
+			// A control that has the focus already does not come into view.
+			document.activeElement.blur();
 			el.focus();
+			// Firefox scrolls to a text area's caret with the next frame.
+			if (el.matches('textarea')) await new Promise(requestAnimationFrame);
 			const at = el.getBoundingClientRect();
-			return bars.map((bar) => bar.getBoundingClientRect()).some((bar) => at.bottom > bar.top + 0.5 && at.top < bar.bottom - 0.5);
-		}).map((el) => el.name || el.textContent.trim().slice(0, 50));
+			if (bars.map((bar) => bar.getBoundingClientRect()).some((bar) => at.bottom > bar.top + 0.5 && at.top < bar.bottom - 0.5)) found.add(el.name || el.textContent.trim().slice(0, 50));
+		};
+		for (const el of [...controls, ...controls.toReversed()]) await focus(el);
+		for (const el of controls) {
+			for (const bar of bars) {
+				// Twice: a bar is at its edge only once the page has scrolled.
+				for (let i = 0; i < 2; i++) {
+					const [at, edge] = [el, bar].map((box) => box.getBoundingClientRect());
+					scrollBy(0, bar.matches('.save') ? at.bottom - edge.top - 2 : at.top - edge.bottom + 2);
+				}
+				await focus(el);
+			}
+		}
 		scrollTo(0, document.documentElement.scrollHeight);
-		if (document.querySelector('form.notice')?.getBoundingClientRect().top < 0) found.push('Confirm, which is outside the window at the end of the page');
-		return [...new Set(found)].join('; ');
+		if (document.querySelector('form.notice')?.getBoundingClientRect().top < 0) found.add('Confirm, which is outside the window at the end of the page');
+		return [...found].join('; ');
 	})()`
 	// defects lists what does not fit, by element name or first words.
 	defects := `(() => {
@@ -672,7 +689,8 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		}
 		const pages = document.querySelector('.side nav').getBoundingClientRect();
 		const here = document.querySelector('.side nav [aria-current]')?.getBoundingClientRect();
-		if (here && (here.top < pages.top - 1 || here.bottom > pages.bottom + 1)) found.push('the entry of the current page is outside the list of pages');
+		if (here && (here.top < pages.top + 4 || here.bottom > pages.bottom - 4)) found.push('the entry of the current page, with the outline that it has with the focus, is outside the list of pages');
+		if (here && document.querySelector('.side nav').scrollTop > 0 && here.bottom < pages.bottom - 10) found.push('the list of pages is scrolled further than to the entry of the current page');
 		const pen = document.createElement('canvas').getContext('2d');
 		const needs = (el, text) => {
 			const style = getComputedStyle(el);
@@ -746,11 +764,32 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	// free to be scrolled.
 	b.Resize(1366, 768)
 	b.Wait("the list of pages to scroll to its top", `(() => { const list = document.querySelector('.side nav'); list.scrollTop = 0; return list.scrollTop === 0; })()`, 5*time.Second)
-	// In a window as low as at 400 percent zoom, the box and the Save bar
-	// would leave no room for the page, so the box scrolls away with it.
-	b.Resize(341, 192)
+	// In a window as low as at 400 percent zoom, 768 pixels less the browser's
+	// own bars, the box and the Save bar would leave no room for the page, so
+	// the box scrolls away with it.
+	b.Resize(341, 162)
 	if away := b.Do(`scrollTo(0, 2000), document.querySelector('form.notice').getBoundingClientRect().bottom < 0`); away != true {
-		t.Error("in a window 192 pixels high, the box that asks for the confirmation still covers the page")
+		t.Error("in a window 162 pixels high, the box that asks for the confirmation still covers the page")
+	}
+	// Above the Save bar there is room for a drop-down and for the first line
+	// of a text area, whose letters begin some pixels under its top. Half a
+	// pixel does not count, because a page scrolls by whole ones. Firefox can
+	// leave a part of either outside.
+	if cut := b.Do(`(() => {
+		const cut = new Set();
+		for (const el of navigator.userAgent.includes('Firefox') ? [] : document.querySelectorAll('main :is(select, textarea)')) {
+			for (let from = -60; from < 200; from += 10) {
+				document.activeElement.blur();
+				scrollBy(0, el.getBoundingClientRect().top - from);
+				el.focus();
+				const at = el.getBoundingClientRect();
+				const [top, bottom] = el.matches('textarea') ? [at.top + 15, at.top + 28] : [at.top, at.bottom];
+				if (top < -0.5 || bottom > document.querySelector('.save').getBoundingClientRect().top + 0.5) cut.add(el.name);
+			}
+		}
+		return [...cut].join('; ');
+	})()`); cut != "" {
+		t.Errorf("in a window 162 pixels high, a control that has the focus is cut off or behind the Save bar: %v", cut)
 	}
 }
 
@@ -1224,9 +1263,32 @@ func usersRows(t *testing.T, b *browsertest.Browser) {
 	tick(hosts[50], false)
 	check("after a box of one row was ticked", hosts)
 
+	// A click on the words of the last site that shows whole leaves the list
+	// where it is. Under the second click of a double click would otherwise be
+	// the next site, and saved at once.
+	b.Do(counts)
+	var x, y float64
+	if _, err := fmt.Sscan(fmt.Sprint(b.Do(`(() => {
+		window.list = document.querySelector(':popover-open');
+		list.scrollTop = 50;
+		const words = [...list.children].findLast((label) => label.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom);
+		window.box = words.firstChild;
+		window.was = box.checked;
+		const { left, right, top, bottom } = words.getBoundingClientRect();
+		return (left + right) / 2 + ' ' + (top + bottom) / 2;
+	})()`)), &x, &y); err != nil {
+		t.Fatal(err)
+	}
+	b.Press(x, y)
+	b.Wait("the answer to a click on a site's words", `window.answers === 1 && !document.querySelector('form[aria-busy]')`, patience)
+	if moved := b.Do(`box.checked === was ? 'nothing was ticked' : list.scrollTop === 50 ? '' : 'the list moved from 50 to ' + list.scrollTop`); moved != "" {
+		t.Errorf("after a click on a site's words: %v", moved)
+	}
+	check("after a click on a site's words", hosts)
+
 	// Two rows changed at once, the answer to the first being late: the page
 	// ends with both, and asks before it is left while the second one waits.
-	b.Do(counts)
+	b.Do(`window.answers = 0`)
 	first := service.hold(http.MethodPost)
 	for _, host := range hosts[30:32] {
 		b.Do(`(() => { window.box = document.querySelector('#sites-` + strconv.FormatInt(host.ID, 10) + ` input:not(:checked)'); window.box.click(); })()`)
