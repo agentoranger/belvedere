@@ -293,18 +293,17 @@ func Brief(text string) string {
 	return strings.ToValidUTF8(text[:min(len(text), 300)], "")
 }
 
-// refusal classifies an error response. A 4xx other than 429 is a *Refused.
-// Anything else, 429 included, is ErrUnavailable; every 429, and any such
-// answer with Retry-After, is also a *pace.Wait.
+// refusal classifies an error response. A 4xx other than 429 is a *Refused if
+// it has Microsoft's error code. Without one it is not Microsoft's word on the
+// request but, for example, the page of a proxy in between, and like any other
+// response it is ErrUnavailable. Every 429, and any 5xx with Retry-After, is
+// also a *pace.Wait.
 func (s *Service) refusal(status int, header http.Header, code, detail string) error {
-	refused := &Refused{Status: status, Code: code, Detail: Brief(detail)}
-	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
-		return refused
-	}
-	if status < 400 {
-		// Wrap only the text, so that errors.As does not find a *Refused
-		// inside an outage error.
-		return unavailable(errors.New(refused.Error()))
+	if status < 500 && status != http.StatusTooManyRequests {
+		if status >= 400 && code != "" {
+			return &Refused{Status: status, Code: code, Detail: Brief(detail)}
+		}
+		return unavailable(fmt.Errorf("an unexpected response (%d)", status))
 	}
 	err := unavailable(&Busy{Status: status, Code: code})
 	wait, stated := pace.RetryAfter(header.Get("Retry-After"), s.now())

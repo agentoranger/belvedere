@@ -853,6 +853,7 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		{"is accepted in an answer that breaks off", mail, torn(http.StatusAccepted), true},
 		{"is accepted in an answer with a page", mail, page(http.StatusAccepted), true},
 		{"is answered with a page", mail, page(http.StatusOK), false},
+		{"is answered with a page that forbids it", mail, page(http.StatusForbidden), false},
 		{"is answered with a redirect and a page", mail, page(http.StatusFound), false},
 		{"is answered with a choice of addresses and a page", mail, page(http.StatusMultipleChoices), false},
 		{"is answered with 504", mail, status(http.StatusGatewayTimeout), true},
@@ -1228,32 +1229,36 @@ func TestGraphCallCarriesTokenAndAsksForJSON(t *testing.T) {
 	}
 }
 
-// 2xx is success, 4xx other than 429 a rejection with Microsoft's code, and
-// any other status an outage.
+// 2xx is success, 4xx other than 429 with Microsoft's error code a rejection,
+// and any other response an outage: without the code it is not Microsoft's word
+// on this one message, and taken for it, each message in turn would be lost.
 func TestGraphStatusDecidesSuccessRejectionOrOutage(t *testing.T) {
 	t.Parallel()
-	const success, rejection, outage = "success", "a rejection", "an outage"
-	status := http.StatusOK
-	f := script(t, func(*http.Request) (int, string) {
-		return status, `{"error":{"code":"Some_Code","message":"Some words."}}`
-	})
+	const success, rejection, outage, coded = "success", "a rejection", "an outage", `{"error":{"code":"Some_Code","message":"Some words."}}`
+	status, body := http.StatusOK, ""
+	f := script(t, func(*http.Request) (int, string) { return status, body })
 	for _, test := range []struct {
 		status int
+		body   string
 		want   string
 	}{
-		{200, success},
-		{204, success},
-		{299, success},
-		{300, outage},
-		{399, outage},
-		{400, rejection},
-		{404, rejection},
-		{429, outage},
-		{499, rejection},
-		{500, outage},
-		{503, outage},
+		{200, coded, success},
+		{204, coded, success},
+		{299, coded, success},
+		{300, coded, outage},
+		{399, coded, outage},
+		{400, coded, rejection},
+		{404, coded, rejection},
+		{429, coded, outage},
+		{499, coded, rejection},
+		{500, coded, outage},
+		{503, coded, outage},
+		{400, "", outage},
+		{403, "<p>Blocked.</p>", outage},
+		{404, `{"message":"No such page."}`, outage},
+		{499, "", outage},
 	} {
-		status = test.status
+		status, body = test.status, test.body
 		err := f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))
 		r, rejected := errors.AsType[*Refused](err)
 		got := "neither"
@@ -1266,7 +1271,7 @@ func TestGraphStatusDecidesSuccessRejectionOrOutage(t *testing.T) {
 			got = outage
 		}
 		if got != test.want {
-			t.Errorf("a call that Microsoft Graph answers with the status %d: error %v, which is %s; want %s", test.status, err, got, test.want)
+			t.Errorf("a call that is answered with the status %d and the body %q: error %v, which is %s; want %s", test.status, test.body, err, got, test.want)
 		}
 	}
 }
