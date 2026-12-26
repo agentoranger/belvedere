@@ -1,9 +1,10 @@
 {{define "content"}}
 <p class="lead">Configure automatic updates. An update upgrades the system packages, then builds and starts the newest release and web server.</p>
 
-<div class="cards" id="run"{{if .Busy}} data-live="1"{{end}}>
-{{if not .Busy}}{{template "answer" .Answer}}{{end}}
-
+{{template "answer" .Answer}}
+{{/* The page follows a run, and a change to the web server until it is confirmed
+or undone: no run starts before that. */ -}}
+<div class="cards" id="run"{{if .Busy}} data-live="1"{{else if .Answer.Pending}} data-live="2"{{end}}>
 <div class="columns">
 <section class="card">
 <h2>Deployment Status</h2>

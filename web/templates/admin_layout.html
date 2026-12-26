@@ -59,16 +59,19 @@ corner of the window. For a user who is not signed in it is part of the page,
 above the form, where a user looks for the reason a sign-in failed. */}}
 {{define "said"}}<p class="problem" role="alert">{{.Problem}}</p>
 <p class="ok" role="status">{{.Done}}</p>{{end}}
+{{/* What the root job said, in a slot: a place in the page that is there also
+while it is empty, so that the script renews the page around it one for one,
+and a form that is being filled in stays. */}}
 {{define "answer"}}
-{{if .Waiting}}<p id="answer" data-live="2" hidden></p>
-{{end}}{{with .Pending}}<form method="post" action="/admin/web/confirm" class="notice" role="alert">
+<div class="slot" id="answer"{{if .Waiting}} data-live="2"{{end}}>
+{{with .Pending}}<form method="post" action="/admin/web/confirm" class="notice" role="alert">
   <input type="hidden" name="serial" value="{{.Serial}}">
   The web server runs the new settings. Confirm that this page still works by {{$.Until}}, or the previous settings are restored.
   <button class="primary">{{icon "verified"}}<span>Confirm</span></button>
 </form>
 {{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
 {{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute; after an upgrade, at the next update.</p>
-{{end}}
+{{end}}</div>
 {{end}}
 {{define "trusted"}}{{with .Authorities}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}
   {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}{{end}}

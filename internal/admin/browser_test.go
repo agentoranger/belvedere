@@ -234,9 +234,15 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 
 	// The kiosk list refreshes until the tablet enters its one-time code,
-	// then shows the full page without it.
+	// then shows the full page without it. Until then only the list is
+	// renewed: the notice of the last action stays.
+	b.Do(counts)
 	b.Do(`(() => { const form = document.querySelector('form[action="/admin/kiosks"]'); form.elements.label.value = 'Side door'; form.requestSubmit(); })()`)
 	b.Wait("the one-time code and the self-refreshing kiosk list", loaded+` && !!document.querySelector('code.big') && document.querySelector('#kiosks').dataset.live === '5'`, patience)
+	b.Wait("the answer and two refreshes of the kiosk list", `window.answers >= 3`, patience)
+	if said := b.Text("body > .ok"); said == "" {
+		t.Error("a refresh of the kiosk list took the notice of the last action off the page")
+	}
 	if _, err := f.store.Enroll(t.Context(), b.Text("code.big"), nil, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +272,14 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 	if f.settings.Get().Organization != "Example Works" {
 		t.Errorf("the saved organization is %q, want \"Example Works\"", f.settings.Get().Organization)
+	}
+	// Nor does one that was saved and is answered with an error all the same.
+	b.Open(server.URL + "/admin/m365")
+	b.Wait("the Microsoft 365 page with its guarded form", loaded+` && !!document.querySelector('form[data-guard] input[name=tenant]')`, patience)
+	b.Do(typed("input[name=tenant]", "7e57ab1e-0000-4000-8000-0000000000ff") + `; document.querySelector('form[data-guard]').requestSubmit()`)
+	b.Wait("the notice that the registration was saved, and that its test failed", `document.querySelector('body > .problem').textContent.startsWith('Successfully saved the settings.\nFailed to connect')`, patience)
+	if asks := b.Do(asksFirst); asks != false {
+		t.Error("leaving a form that was saved asks for confirmation when the test after it failed")
 	}
 
 	// An action that answers as the last one did writes its notice again,
@@ -434,6 +448,86 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	b.Wait("the Dashboard after signing in again", `location.pathname === '/admin/' && document.body.className === 'app' && window.kept === true`, patience)
 }
 
+// A hidden page asks for nothing. A refresh that came due meanwhile is made as
+// soon as the page is shown again, not at the next interval.
+func TestHiddenPageIsUpToDateOnceShownInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	var polls atomic.Int64
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Sec-Fetch-Dest") == "empty" {
+			polls.Add(1)
+		}
+		f.handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	// The page is hidden from its start until the test shows it.
+	if err := b.Call("Page.addScriptToEvaluateOnNewDocument", map[string]any{
+		"source": `Object.defineProperty(document, 'hidden', { get: () => !window.shown })`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b.Open(server.URL + "/admin/")
+	b.Wait("the Dashboard", loaded+` && !!document.querySelector('#day[data-live="30"]')`, 5*time.Second)
+	// The page's one refresh is due after 0.6 seconds in a test's browser. No
+	// timer is set after it, so that only the page's return can bring the guest.
+	b.Do(`window.setTimeout = () => 0`)
+	time.Sleep(time.Second)
+	if n := polls.Load(); n != 0 {
+		t.Errorf("a hidden page was refreshed %d times, want 0", n)
+	}
+	f.checkIn(1, "Ada Lovelace", "Example Works", f.now)
+	b.Do(`window.shown = true; document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))`)
+	b.Wait("the guest who checked in while the page was hidden", `document.querySelector('#day').innerText.includes('Ada Lovelace')`, 5*time.Second)
+	if n := polls.Load(); n != 1 {
+		t.Errorf("the page shown again was refreshed %d times, want 1", n)
+	}
+}
+
+// A refresh puts a new row in its place and takes an old one away. The rows
+// that stay are the same elements, and the focus stays in them.
+func TestRefreshKeepsTheOtherRowsInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	expect := func(name string) store.Expected {
+		t.Helper()
+		guest, err := f.store.Expect(t.Context(), store.Expected{Site: "NYC", Day: f.day(0), Name: name, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin@example.com"}, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return guest
+	}
+	bob := expect("Bob Brown")
+	expect("Cleo Clark")
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	b.Open(server.URL + "/admin/")
+	shows := func(names string) {
+		t.Helper()
+		b.Wait("the Dashboard to list "+names, loaded+` && [...document.querySelectorAll('#day tbody a')].map((a) => a.textContent).join(', ') === '`+names+`'`, 5*time.Second)
+	}
+	shows("Bob Brown, Cleo Clark")
+	b.Do(`window.cleo = [...document.querySelectorAll('#day tbody a')].at(-1); window.cleo.focus()`)
+
+	// Visits are listed before the guests who are expected.
+	f.checkIn(1, "Ada Adams", "Example Works", f.now)
+	shows("Ada Adams, Bob Brown, Cleo Clark")
+	if err := f.store.RemoveExpected(t.Context(), bob.ID, store.User{Role: store.RoleAdministrator}); err != nil {
+		t.Fatal(err)
+	}
+	shows("Ada Adams, Cleo Clark")
+	expect("Dan Dean")
+	shows("Ada Adams, Cleo Clark, Dan Dean")
+	if b.Do(`document.activeElement === window.cleo && window.cleo.textContent === 'Cleo Clark'`) != true {
+		t.Error("a row that stayed on the page lost the focus in a refresh, or became another guest's")
+	}
+}
+
 // Side-by-side buttons have one gap on every page. Five seconds per page is
 // enough in parallel with the package's other tests.
 func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
@@ -473,8 +567,10 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 // without a place to break; the list of pages shows the current page's
 // entry. No field cuts its value, placeholder or longest option; a one-line
 // explanation is one line; Copy stands beside its value; side-by-side fields
-// share a line with their labels; Sign out is in the window; a focused field
-// is not behind the Save bar. Five seconds per page is enough in parallel.
+// share a line with their labels; Sign out is in the window. A control that
+// has the focus is not behind the Save bar or the box that asks to confirm a
+// change, which is in the window at the end of the page, too; both also on a
+// phone. Five seconds per page is enough in parallel.
 func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -518,9 +614,28 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	t.Cleanup(server.Close)
 	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
-	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
-		t.Fatal(err)
+	resize := func(width, height int) {
+		t.Helper()
+		if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// covered lists the controls that are behind a bar when they have the
+	// focus, down the page and up again: a control comes into view at the end
+	// of the window that it is nearer to.
+	covered := `(() => {
+		const bars = [...document.querySelectorAll('.save, form.notice')];
+		const controls = [...document.querySelectorAll('main :is(a[href], button, input, select, textarea, summary):not(:disabled)')]
+			.filter((el) => bars.length && el.getClientRects().length && !bars.some((bar) => bar.contains(el)));
+		const found = [...controls, ...controls.toReversed()].filter((el) => {
+			el.focus();
+			const at = el.getBoundingClientRect();
+			return bars.map((bar) => bar.getBoundingClientRect()).some((bar) => at.bottom > bar.top + 0.5 && at.top < bar.bottom - 0.5);
+		}).map((el) => el.name || el.textContent.trim().slice(0, 50));
+		scrollTo(0, document.documentElement.scrollHeight);
+		if (document.querySelector('form.notice')?.getBoundingClientRect().top < 0) found.push('Confirm, which is outside the window at the end of the page');
+		return [...new Set(found)].join('; ');
+	})()`
 	// defects lists what does not fit, by element name or first words.
 	defects := `(() => {
 		for (const folded of document.querySelectorAll('details')) folded.open = true;
@@ -573,31 +688,42 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		}
 		const out = document.querySelector('.me button').getBoundingClientRect();
 		if (out.top < 0 || out.bottom > innerHeight) found.push('Sign out is outside the window, at ' + Math.round(out.bottom) + ' of ' + innerHeight + ' pixels');
-		const bar = document.querySelector('.save');
-		for (const el of bar ? document.querySelectorAll('main :is(input, select, textarea):enabled') : []) {
-			if (!shown(el)) continue;
-			el.focus();
-			const [field, cover] = [el.getBoundingClientRect(), bar.getBoundingClientRect()];
-			if (field.bottom > cover.top + 0.5 && field.top < cover.bottom - 0.5) say('the field is behind the Save bar when it has the focus:', el);
-		}
 		return found.join('; ');
 	})()`
 	fits := func(path string) {
 		t.Helper()
+		resize(1366, 768)
 		b.Open(server.URL + path)
 		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)
 		if found := b.Do(defects); found != "" {
 			t.Errorf("%s at 1366 by 768 pixels: %v", path, found)
 		}
+		if found := b.Do(covered); found != "" {
+			t.Errorf("%s at 1366 by 768 pixels: behind a bar with the focus: %v", path, found)
+		}
+		// On a phone, both bars have more lines.
+		resize(390, 844)
+		if found := b.Do(covered); found != "" {
+			t.Errorf("%s at 390 by 844 pixels: behind a bar with the focus: %v", path, found)
+		}
 	}
 	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database log account") {
 		fits("/admin/" + strings.TrimSuffix(page, "home"))
 	}
-	// The kiosk's own build has a validated module, which the page names.
-	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web,
+	// The kiosk's own build has a validated module, which the page names. A
+	// change waits for its confirmation, which three pages ask for.
+	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web, Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)},
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: "v2.11.9-go1.27.5+v4_7b9623a3", Module: "v1.26.0-cd900eea",
 			Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
-	fits("/admin/web")
+	for _, page := range []string{"certificate", "updates", "web"} {
+		fits("/admin/" + page)
+	}
+	// In a window as low as at 400 percent zoom, the box and the Save bar
+	// would leave no room for the page, so the box scrolls away with it.
+	resize(341, 192)
+	if away := b.Do(`scrollTo(0, 2000), document.querySelector('form.notice').getBoundingClientRect().bottom < 0`); away != true {
+		t.Error("in a window 192 pixels high, the box that asks for the confirmation still covers the page")
+	}
 }
 
 // The Web Server page's cards take three columns in a wide window and two in
@@ -747,6 +873,101 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		}
 		b.Wait("the Copy button to say Copy again", `document.querySelector('[data-copy="fingerprint"] span').textContent === 'Copy'`, 5*time.Second)
 	}
+}
+
+// The Web Server page while a saved change is applied. Whatever the root job
+// answers, the page keeps what is not saved: text typed since, also beside
+// choices that the script disabled, a preview, and a refused form. Confirm is
+// sent without leaving the page, which keeps that text as well; not on another
+// page, where its answer would take the place of the text.
+func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	web := system.Defaults().Web
+	web.Groups = []string{"x25519mlkem768"}
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+	// waiting opens the page after a change, and types a hostname into it.
+	waiting := func(name string) {
+		t.Helper()
+		if err := f.system.SaveWeb(web); err != nil {
+			t.Fatal(err)
+		}
+		b.Open(server.URL + "/admin/web")
+		b.Wait("the Web Server page, waiting for the root job", loaded+` && !!document.querySelector('#answer[data-live]')`, patience)
+		b.Do(typed("textarea[name=names]", name) + `; window.kept = true`)
+	}
+	// status is the root job's answer to the change, and answered waits for it.
+	status := func(problem string, pending *system.Pending) {
+		f.rootStatus(system.Status{Caddy: "v2.11.9", Problem: problem, Web: system.WebState{Active: &web, Pending: pending, Verified: &system.Verification{At: f.now, Checks: len(web.Groups)},
+			Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
+	}
+	answered := func(problem string, pending *system.Pending) {
+		t.Helper()
+		status(problem, pending)
+		b.Wait("the root job's answer", `!document.querySelector('#answer[data-live]') && document.querySelector('#verified').textContent.includes('v2.11.9')`, patience)
+	}
+	holds := func(name, after string) {
+		t.Helper()
+		if names := b.Do(`document.querySelector('textarea[name=names]').value`); names != name || b.Do(`window.kept`) != true || b.Do(asksFirst) != true {
+			t.Errorf("after %s, the hostnames typed are %q, on the same page: %v, asked about before it is left: %v; want %q, true and true", after, names, b.Do(`window.kept`), b.Do(asksFirst), name)
+		}
+	}
+
+	// The root job has never reported, then answers with two things at once.
+	waiting("typed.example.com")
+	pending := &system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(3 * time.Minute)}
+	answered("Failed to delete the expired logs.", pending)
+	holds("typed.example.com", "an answer that asks for a confirmation and reports a problem")
+	b.Click("form.notice button")
+	b.Wait("the notice that the change was confirmed", `document.querySelector('.ok[role]').textContent.startsWith('Successfully confirmed')`, patience)
+	if got := f.system.Request().Confirm; got != pending.Serial {
+		t.Errorf("Confirm recorded the serial %d, want %d", got, pending.Serial)
+	}
+	holds("typed.example.com", "the confirmation")
+
+	for button, name := range map[string]string{`button[name="preview"]`: "previewed.example.com", ".save .primary": "refused_name"} {
+		waiting(name)
+		b.Click(button)
+		b.Wait("the service's answer to "+button, `!document.querySelector('[aria-busy]') && !!document.querySelector('.problem[role]:not(:empty), .ok[role]:not(:empty)')`, patience)
+		answered("", nil)
+		holds(name, "the root job's answer that followed "+button)
+		b.Do(typed("textarea[name=names]", "saved.example.com"))
+		b.Click(".save .primary")
+		b.Wait("the notice that the settings were saved", `document.querySelector('.ok[role]').textContent.startsWith('Successfully saved')`, patience)
+		if b.Do(asksFirst) != false {
+			t.Errorf("after %s and then Save, the page asks before it is left", button)
+		}
+	}
+	b.Click(`button[name="preview"]`)
+	b.Wait("the preview of the saved settings", `document.querySelector('.ok[role]').textContent.startsWith('Successfully generated a preview')`, patience)
+	if b.Do(asksFirst) != false {
+		t.Error("after a preview of what is saved, the page asks before it is left")
+	}
+
+	// Nobody confirms: the box goes, and both cards show what is restored.
+	waiting("typed.example.com")
+	answered("", &system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(3 * time.Minute)})
+	web = system.Defaults().Web
+	status("Failed to keep the change.", nil)
+	b.Wait("the restored settings", fmt.Sprintf(`!document.querySelector('form.notice, [data-live]') && document.querySelector('#active').textContent.includes('Preferred') &&
+		document.querySelector('#verified').textContent.includes('%d handshakes')`, len(web.Groups)), patience)
+	holds("typed.example.com", "the undoing of the change")
+
+	status("", &system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(3 * time.Minute)})
+	b.Open(server.URL + "/admin/updates")
+	b.Wait("the Updates page, which asks for the confirmation", loaded+` && !!document.querySelector('form.notice')`, patience)
+	b.Do(typed("select[name=delay]", "0"))
+	if left := b.Do(`document.querySelector('form.notice').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))`); left != true {
+		t.Error("the script sends Confirm from the Updates page, whose unsaved schedule the answer replaces")
+	}
+	status("Failed to keep the change.", nil)
+	b.Wait("the end of the change on the Updates page, beside the schedule that is not saved", `!document.querySelector('form.notice, [data-live]') &&
+		document.querySelector('#answer').textContent.includes('Failed to keep the change.') && document.querySelector('select[name=delay]').value === '0'`, patience)
 }
 
 // The TLS Certificate page puts the active certificate beside its renewal in
@@ -936,7 +1157,7 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 // While a POST waits for its answer, an open question stays as it is, the
 // page asks before it is left with another change still unsent, a link leads
 // where it says even in a browser that ends the POST, and Sign out does not
-// wait.
+// wait. After it, an older refresh changes nothing.
 func TestUnansweredPostInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -993,6 +1214,21 @@ func TestUnansweredPostInABrowser(t *testing.T) {
 	}
 	b.Click(`dialog button[value=yes]`)
 	b.Wait("the new kiosk and the revoked one", `window.kept === true && ['Back door', 'Revoked'].every((text) => document.querySelector('#kiosks').innerText.includes(text))`, patience)
+
+	// A refresh from before a change that arrives after its answer does not
+	// take the change off the page again. No later refresh is made, which
+	// would put it back.
+	late := service.hold(http.MethodGet)
+	late.wait(t)
+	b.Do(`(() => { const real = window.setTimeout; window.setTimeout = (fn, ms) => ms ? 0 : real(fn); window.answers = 0; })()`)
+	register("Dock door")
+	third := `document.querySelector('#kiosks').innerText.includes('Dock door')`
+	b.Wait("the answer about the third kiosk", `window.answers === 1 && `+third, patience)
+	close(late.pass)
+	b.Wait("the late refresh", `window.answers === 2`, patience)
+	if b.Do(third) != true {
+		t.Error("a refresh that arrived late took the new kiosk off the page")
+	}
 
 	// Three guests removed at once. The answer to the first replaces the
 	// other two rows, and the third removal still waits.

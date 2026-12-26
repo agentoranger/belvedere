@@ -125,7 +125,7 @@ func TestWebServerPage(t *testing.T) {
 	// A change is saved as a request for the root job, and the notice says
 	// so. The page polls, with or without JavaScript, until the job answers,
 	// showing no text of its own meanwhile.
-	const waits = `<p id="answer" data-live="2" hidden></p>`
+	const waits = `id="answer" data-live="2">`
 	form := url.Values{"tls": {"1.2"}, "group": {"x25519", "x25519mlkem768"}, "suite": {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"}, "http3": {"on"}, "compress": {"gzip"}}
 	w = f.request("POST", "/admin/web", session, form)
 	request := f.system.Request()
@@ -502,6 +502,9 @@ func TestUpdatesPage(t *testing.T) {
 			if !strings.Contains(w.Body.String(), mark) {
 				t.Errorf("%s, the page does not follow the update run: it lacks %s", what, mark)
 			}
+		}
+		if strings.Contains(w.Body.String(), `id="answer" data-live`) {
+			t.Errorf("%s, the page also waits for an answer about the web server, which the run delays", what)
 		}
 		for _, text := range want {
 			if !strings.Contains(w.Body.String(), text) {

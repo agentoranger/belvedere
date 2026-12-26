@@ -1,15 +1,18 @@
 {{define "content"}}
 <p class="lead">Configure the web server's hostnames, HTTP, and TLS.</p>
 {{template "answer" .Answer}}
+{{/* A change that nobody confirms is undone, so the two cards that show what is
+in force follow it until then. */ -}}
+{{$follows := or .Answer.Waiting .Answer.Pending}}
 
-<form method="post" action="/admin/web" class="cards" data-guard>
+<form method="post" action="/admin/web" class="cards" data-guard="/admin/web/confirm">
   <div class="board web">
-  <section class="card active">
+  <section class="card active" id="active"{{if $follows}} data-live="2"{{end}}>
   <h2>Active Configuration</h2>
   {{with .InForce}}<dl>{{template "effective" .}}</dl>{{else}}{{with $.Problem}}<p class="problem">{{.}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}{{end}}
   </section>
 
-  <section class="card verified">
+  <section class="card verified" id="verified"{{if $follows}} data-live="2"{{end}}>
   <h2>Verification</h2>
   <dl>
     {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}</dd>

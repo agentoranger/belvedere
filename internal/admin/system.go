@@ -446,7 +446,8 @@ type updatesPage struct {
 	Output   string
 	Busy     bool
 	Starting bool
-	Answer   answer
+	// Answer is empty while Busy, when the run says more.
+	Answer answer
 	// Components are what runs here, to hold against Advisories, the
 	// repository's SECURITY.md on GitHub, or "" if it is not there. Caddy is
 	// the web server among them.
@@ -540,7 +541,7 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	outcome, _ := h.system.Outcome()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
-		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended), Answer: h.answer(r, state),
+		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended),
 		Components: components(status.Web.Capabilities), Caddy: status.Web.Capabilities,
 	}
 	for value, label := range hours {
@@ -572,6 +573,9 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	}
 	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
+	if !page.Busy {
+		page.Answer = h.answer(r, state)
+	}
 	return page
 }
 

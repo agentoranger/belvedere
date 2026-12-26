@@ -537,7 +537,7 @@ func (b *browser) applied(path string) {
 	// within seconds. The page marks a change the root job has not answered.
 	eventually(30*time.Second, func() bool {
 		p, err := b.try(http.MethodGet, path, "", nil)
-		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) {
+		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer" data-live`) {
 			return false
 		}
 		// The layout always contains the notice element, even when it is

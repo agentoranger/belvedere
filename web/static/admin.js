@@ -6,7 +6,8 @@
 //   data-tail        its text only grows: new text is appended at the end
 //   data-confirm     a button's confirmation question, asked before its form is submitted
 //   data-copy="id"   a button that copies the text of the element with that id
-//   data-guard       a form with unsubmitted changes is not left without confirmation
+//   data-guard       a form with unsaved changes is not left without confirmation;
+//                    it can name the action of another form that may go ahead
 //   data-now         a form that is submitted as soon as one of its fields changes
 //   data-off="sel"   a choice disabled while a field of its form matching sel is checked
 //   data-plain       a form the browser submits itself, at once, and shows the answer
@@ -17,20 +18,24 @@ document.documentElement.classList.add('scripted');
 document.cookie = `zone=${Intl.DateTimeFormat().resolvedOptions().timeZone};path=/admin;secure`;
 
 const live = () => document.querySelectorAll('[data-live][id]');
-const load = (address, how) => fetch(address, how).then(async (answer) =>
-  [answer, new DOMParser().parseFromString(await answer.text(), 'text/html')]);
+// A page is given up after ten seconds. A POST can take minutes.
+const load = (address, how = { signal: AbortSignal.timeout(10_000) }) => fetch(address, how)
+  .then(async (reply) => [reply, new DOMParser().parseFromString(await reply.text(), 'text/html')]);
 // A page of this release names this script. Any other answer (the web server's
 // error, a page of the next release) is for the browser to load.
 const ours = (page) => page.querySelector(`script[src="${new URL(import.meta.url).pathname}"]`);
 
-// The forms with unsubmitted input. A data-guard form is not left without
+// The forms with unsaved input. A data-guard form is not left without
 // confirmation, by a link, closing the window, or submitting another form (the
-// script leaves that submission to the browser, which asks). Nor is a page with
-// two POSTs unanswered: the second waits for its turn and is not sent yet.
+// script leaves that submission to the browser, which asks). The form whose
+// action it names goes ahead: the answer to it, unless it is the sign-in page or
+// an error, leaves the input as it is. Nor is a page with two POSTs unanswered:
+// the second waits for its turn and is not sent yet.
 const touched = new WeakSet();
 let unanswered = 0;
-const unsent = (but) =>
-  [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
+const guards = (form) => touched.has(form) && 'guard' in form.dataset;
+const unsent = (but) => [...document.forms].some((form) =>
+  form !== but && guards(form) && form.dataset.guard !== but?.getAttribute('action'));
 addEventListener('beforeunload', (event) => (unsent() || unanswered > 1) && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
 // A data-now form's answer is a new page, whose refusals follow() applies.
@@ -48,10 +53,10 @@ const refuse = () => document.querySelectorAll('[data-off]').forEach((input) =>
 // renew updates an element to the server's version, leaving what matches, so
 // scroll, focus and typed input survive. Matching children at both ends stay;
 // between them, equal counts are renewed one for one, else replaced. A typed-in
-// form that differs is replaced whole, and one still busy is left to its own
-// answer. What the reader opened stays open.
+// form that differs is replaced whole, but one that guards its changes stays, as
+// does one still busy, which has its own answer. What the reader opened stays open.
 function renew(old, now) {
-  if (old.isEqualNode(now) || old.ariaBusy) return;
+  if (old.isEqualNode(now) || old.ariaBusy || guards(old)) return;
   if (!old.tagName || old.tagName !== now.tagName || touched.has(old)) return old.replaceWith(now);
   const kept = (key) => key === 'open' || now.hasAttribute(key);
   for (const key of old.getAttributeNames()) if (!kept(key)) old.removeAttribute(key);
@@ -59,14 +64,12 @@ function renew(old, now) {
   const changed = [...now.attributes].filter(({ name, value }) => old.getAttribute(name) !== value);
   for (const { name, value } of changed) old.setAttribute(name, value);
   if ('tail' in old.dataset) return grow(old, now.textContent);
-  const [was, is] = [[...old.childNodes], [...now.childNodes]];
-  const most = Math.min(was.length, is.length);
-  let [first, tail] = [0, 0];
-  while (first < most && was[first].isEqualNode(is[first])) first++;
-  while (first + tail < most && was.at(-1 - tail).isEqualNode(is.at(-1 - tail))) tail++;
-  const [gone, come] = [was, is].map((all) => all.slice(first, all.length - tail));
+  const [gone, come] = [[...old.childNodes], [...now.childNodes]];
+  while (gone[0]?.isEqualNode(come[0])) [gone, come].forEach((all) => all.shift());
+  const first = gone[0] ?? null;
+  while (gone.at(-1)?.isEqualNode(come.at(-1))) [gone, come].forEach((all) => all.pop());
   if (gone.length === come.length) return gone.forEach((node, i) => renew(node, come[i]));
-  for (const node of come) old.insertBefore(node, was[was.length - tail] ?? null);
+  for (const node of come) old.insertBefore(node, first);
   for (const node of gone) node.remove();
 }
 
@@ -96,8 +99,8 @@ function show(fresh) {
 // Live elements are polled by fetching the whole page (no route returns part
 // of one) from its own path: the address of a form that the browser submitted
 // may answer no GET. Each is renewed from a copy since renew moves nodes. One
-// missing from the response gives way to an empty text; with none left, the
-// whole page is renewed.
+// missing from the response gives way to an empty text. As soon as one is live
+// no longer, what it waited for is there, and the whole page is renewed.
 let due;
 
 // follow runs whenever the page is in place: loaded, shown or polled.
@@ -109,9 +112,9 @@ function follow() {
 }
 
 async function look(mine = due) {
-  if (document.hidden) return follow(); // nobody reads it
-  const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
-  const [response, fresh] = await load(document.body.dataset.path, fresh10s).catch(() => []);
+  // Nobody reads a hidden page. Shown again, it can be hours old, so it is polled at once.
+  if (document.hidden) await new Promise((shown) => (document.onvisibilitychange = shown));
+  const [response, fresh] = await load(document.body.dataset.path).catch(() => []);
   // A POST completed meanwhile, and its page wins, or a question is open, and
   // nothing changes under it: poll again.
   if (mine !== due || document.querySelector('dialog[open]')) return follow();
@@ -119,8 +122,9 @@ async function look(mine = due) {
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or not a page of this release: the browser loads it.
   if (response.redirected || !ours(fresh)) return location.replace(response.url);
-  for (const old of live()) renew(old, fresh.getElementById(old.id)?.cloneNode(true) ?? new Text());
-  return live().length ? follow() : show(fresh);
+  const polled = live();
+  for (const old of polled) renew(old, fresh.getElementById(old.id)?.cloneNode(true) ?? new Text());
+  return live().length < polled.length ? show(fresh) : follow();
 }
 
 follow();
@@ -157,10 +161,13 @@ document.addEventListener('submit', async (event) => {
   const asks = document.querySelector('dialog[open]');
   if (asks) await new Promise((done) => asks.addEventListener('close', done, { once: true }));
   if (response.redirected) history.replaceState(null, '', response.url);
-  // The form shows the server's values, not what was typed into it.
+  // The form shows the server's values, not what was typed into it. After a
+  // refusal and a preview they are not stored, so the form is still unsaved.
+  // Another error is not a refusal: it can follow a change that was stored.
   HTMLFormElement.prototype.reset.call(form);
-  touched.delete(form);
+  const typed = touched.delete(form);
   show(fresh);
+  if (typed && (response.status === 400 || event.submitter?.name === 'preview')) touched.add(form);
 });
 
 // A data-confirm button asks first, in the layout's dialog, whose first button

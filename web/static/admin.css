@@ -100,7 +100,7 @@ small {
   position: absolute;
   inset-block-start: .5rem;
   inset-inline-start: .5rem;
-  z-index: 2;
+  z-index: 3;
   padding: .5rem 1rem;
   border-radius: var(--corner-small);
   background: var(--surface);
@@ -554,6 +554,22 @@ label.choice:has(> input:disabled) {
   background: var(--warn-soft);
 }
 
+/* A change that waits for its confirmation stays in view at any scroll, above
+   the page and under the floating notice, and a focused field scrolls to
+   below it, also where a narrow window breaks its text into more lines. Not
+   in a window that it and the Save bar would fill. */
+@media (height >= 20rem) {
+  form.notice {
+    position: sticky;
+    inset-block-start: .8rem;
+    z-index: 1;
+  }
+
+  :root:has(form.notice) {
+    scroll-padding-block-start: 11.5rem;
+  }
+}
+
 .ok {
   border-color: var(--ok);
   background: var(--ok-soft);
@@ -589,7 +605,7 @@ body > .ok {
   position: fixed;
   inset-block-start: .8rem;
   inset-inline-end: clamp(1rem, 3vw, 2.4rem);
-  z-index: 1;
+  z-index: 2;
   max-inline-size: min(48rem, calc(100vw - 2rem));
   box-shadow: var(--shadow);
   white-space: pre-line;
@@ -606,8 +622,10 @@ body > .ok {
   }
 }
 
-/* The wrapper of the layout's notices takes no part in the layout. */
-.said {
+/* The wrapper of the layout's notices, and the place of what comes and goes
+   in a page, take no part in the layout. */
+.said,
+.slot {
   display: contents;
 }
 
@@ -1697,7 +1715,7 @@ code.key {
   }
 }
 
-/* A phone's width: a list of facts has its values under their terms, since
+/* A phone's width. A list of facts has its values under their terms, since
    a term on one line would leave its value no room. */
 
 @media (width < 30rem) {
@@ -1707,6 +1725,11 @@ code.key {
 
   dt {
     white-space: normal;
+  }
+
+  /* The Save bar has two rows of buttons. */
+  :root:has(.save) {
+    scroll-padding-block-end: 8rem;
   }
 }
 
