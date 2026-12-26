@@ -90,7 +90,7 @@ func newBox(t *testing.T) *box {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	if b.desk, err = system.Open(root, b.paths.Answers); err != nil {
+	if b.desk, err = system.Open(root, b.paths.Answers, ""); err != nil {
 		t.Fatal(err)
 	}
 	// The certificate installed by provisioning, and the web server's

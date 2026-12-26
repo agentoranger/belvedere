@@ -29,8 +29,8 @@ var pairs = []struct {
 	{"accent-strong", "accent-soft", inkContrast}, {"accent-strong", "warn-soft", inkContrast},
 	{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
 	{"on-danger", "danger", inkContrast}, {"on-danger", "danger-hover", inkContrast},
-	{"ok", "surface", inkContrast}, {"ok", "ok-soft", inkContrast},
-	{"warn", "surface", inkContrast}, {"warn", "warn-soft", inkContrast},
+	{"ok", "surface", inkContrast}, {"ok", "ok-soft", inkContrast}, {"ok", "field", inkContrast},
+	{"warn", "surface", inkContrast}, {"warn", "warn-soft", inkContrast}, {"warn", "field", inkContrast},
 	{"edge", "surface", accentContrast}, {"edge", "page", accentContrast}, {"edge", "field", accentContrast},
 }
 

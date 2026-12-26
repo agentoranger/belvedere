@@ -322,7 +322,7 @@ func openDesk(t *testing.T) *Desk {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	desk, err := Open(root, answers)
+	desk, err := Open(root, answers, "")
 	if err != nil {
 		t.Fatal(err)
 	}

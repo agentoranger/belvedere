@@ -1056,6 +1056,10 @@ func updates(admin *browser, version string) {
 	appears(2*time.Minute, "the Updates page did not show the available release as the result of the update check within 2 minutes", func() bool {
 		return strings.Contains(p.body, "Update available: Belvedere "+version+".") && !busy()
 	})
+	// The list of components marks what the check found, and then what the
+	// run brought.
+	release := strings.TrimPrefix(version, "v")
+	want(strings.Contains(p.body, ">"+release+" available</small>"), "the components on the Updates page do not name the release %s that the update check found:\n%s", version, p.body)
 	p = admin.post("/admin/updates/run", url.Values{}).shows("starting an update run", http.StatusOK)
 	want(busy(), "the Updates page does not show the update run in progress after it was started:\n%s", p.body)
 	// The root job starts the update within seconds, not at the next minute,
@@ -1071,6 +1075,7 @@ func updates(admin *browser, version string) {
 	// The console shows only one run: the output of the earlier update
 	// check is gone.
 	want(!strings.Contains(p.body, "Update available: "), "the console on the Updates page still shows the output of the earlier update check (\"Update available: \"):\n%s", p.body)
+	want(strings.Contains(p.body, "<td>"+release+`<small class="pass">updated from `), "the components on the Updates page do not name the release before %s:\n%s", version, p.body)
 	say("an update run started from the Updates page installed version %s", h.Version)
 }
 

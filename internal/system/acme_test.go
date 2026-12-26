@@ -113,7 +113,7 @@ func TestDeskSavesACMEChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	desk, err := Open(root, folder)
+	desk, err := Open(root, folder, "")
 	if err != nil {
 		t.Fatal(err)
 	}

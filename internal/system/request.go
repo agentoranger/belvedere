@@ -9,6 +9,9 @@
 // each one again, generates the configuration and writes a status file the
 // service reads. No text an Administrator typed reaches the web server's
 // configuration, except a host name that passed Web.Clean.
+//
+// It also reads what the installation is made of, from the builds of the
+// update run and the lists that the run leaves of what is newer.
 package system
 
 import (

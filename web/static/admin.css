@@ -1056,6 +1056,11 @@ button.danger {
   main :is(a, button, input, select, summary):focus-visible {
     scroll-margin-block-end: 2.7rem;
   }
+
+  /* On a phone, a link in the lists of components has several lines. */
+  :root:has(form.notice) .components a:focus-visible {
+    scroll-margin-block-start: 9rem;
+  }
 }
 
 /* Tables and lists of facts. */
@@ -1069,7 +1074,8 @@ table {
   border-collapse: collapse;
 }
 
-/* A table row is one line; only a column of class text or words may wrap. */
+/* A table row is one line; only a column of class text or words may wrap, and
+   the lists of components. */
 th,
 td {
   padding: .6rem .7rem;
@@ -1079,12 +1085,21 @@ td {
   white-space: nowrap;
 }
 
-th {
-  color: var(--muted);
+th,
+h3 {
   font-size: var(--text-tiny);
   font-weight: var(--weight-strong);
   letter-spacing: .05em;
   text-transform: uppercase;
+}
+
+th {
+  color: var(--muted);
+}
+
+/* The title of one of a card's lists. */
+h3 {
+  margin-block: 1rem 0;
 }
 
 td.text,
@@ -1150,6 +1165,35 @@ td small {
   &:not(:last-child)::after {
     margin-inline: .45em;
     content: "\00B7";
+  }
+}
+
+/* The lists of components: the same three columns in each and in every
+   window, so a long name breaks. */
+.components {
+  table-layout: fixed;
+
+  & th:first-child {
+    inline-size: 28%;
+  }
+
+  & th:last-child {
+    inline-size: 31%;
+  }
+
+  & td {
+    padding-block: .4rem;
+    vertical-align: baseline;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & .pass {
+    color: var(--ok);
+  }
+
+  & .due {
+    color: var(--warn);
   }
 }
 
@@ -1742,6 +1786,19 @@ code.key {
 
   dt {
     white-space: normal;
+  }
+
+  .components :is(th, td) {
+    padding-inline: .3rem;
+  }
+
+  .components th:first-child {
+    inline-size: auto;
+  }
+
+  /* Room for the column's heading, which does not break. */
+  .components th:last-child {
+    inline-size: 5.5rem;
   }
 
   /* The Save bar has two rows of buttons. */

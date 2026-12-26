@@ -25,20 +25,21 @@ import (
 
 // Desk is the service's side of the hand-over.
 type Desk struct {
-	root    *os.Root
-	answers string
+	root               *os.Root
+	answers, installed string
 	// mu makes the read, serial increment and write of a change atomic.
 	mu sync.Mutex
 }
 
 // Open returns the service's side of the hand-over. root is the data
-// directory, and answers is the folder where the root job writes its
-// responses.
-func Open(root *os.Root, answers string) (*Desk, error) {
+// directory, answers is the folder where the root job writes its responses,
+// and installed the one that has the whole installation in it, whose
+// components a page lists.
+func Open(root *os.Root, answers, installed string) (*Desk, error) {
 	if err := root.MkdirAll(Folder, 0o700); err != nil {
 		return nil, err
 	}
-	return &Desk{root: root, answers: answers}, nil
+	return &Desk{root: root, answers: answers, installed: installed}, nil
 }
 
 func (d *Desk) read(name string) ([]byte, error) {
@@ -288,15 +289,26 @@ func (d *Desk) dropPending() error {
 	return errors.Join(errs...)
 }
 
-// answer reads one of root's response files. A symbolic link cannot lead
-// outside the folder.
+// answer reads one of root's response files.
 func (d *Desk) answer(name string) ([]byte, error) {
-	file, err := os.OpenInRoot(d.answers, name)
+	text, _, err := readIn(d.answers, name)
+	return text, err
+}
+
+// readIn reads a file in one of root's folders, and when it was written. A
+// symbolic link cannot lead outside the folder.
+func readIn(folder, name string) (text []byte, written time.Time, err error) {
+	file, err := os.OpenInRoot(folder, name)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, MaxFile))
+	info, err := file.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	text, err = io.ReadAll(io.LimitReader(file, MaxFile))
+	return text, info.ModTime(), err
 }
 
 // Status returns root's status, or the zero value if there is none yet.

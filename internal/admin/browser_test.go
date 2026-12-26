@@ -754,11 +754,37 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	}
 	// The kiosk's own build has a validated module, which the page names. A
 	// change waits for its confirmation, which three pages ask for.
+	const build = "v2.11.9-go1.27.5+v4_7b9623a3"
+	f.installCaddy(build)
 	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web, Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)},
-		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: "v2.11.9-go1.27.5+v4_7b9623a3", Module: "v1.26.0-cd900eea",
+		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: build, Module: "v1.26.0-cd900eea",
 			Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
 	fits("/admin/certificate", "acme", "request", "self")
 	fits("/admin/updates")
+	// What there is to notice about a component is marked in a color.
+	if colors := b.Do(`(() => {
+		const drawn = (el) => getComputedStyle(el).color;
+		const named = (name) => {
+			const el = document.body.appendChild(document.createElement('i'));
+			el.style.color = 'var(' + name + ')';
+			const color = drawn(el);
+			el.remove();
+			return color;
+		};
+		return [...document.querySelectorAll('.components small')].map((mark) => {
+			const [name] = ['ok', 'warn', 'muted'].filter((name) => drawn(mark) === named('--' + name));
+			return mark.textContent + ': ' + (mark.checkVisibility() ? name : 'hidden');
+		}).join('; ');
+	})()`); colors != "updated from 3.25.0: ok; 1.1.0 available: warn; 1.44.0 held back: muted" {
+		t.Errorf("the marks in the list of components have the colors: %v", colors)
+	}
+	// The components have their three columns in every window.
+	for _, width := range []int{1920, 768, 390, 320} {
+		b.Resize(width, 844)
+		if cut := b.Do(`[...document.querySelectorAll('.scroll:has(.components), .components :is(th, td)')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent.trim().slice(0, 50)).join('; ')`); cut != "" {
+			t.Errorf("/admin/updates at %d pixels wide: the list of components is wider than its card, or a cell than its column: %v", width, cut)
+		}
+	}
 	fits("/admin/web")
 	// The list of pages, open at the entry of a page near its end, is then
 	// free to be scrolled.

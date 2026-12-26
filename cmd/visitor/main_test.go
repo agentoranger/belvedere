@@ -1082,7 +1082,7 @@ func newScheduled(t *testing.T) *scheduled {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.desk, err = system.Open(root, s.answers); err != nil {
+	if s.desk, err = system.Open(root, s.answers, ""); err != nil {
 		t.Fatal(err)
 	}
 	registration, err := m365.Open(m365.Options{Root: root})

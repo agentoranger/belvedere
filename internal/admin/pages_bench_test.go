@@ -94,6 +94,7 @@ func BenchmarkStaffPages(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	f.installCaddy("v2.11.9-go1.27.5+v4_7b9623a3")
 	// An ended update run's output, as long as a build's.
 	text := &strings.Builder{}
 	for n := range 2000 {

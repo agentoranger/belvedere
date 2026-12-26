@@ -10,7 +10,7 @@ or undone: no run starts before that. */ -}}
 <h2>Deployment Status</h2>
 <dl>
   <dt>Release</dt><dd><code>{{.Version}}</code></dd>
-  {{with .Caddy.Caddy}}<dt>Web server</dt><dd>Caddy <code>{{.}}</code>{{if not $.Caddy.Build}}<small>From Alpine's package. An update builds the newest one.</small>{{end}}</dd>{{end}}
+  {{with .Caddy.Program.Version}}<dt>Web server</dt><dd>Caddy <code>{{.}}</code>{{if not $.Caddy.Name}}<small>From Alpine's package. An update builds the newest one.</small>{{end}}</dd>{{end}}
   <dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{else}}Not scheduled{{end}}</dd>
   {{if and .Next .Later}}<dt>Random delay</dt><dd>Up to {{.Later}}</dd>{{end}}
   <dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd>
@@ -73,11 +73,23 @@ or undone: no run starts before that. */ -}}
 </form>
 </section>
 
-<details class="card">
-<summary><h2>Components</h2></summary>
+<section class="card">
+<h2>Components</h2>
+{{with .Advisories}}<p class="note"><a href="{{.}}" rel="noreferrer">Security assessment on GitHub</a></p>{{end}}
+{{range .Components}}{{if .Title}}<h3>{{.Title}}</h3>
 <dl>
-{{range .Components}}  <dt>{{.Name}}</dt><dd><code>{{.Version}}</code></dd>
-{{end}}</dl>
-<p class="note">What this kiosk runs. The modules are those of the release, not of Caddy.{{with .Advisories}} <a href="{{.}}" rel="noreferrer">Security assessment on GitHub</a>{{end}}</p>
-</details>
+  <dt>Build</dt><dd><code>{{.Build}}</code></dd>
+  {{with .SHA256}}<dt>SHA-256</dt><dd><code>{{.}}</code></dd>
+  {{end}}<dt>Built</dt><dd>{{.Built}}</dd>
+  <dt>Last checked</dt><dd>{{or .Checked "Not yet"}}</dd>
+</dl>
+{{/* It stays in its place, so that a list that is renewed keeps the focus. */ -}}
+<p class="note"{{if not .Held}} hidden{{end}}>{{if .Held}}Held back: Caddy cannot be built with this version yet.{{end}}</p>
+{{end}}<div class="scroll"><table class="components">
+<thead><tr><th>Name</th><th>Project</th><th>Version</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td{{with .Path}} title="{{.}}"{{end}}>{{range .Name}}{{.}}<wbr>{{end}}</td><td><a href="{{.Address}}" rel="noreferrer">{{range .Project}}{{.}}<wbr>{{end}}</a></td><td>{{.Version}}{{range .Marks}}<small{{with .Class}} class="{{.}}"{{end}}>{{.Words}}</small>{{end}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{end}}</section>
 {{end}}

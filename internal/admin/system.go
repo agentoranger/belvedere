@@ -2,19 +2,13 @@ package admin
 
 import (
 	"cmp"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
@@ -475,59 +469,9 @@ type updatesPage struct {
 	// Components are what runs here, to hold against Advisories, the
 	// repository's SECURITY.md on GitHub, or "" if it is not there. Caddy is
 	// the web server among them.
-	Components []component
+	Components []group
 	Advisories string
-	Caddy      system.Capabilities
-}
-
-// component is a part of the installation at a version.
-type component struct{ Name, Version string }
-
-// built describes the running program: its file's SHA-256, its version of Go
-// and its modules. None of them changes while it runs, and the file is some
-// 28 MB to read, so it is read once, for the first page that shows it.
-var built = sync.OnceValue(func() (parts []component) {
-	// The link leads to the running file, also once an update replaced it.
-	if file, err := os.Open("/proc/self/exe"); err == nil {
-		defer file.Close()
-		sum := sha256.New()
-		if _, err := io.Copy(sum, file); err == nil {
-			parts = append(parts, component{"Build SHA-256", fmt.Sprintf("%x", sum.Sum(nil))})
-		}
-	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return parts
-	}
-	parts = append(parts, component{"Go", strings.TrimPrefix(info.GoVersion, "go")})
-	for _, module := range info.Deps {
-		if module.Replace != nil {
-			module = module.Replace
-		}
-		parts = append(parts, component{module.Path, strings.TrimPrefix(module.Version, "v")})
-	}
-	return parts
-})
-
-// components lists the packages under the service, then the service's own
-// parts. One whose version is not known is left out.
-func components(caddy system.Capabilities) (parts []component) {
-	if release, err := os.ReadFile("/etc/alpine-release"); err == nil {
-		parts = append(parts, component{"Alpine Linux", strings.TrimSpace(string(release))})
-	}
-	if caddy.Caddy != "" {
-		version := strings.TrimPrefix(caddy.Caddy, "v")
-		if caddy.Go != "" {
-			version += ", built with Go " + strings.TrimPrefix(caddy.Go, "go")
-		}
-		parts = append(parts, component{"Caddy", version})
-		for _, part := range []component{{"Caddy build", caddy.Build}, {"Caddy SHA-256", caddy.SHA256}, {"Caddy FIPS module", caddy.Module}} {
-			if part.Version != "" {
-				parts = append(parts, part)
-			}
-		}
-	}
-	return append(parts, built()...)
+	Caddy      system.Build
 }
 
 type numberChoice struct {
@@ -565,10 +509,11 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	// Of an outcome that cannot be read, the page shows only the alert.
 	outcome, _ := h.system.Outcome()
 	h.alerts.Set(web.UpdateFailed, outcome.Failed)
+	parts := h.installed(status.Web.Capabilities)
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
 		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended),
-		Components: components(status.Web.Capabilities), Caddy: status.Web.Capabilities,
+		Components: h.components(r, parts, status.Web.Capabilities), Caddy: parts.Caddy,
 	}
 	for value, label := range hours {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: label, On: value == updates.Hour})

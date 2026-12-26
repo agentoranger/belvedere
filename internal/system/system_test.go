@@ -229,7 +229,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	desk, err := Open(root, answers)
+	desk, err := Open(root, answers, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +559,7 @@ func TestOfferWithoutItsRequestIsRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	desk, err := Open(root, t.TempDir())
+	desk, err := Open(root, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	desk, err := Open(root, answers)
+	desk, err := Open(root, answers, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -704,7 +704,10 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 		// The outcome's lines, as Outcome reads them: date's format is the
 		// layout outcomeTime in the words of strftime.
 		`date '+` + strings.NewReplacer("2006", "%Y", "01", "%m", "02", "%d", "15", "%H", "04", "%M", "05", "%S", "-0700", "%z").Replace(outcomeTime) + `'`,
-		`echo ` + outcomeFailed + `;`} {
+		`echo ` + outcomeFailed + `;`,
+		// The lists for the page's components.
+		"\n    list=$state/" + ServiceFile + "\n", "\n    list=$state/" + CaddyFile + "\n", `mv -f "$state/packages.new" "$state/` + PackagesFile + `"`, "\n  packages || true\n",
+		"\n[ ! -e \"$scratch/available\" ] || say 'Select Update now to install it.'\n"} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("deploy/update/visitor-update does not contain %s", want)
 		}

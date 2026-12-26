@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
 	"maps"
 	"math/big"
@@ -20,7 +21,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime/debug"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -751,18 +753,71 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 	shows("turned off while the run waits", "Not scheduled", false, w.Body.String())
 }
 
-// The components are what an Administrator holds against SECURITY.md, so
-// each is there with the version that runs: the test program's own here.
+// The components are what an Administrator holds against SECURITY.md: the two
+// programs, what they run on, and the modules that each was built from. What
+// there is to notice about one comes first, and is said in words.
 func TestUpdatesPageListsTheComponents(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
-	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4"}}})
-	body := f.request("GET", "/admin/updates", session, nil).Body.String()
-	info, ok := debug.ReadBuildInfo()
-	if !ok || len(info.Deps) == 0 {
-		t.Fatal("the test program does not list its modules")
+	caps := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Build: "v2.11.9-go1.27.4_b", SHA256: strings.Repeat("5e", 32), Module: "v1.26.0-cd900eea"}
+	f.rootStatus(system.Status{At: f.now, Repository: "https://github.com/example/belvedere", Web: system.WebState{Capabilities: caps}})
+	put := func(name, text string, at time.Time) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o755), os.WriteFile(name, []byte(text), 0o644), os.Chtimes(name, at, at)); err != nil {
+			t.Fatal(err)
+		}
 	}
+	built := f.now.Add(-6 * time.Hour)
+	programs := filepath.Join(f.installed, "usr/local/lib")
+	for name, inputs := range map[string]string{
+		"visitor/v1.2.2-aaaa-go1.27.4": "go-1.27.4-r0 x86_64\ngithub.com/example/plain v1.0.0 h1:a=\n",
+		"visitor/v1.2.3-bbbb-go1.27.5": "go-1.27.5-r0 x86_64\ngithub.com/example/plain v1.0.0 h1:a=\ngithub.com/Example/Alpha/v3 v3.1.0+incompatible h1:b=\n",
+		"caddy/v2.11.9-go1.27.4_a":     "go-1.27.4-r0 x86_64\nGOFIPS140=v1.26.0-cd900eea\n" + system.Caddy + " v2.11.9 h1:c=\ngithub.com/example/zebra v1.6.12 h1:d=\n",
+		"caddy/v2.11.9-go1.27.4_b": "go-1.27.4-r0 x86_64\nGOFIPS140=v1.26.0-cd900eea\n" + system.Caddy + ` v2.11.9 h1:c=
+github.com/example/zebra v1.7.0 h1:e=
+github.com/example/held v0.64.1 h1:f=
+github.com/example/plain v1.21.0 h1:g=
+github.com/example/gone v1.0.1 h1:h=
+example.org/telemetry/sdk/log v1.48.0 h1:i=
+example.org/beta v0.0.0-20230129092748-24d4a6f8daec h1:j=
+`,
+	} {
+		at := built
+		if strings.HasSuffix(name, "_a") || strings.Contains(name, "aaaa") {
+			at = built.Add(-24 * time.Hour)
+		}
+		put(filepath.Join(programs, name, "inputs"), inputs, at)
+	}
+	if err := errors.Join(os.Symlink("v1.2.3-bbbb-go1.27.5", programs+"/visitor/current"), os.Symlink("v2.11.9-go1.27.4_b", programs+"/caddy/current")); err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(f.installed, "etc/alpine-release"), "3.25.1\n", built)
+	put(filepath.Join(f.answers, system.PackagesFile), "updated alpine-release 3.25.0 3.25.1\navailable go 1.27.5 1.27.6\n", built)
+	put(filepath.Join(f.answers, system.ServiceFile), system.Belvedere+" v1.2.3 v1.3.0 program - -\n", built.Add(time.Hour))
+	put(filepath.Join(f.answers, system.CaddyFile), system.Caddy+` v2.11.9 - program https://github.com/caddyserver/caddy -
+github.com/example/zebra v1.7.0 - - https://github.com/example/zebra -
+github.com/example/held v0.64.1 v0.67.0 held https://github.com/example/held -
+github.com/example/plain v1.21.0 v1.21.1 - https://github.com/example/plain -
+github.com/example/gone v1.0.1 retracted - https://github.com/example/gone -
+example.org/telemetry/sdk/log v1.48.0 - - https://gitlab.com/example/telemetry-go.git sdk/log
+example.org/beta v0.0.0-20230129092748-24d4a6f8daec - - https://git.example.com/tools/beta -
+`, built.Add(2*time.Hour))
+	page := func() (body, table string) {
+		t.Helper()
+		body = html.UnescapeString(f.request("GET", "/admin/updates", session, nil).Body.String())
+		_, table, _ = strings.Cut(body, "<h2>Components</h2>")
+		table, _, _ = strings.Cut(table, "</section>")
+		// A cell ends with a bar, and what is under a version stands after it.
+		table = regexp.MustCompile(`</t[dh]>(</tr>)?`).ReplaceAllString(table, "|")
+		table = regexp.MustCompile(` *<dt>|<dl>\n`).ReplaceAllString(strings.ReplaceAll(table, "</dt><dd>", ": "), "")
+		table = regexp.MustCompile(`<small(?: class="([a-z]*)")?>`).ReplaceAllString(table, " $1:")
+		table = regexp.MustCompile(`<a href="([^"]*)"[^>]*>`).ReplaceAllString(table, "$1 ")
+		table = regexp.MustCompile(`<[^>]*>`).ReplaceAllString(table, "")
+		return body, regexp.MustCompile(`\n\n+`).ReplaceAllString(table, "\n")
+	}
+	// The two files that run are named by their SHA-256, the service's own by
+	// itself: the test program's here.
 	program, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -771,41 +826,134 @@ func TestUpdatesPageListsTheComponents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wanted := []component{
-		{"Caddy", "2.11.9, built with Go 1.27.4"},
-		{"Build SHA-256", fmt.Sprintf("%x", sha256.Sum256(file))},
-		{"Go", strings.TrimPrefix(info.GoVersion, "go")},
+	eastern, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, module := range info.Deps {
-		wanted = append(wanted, component{module.Path, strings.TrimPrefix(module.Version, "v")})
+	body, table := page()
+	if want := `
+https://github.com/example/belvedere/blob/main/SECURITY.md Security assessment on GitHub
+Name|Project|Version|
+Belvedere|https://github.com/agentoranger/belvedere github/agentoranger/belvedere|1.2.3 due:1.3.0 available pass:updated from 1.2.2|
+Caddy|https://github.com/caddyserver/caddy github/caddyserver/caddy|2.11.9|
+Alpine Linux|https://alpinelinux.org alpinelinux.org|3.25.1 pass:updated from 3.25.0|
+Go|https://github.com/golang/go github/golang/go|1.27.5 due:1.27.6 available pass:updated from 1.27.4|
+Modules of Belvedere
+Build: v1.2.3-bbbb-go1.27.5
+SHA-256: ` + fmt.Sprintf("%x", sha256.Sum256(file)) + `
+Built: ` + timeIn(eastern, built) + `
+Last checked: ` + timeIn(eastern, built.Add(time.Hour)) + `
+Name|Project|Version|
+Alpha|https://github.com/Example/Alpha github/Example/Alpha|3.1.0|
+plain|https://github.com/example/plain github/example/plain|1.0.0|
+Modules of Caddy
+Build: v2.11.9-go1.27.4_b
+SHA-256: ` + caps.SHA256 + `
+Built: ` + timeIn(eastern, built) + `
+Last checked: ` + timeIn(eastern, built.Add(2*time.Hour)) + `
+Held back: Caddy cannot be built with this version yet.
+Name|Project|Version|
+gone|https://github.com/example/gone github/example/gone|1.0.1 due:withdrawn by its author|
+held|https://github.com/example/held github/example/held|0.64.1 :0.67.0 held back|
+plain|https://github.com/example/plain github/example/plain|1.21.0 due:1.21.1 available|
+zebra|https://github.com/example/zebra github/example/zebra|1.7.0 pass:updated from 1.6.12|
+beta|https://git.example.com/tools/beta git.example.com/tools/beta|0.0.0-20230129092748-24d4a6f8daec|
+Go|https://github.com/golang/go github/golang/go|1.27.4|
+Go Cryptographic Module|https://github.com/golang/go github/golang/go|1.26.0-cd900eea|
+telemetry-go/sdk/log|https://gitlab.com/example/telemetry-go gitlab/example/telemetry-go|1.48.0|
+`; table != want {
+		t.Errorf("the list is\n%s\nwant\n%s", table, want)
 	}
-	lists := func(body string, wanted []component) {
-		t.Helper()
-		for _, want := range wanted {
-			if row := "<dt>" + want.Name + "</dt><dd><code>" + strings.ReplaceAll(want.Version, "+", "&#43;") + "</code></dd>"; !strings.Contains(body, row) {
-				t.Errorf("the page lacks %q", row)
-			}
+	for want, what := range map[string]string{
+		`<td title="github.com/Example/Alpha/v3">Alpha<wbr></td>`: "the path of a module",
+		`<td>Go<wbr></td>`:            "a component that is no module, without a path",
+		`<p class="note" hidden></p>`: "the place for a note that Belvedere does not need, taking no room",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %s: %s", want, what)
 		}
 	}
-	lists(body, wanted)
-	const pending = "<dt>Web server</dt><dd>Caddy <code>v2.11.9</code><small>From Alpine&#39;s package. An update builds the newest one.</small></dd>"
-	if !strings.Contains(body, strings.ReplaceAll(pending, "&#39;", "'")) || strings.Contains(body, "Caddy build") {
-		t.Error("with Alpine's web server, the page does not say that an update builds one, or names a build")
+	const webServer = "<dt>Web server</dt><dd>Caddy <code>v2.11.9</code></dd>"
+	if !strings.Contains(body, webServer) {
+		t.Errorf("the page lacks %s", webServer)
 	}
-	// A web server that the update run built is named with its build, as the
-	// folder and the release's inventory name it.
-	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5",
-		Build: "v2.11.9-go1.27.5+v4_7b9623a3", SHA256: strings.Repeat("5e", 32), Module: "v1.26.0-cd900eea"}}})
-	body = f.request("GET", "/admin/updates", session, nil).Body.String()
-	lists(body, []component{{"Caddy", "2.11.9, built with Go 1.27.5"}, {"Caddy build", "v2.11.9-go1.27.5+v4_7b9623a3"},
-		{"Caddy SHA-256", strings.Repeat("5e", 32)}, {"Caddy FIPS module", "v1.26.0-cd900eea"}})
-	if !strings.Contains(body, "<dt>Web server</dt><dd>Caddy <code>v2.11.9</code></dd>") {
-		t.Error("with a web server built here, the page says that one is still to be built")
+	// Right after an update, the root job has not reported the new web server
+	// yet, and the update to the first release that lists what is newer left
+	// no list.
+	caps.Caddy, caps.Build = "v2.11.8", "v2.11.8-go1.27.4_z"
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: caps}})
+	if err := os.Remove(filepath.Join(f.answers, system.ServiceFile)); err != nil {
+		t.Fatal(err)
 	}
-	// Until the root job has asked Caddy, its version is not known.
+	if body, table := page(); !strings.Contains(table, "\nBelvedere|https://github.com/agentoranger/belvedere github/agentoranger/belvedere|1.2.3 pass:updated from 1.2.2|\n") ||
+		!strings.Contains(table, "\nBuilt: "+timeIn(eastern, built)+"\nLast checked: Not yet\n") ||
+		!strings.Contains(table, "\nBuild: v2.11.9-go1.27.4_b\nBuilt: ") || !strings.Contains(body, webServer) {
+		t.Errorf("without a list of newer versions and before the root job's next report, the list is\n%s", table)
+	}
+
+	// The update run of an older release leaves nothing about its build but
+	// what the program knows of itself.
+	if err := os.RemoveAll(filepath.Join(programs, "visitor")); err != nil {
+		t.Fatal(err)
+	}
+	if _, table := page(); !strings.Contains(table, "\nBelvedere|https://github.com/agentoranger/belvedere github/agentoranger/belvedere|1.2.3|\n") ||
+		!strings.Contains(table, "\nGo|https://github.com/golang/go github/golang/go|"+strings.TrimPrefix(runtime.Version(), "go")+"|\n") || strings.Contains(table, "Modules of Belvedere") {
+		t.Errorf("without a word on what the service was built from, the list is\n%s", table)
+	}
+
+	// Alpine's Caddy, of which only the root job knows the version.
+	if err := os.RemoveAll(filepath.Join(programs, "caddy")); err != nil {
+		t.Fatal(err)
+	}
+	alpine := system.Capabilities{Caddy: "v2.11.8", Go: "go1.26.3"}
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: alpine}})
+	body, table = page()
+	const its = "\nGo of Caddy|https://github.com/golang/go github/golang/go|1.26.3|\n"
+	if !strings.Contains(table, "\nCaddy|https://github.com/caddyserver/caddy github/caddyserver/caddy|2.11.8|\n") || !strings.Contains(table, its) ||
+		strings.Contains(table, "Modules of Caddy") || strings.Contains(table, "Cryptographic") {
+		t.Errorf("with Alpine's web server, the list is\n%s", table)
+	}
+	if !strings.Contains(body, "<dd>Caddy <code>v2.11.8</code><small>From Alpine's package. An update builds the newest one.</small></dd>") {
+		t.Error("with Alpine's web server, the page does not say that an update builds one")
+	}
+	// Built with the same Go as the service, it needs no line for it.
+	alpine.Go = runtime.Version()
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Capabilities: alpine}})
+	if _, table := page(); strings.Contains(table, "Go of Caddy") {
+		t.Errorf("with Alpine's web server, built with the Go of the service, the list is\n%s", table)
+	}
+	// Until the root job has asked it, nothing is known of it.
 	f.rootStatus(system.Status{At: f.now})
-	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); strings.Contains(body, "<dt>Caddy</dt>") || strings.Contains(body, "<dt>Web server</dt>") {
-		t.Error("the page lists Caddy without knowing its version")
+	if body, table := page(); strings.Contains(table, "Caddy") || strings.Contains(body, "<dt>Web server</dt>") {
+		t.Errorf("the page lists Caddy without knowing its version:\n%s", table)
+	}
+}
+
+// A module's project is where the module proxy says that it comes from, and
+// its name the project's, with the module's folder if it has one. Without an
+// answer, the path says it, or leads to Go's list of packages. A few projects
+// are where neither says.
+func TestComponentsLeadToTheirProjects(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		part          system.Part
+		name, address string
+	}{
+		{system.Part{Path: "example.org/mail/v7", Project: "https://github.com/example/mail"}, "mail", "https://github.com/example/mail"},
+		{system.Part{Path: "example.org/mail/imap/v2", Project: "https://github.com/example/mail.git", Folder: "imap/v2"}, "mail/imap", "https://github.com/example/mail"},
+		{system.Part{Path: "github.com/example/mail/v3", Project: "https://github.com/example/mail", Folder: "v3"}, "mail", "https://github.com/example/mail"},
+		{system.Part{Path: "github.com/example/mail/v3"}, "mail", "https://github.com/example/mail"},
+		{system.Part{Path: "github.com/example/mail/cmd/send"}, "mail/cmd/send", "https://github.com/example/mail"},
+		{system.Part{Path: "golang.org/x/crypto", Project: "https://go.googlesource.com/crypto"}, "crypto", "https://github.com/golang/crypto"},
+		{system.Part{Path: "golang.org/x/crypto/x509roots/fallback"}, "crypto/x509roots/fallback", "https://github.com/golang/crypto"},
+		{system.Part{Path: "gopkg.in/example.v3"}, "example", "https://pkg.go.dev/gopkg.in/example.v3"},
+		{system.Part{Path: "gopkg.in/yaml.v3"}, "yaml", "https://github.com/go-yaml/yaml"},
+		{system.Part{Path: "google.golang.org/protobuf", Project: "https://go.googlesource.com/protobuf"}, "protobuf-go", "https://github.com/protocolbuffers/protobuf-go"},
+		{system.Part{Path: "example.org/telemetry/sdk/v2"}, "telemetry/sdk", "https://pkg.go.dev/example.org/telemetry/sdk/v2"},
+	} {
+		if name, address := project(c.part); name != c.name || address != c.address {
+			t.Errorf("%+v is %q at %s, want %q at %s", c.part, name, address, c.name, c.address)
+		}
 	}
 }
 

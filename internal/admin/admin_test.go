@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -94,9 +95,10 @@ type fixture struct {
 	// settings: two sites, the base URL and a retention of one year.
 	settings *settings.Live
 	// system is the hand-over to root's per-minute job; a test writes that
-	// job's responses into answers.
-	system  *system.Desk
-	answers string
+	// job's responses into answers, and the programs that the update run built
+	// into installed.
+	system             *system.Desk
+	answers, installed string
 	// addresses counts the client addresses password sign-ins used.
 	addresses int
 }
@@ -169,8 +171,8 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	if _, wrong := f.settings.Seed(ctx, func(key string) string { return seed[key] }); len(wrong) != 0 {
 		t.Fatal(wrong)
 	}
-	f.answers = t.TempDir()
-	if f.system, err = system.Open(root, f.answers); err != nil {
+	f.answers, f.installed = t.TempDir(), t.TempDir()
+	if f.system, err = system.Open(root, f.answers, f.installed); err != nil {
 		t.Fatal(err)
 	}
 	// Email, disabled, wired as main wires it.
@@ -1529,7 +1531,33 @@ func TestPollingDoesNotExtendSession(t *testing.T) {
 	}
 }
 
-// The staff pages load one script, this build's module, and nothing inline.
+// installCaddy puts a build of the web server in use that has as many modules
+// as a real one, with names as long, and leaves the lists of what is newer,
+// in which each mark occurs.
+func (f *fixture) installCaddy(build string) {
+	f.t.Helper()
+	const longest, version = "exporters/otlp/otlpmetric/otlpmetrichttp", " v0.0.0-20230129092748-24d4a6f8daec "
+	inputs, list := &strings.Builder{}, &strings.Builder{}
+	inputs.WriteString("go-1.27.5-r0 x86_64\nGOFIPS140=v1.26.0-cd900eea\nexample.org/otel/" + longest + version + "h1:a=\n")
+	list.WriteString("example.org/otel/" + longest + version + "v1.44.0 held https://github.com/open-telemetry/opentelemetry-go " + longest + "\n")
+	for i := range 150 {
+		module := fmt.Sprintf("example.org/cloud/library-%03d v1.0.0 ", i)
+		inputs.WriteString(module + "h1:a=\n")
+		list.WriteString(module + []string{"- - ", "v1.1.0 - "}[(i+1)/150] + fmt.Sprintf("https://github.com/GoogleCloudPlatform/application-library-%03d -\n", i))
+	}
+	programs, release := filepath.Join(f.installed, "usr/local/lib/caddy"), filepath.Join(f.installed, "etc/alpine-release")
+	if err := errors.Join(os.MkdirAll(filepath.Join(programs, build), 0o755), os.Symlink(build, filepath.Join(programs, "current")),
+		os.MkdirAll(filepath.Dir(release), 0o755), os.WriteFile(release, []byte("3.25.1\n"), 0o644),
+		os.WriteFile(filepath.Join(programs, build, "inputs"), []byte(inputs.String()), 0o644),
+		os.WriteFile(filepath.Join(f.answers, system.CaddyFile), []byte(list.String()), 0o644),
+		os.WriteFile(filepath.Join(f.answers, system.PackagesFile), []byte("updated alpine-release 3.25.0 3.25.1\n"), 0o644)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// The staff pages load one script, this build's module, and nothing inline or
+// from another host. A link that a reader follows to one does not tell it
+// from where.
 func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1543,6 +1571,7 @@ func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 		regexp.MustCompile(`\son[a-z]+=`),
 		regexp.MustCompile(`(?:src|href|action)="(?:https?:)?//`),
 	}
+	link := regexp.MustCompile(`<a href="https://[^"]*" rel="noreferrer">`)
 	for _, target := range []string{"/admin/visits", "/admin/visits/" + storetest.VisitID(1), "/admin/expected", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup", "/admin/users", "/admin/sources", "/admin/login",
 		"/admin/", "/admin/sites", "/admin/settings", "/admin/appearance", "/admin/web", "/admin/certificate", "/admin/updates", "/admin/database"} {
 		w := f.request("GET", target, session, nil)
@@ -1556,7 +1585,7 @@ func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 		if strings.Count(body, module) != 1 {
 			t.Errorf("%s does not load the admin.js module of this build exactly once", target)
 		}
-		body = strings.Replace(body, module, "", 1)
+		body = link.ReplaceAllString(strings.Replace(body, module, "", 1), "<a>")
 		for _, pattern := range inline {
 			if found := pattern.FindString(body); found != "" {
 				t.Errorf("%s contains %q: an inline script, style or event handler, or a URL on another host", target, found)

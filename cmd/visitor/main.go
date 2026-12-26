@@ -73,12 +73,13 @@ func main() {
 		context.AfterFunc(ctx, stop)
 		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 		err := run(ctx, logger, os.Getenv, build, wiring{
-			socket:  system.Socket,
-			data:    apply.Production.Data,
-			answers: apply.Production.Answers,
-			log:     apply.Production.Log,
-			open:    store.Open,
-			free:    func() (uint64, error) { return freeSpace(apply.Production.Data) },
+			socket:    system.Socket,
+			data:      apply.Production.Data,
+			answers:   apply.Production.Answers,
+			installed: "/",
+			log:       apply.Production.Log,
+			open:      store.Open,
+			free:      func() (uint64, error) { return freeSpace(apply.Production.Data) },
 		})
 		if err != nil {
 			logger.Error("the service stopped", slog.String("error", err.Error()))
@@ -146,10 +147,11 @@ The update run starts these as visitor-build, in the folder where it builds Cadd
 // it: file locations, the password work factor, the database driver (a test
 // one fails chosen statements) and the free disk space.
 type wiring struct {
-	socket  string      // the Unix socket Caddy connects to
-	data    string      // the data directory, which contains the database
-	answers string      // the folder of root's responses and the update run's result
-	log     logfile.Log // the file the supervisor writes the service's lines to
+	socket    string      // the Unix socket Caddy connects to
+	data      string      // the data directory, which contains the database
+	answers   string      // the folder of root's responses and the update run's result
+	installed string      // the root of the file system, with the programs whose components a page lists
+	log       logfile.Log // the file the supervisor writes the service's lines to
 	// passwords' zero value uses the full work factor.
 	passwords auth.Passwords
 	open      func(ctx context.Context, path string) (*store.Store, error)
@@ -315,7 +317,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	// Requests to root go through a folder in the data directory; root's
 	// responses come back in p.answers.
-	desk, err := system.Open(root, p.answers)
+	desk, err := system.Open(root, p.answers, p.installed)
 	if err != nil {
 		return err
 	}
