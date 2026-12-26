@@ -272,6 +272,12 @@ func TestServiceLogLeavesOutPageRefreshes(t *testing.T) {
 			marked++
 		}
 	}
+	// Nor is the refresh of a page whose session has ended, which tells when.
+	f.logs.Reset()
+	w := f.request("GET", "/admin/", nil, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") })
+	if w.Code != http.StatusSeeOther || strings.Contains(f.logs.String(), `"refresh":true`) {
+		t.Errorf("a refresh after the session has ended: status %d, want 303 and a line without the mark: %s", w.Code, f.logs)
+	}
 	f.wrote("", lines...)
 	for level, want := range map[string]int{"": len(lines) - marked, "DEBUG": len(lines)} {
 		page := f.request("GET", "/admin/log?from=&level="+level, session, nil).Body.String()

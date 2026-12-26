@@ -420,9 +420,10 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 	}
 }
 
-// refreshes reports whether a page's script asks for the page again. The
-// browser marks such a request with Sec-Fetch-Dest: empty, which no script can
-// set.
+// refreshes reports whether a page's script asks for a page: the same one
+// again, or the one that a form's answer leads to, as after a password
+// sign-in. The browser marks such a request with Sec-Fetch-Dest: empty, which
+// no script can set.
 func refreshes(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty"
 }
