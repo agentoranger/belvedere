@@ -150,6 +150,9 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	if code, body := post("/admin/notifications/test", session, test); code != http.StatusGatewayTimeout || !strings.Contains(body, doubtful) || strings.Contains(body, "No email is sent") {
 		t.Errorf("a test email that the mail server does not confirm, while the alert is raised: status %d, body %s; want 504 and the alert's text %q", code, body, doubtful)
 	}
+	if words := f.admin.AlertSays(web.BackupFailed); words != "The last backup failed. See the Backups page." {
+		t.Errorf("the text of the backup alert while the mail server confirms no email is %q, want its own", words)
+	}
 	server.RefuseAll("554 5.7.1 Relaying denied")
 	if code, body := post("/admin/notifications/test", session, test); code != http.StatusBadGateway || !strings.Contains(body, "No email is sent until delivery succeeds.") || strings.Contains(body, doubtful) {
 		t.Errorf("a test email that fails after it: status %d, body %s; want 502 and the alert's text for a failing delivery", code, body)

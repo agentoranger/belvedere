@@ -35,7 +35,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 			t.Errorf("the Notifications page does not contain %q", want)
 		}
 	}
-	if strings.Contains(page, test) || strings.Contains(page, "Rejected by Teams") || strings.Contains(page, "app registration is not configured") {
+	const warning = "No Teams notifications are sent."
+	if strings.Contains(page, test) || strings.Contains(page, "Rejected by Teams") || strings.Contains(page, warning) {
 		t.Errorf("while Teams notifications are disabled, the Notifications page offers the test notification or shows a Teams warning: %s", page)
 	}
 	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: Teams notifications are disabled or not configured. Enable them and save.`) {
@@ -45,8 +46,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// Teams on, email off: saved on its own, and the notifier is woken.
 	code, body := post("/admin/notifications", session, url.Values{"teams": {"on"}})
 	if code != http.StatusOK || !f.mail.Settings().Teams || f.mail.On() || f.told != 1 || !strings.Contains(body, `name="teams" checked> Enable Teams notifications`) ||
-		!strings.Contains(body, `action="`+test+`"`) || strings.Contains(body, "app registration is not configured") || !strings.Contains(f.logs.String(), `"teams":true`) {
-		t.Fatalf("enabling Teams with email disabled: status %d, notifier woken %d times, settings %+v, body %s; want 200, one wake-up, Teams on, email off, the check box checked, the test form, and \"teams\":true in the log", code, f.told, f.mail.Settings(), body)
+		!strings.Contains(body, `action="`+test+`"`) || strings.Contains(body, warning) || !strings.Contains(f.logs.String(), `"teams":true`) {
+		t.Fatalf("enabling Teams with email disabled: status %d, notifier woken %d times, settings %+v, body %s; want 200, one wake-up, Teams on, email off, the check box checked, the test form, no Teams warning, and \"teams\":true in the log", code, f.told, f.mail.Settings(), body)
 	}
 
 	// App not installed: the response says so; the log keeps Microsoft's
