@@ -91,8 +91,8 @@ func TestSameCheckOutAtOnceClosesOnce(t *testing.T) {
 	intact(t, f.Store, 3, "after the check-outs")
 }
 
-// An undo sent several times at once reopens the visit once. The others get
-// ErrUndo: the newest event is no longer the check-out.
+// An undo sent several times at once reopens the visit once, and each is
+// answered as done.
 func TestSameUndoAtOnceReopensOnce(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -101,28 +101,17 @@ func TestSameUndoAtOnceReopensOnce(t *testing.T) {
 	if err := f.CheckOut(t.Context(), f.kiosk, id, midnight, out); err != nil {
 		t.Fatal(err)
 	}
-	calls := make([]func() error, 8)
-	for i := range calls {
-		calls[i] = func() error { return f.UndoCheckOut(t.Context(), f.kiosk, id, out.Add(time.Second)) }
-	}
-	done := 0
-	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
-		switch {
-		case err == nil:
-			done++
-		case !errors.Is(err, ErrUndo):
-			t.Errorf("undo %d: error %v, want ErrUndo", i, err)
+	for i, err := range together(8, func(int) error { return f.UndoCheckOut(t.Context(), f.kiosk, id, out.Add(time.Second)) }) {
+		if err != nil {
+			t.Errorf("undo %d: error %v, want none", i, err)
 		}
-	}
-	if done != 1 {
-		t.Errorf("undos that reopened the visit: %d, want 1", done)
 	}
 	intact(t, f.Store, 4, "after the undos")
 }
 
 // Simultaneous undos and check-outs of one visit leave a sequence serial
-// requests could have made: each check-out follows an open state, each undo
-// a check-out from the same tablet, and each success appended one event.
+// requests could have made: each check-out follows an open state, each undo a
+// check-out from the same tablet, and each check-out that succeeded is there.
 func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -138,14 +127,13 @@ func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 			func() error { return f.UndoCheckOut(t.Context(), f.kiosk, id, out.Add(time.Second)) },
 			func() error { return f.CheckOut(t.Context(), f.kiosk, id, midnight, out.Add(time.Second)) })
 	}
-	undone, closed := 0, 0
+	closed := 1
 	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
 		undo := i%2 == 0
 		switch {
-		case err == nil && undo:
-			undone++
-		case err == nil:
+		case err == nil && !undo:
 			closed++
+		case err == nil:
 		case undo && !errors.Is(err, ErrUndo):
 			t.Errorf("undo %d: error %v, want ErrUndo", i, err)
 		case !undo && !errors.Is(err, ErrNotOpen):
@@ -156,23 +144,20 @@ func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The check-in and the first check-out, then one event per success.
-	if len(record.Events) != 2+undone+closed {
-		t.Errorf("events of the visit: %d, want 2 and one for each of %d undos and %d check-outs that succeeded", len(record.Events), undone, closed)
-	}
-	if undone != closed && undone != closed+1 {
-		t.Errorf("%d undos and %d check-outs succeeded, want as many undos as check-outs or one more", undone, closed)
-	}
-	open := true
+	stored, open := 0, true
 	for _, ev := range record.Events[1:] {
 		switch {
-		case ev.Type == visit.CheckOut && open, ev.Type == visit.CheckOutUndone && !open:
-			open = !open
-		default:
+		case ev.Type == visit.CheckOut && open:
+			stored++
+		case ev.Type != visit.CheckOutUndone || open:
 			t.Errorf("event %d of type %s with the visit open %v: no request one after another could have appended it", ev.Seq, ev.Type, open)
 		}
+		open = !open
 	}
-	intact(t, f.Store, int64(3+undone+closed), "after the race")
+	if stored != closed {
+		t.Errorf("check-outs in the record: %d, want %d, one for each that succeeded", stored, closed)
+	}
+	intact(t, f.Store, int64(1+len(record.Events)), "after the race")
 }
 
 // What a check-in decides on still holds when it is stored: a request that

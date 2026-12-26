@@ -224,7 +224,8 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 }
 
 // UndoCheckOut reopens a visit after a mistaken tap, from the same kiosk
-// within UndoWindow.
+// within UndoWindow. Sent again within it, as by a browser whose connection
+// broke before the answer, it changes nothing.
 func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.Time) error {
 	return s.compiledTx(ctx, func(tx *compiled) error {
 		_, latest, err := latestIn(ctx, tx, id)
@@ -234,7 +235,13 @@ func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.T
 		if err != nil {
 			return err
 		}
-		if latest.Type != visit.CheckOut || latest.KioskID != k.ID || now.Sub(latest.At) > UndoWindow {
+		if latest.KioskID != k.ID || now.Sub(latest.At) > UndoWindow {
+			return ErrUndo
+		}
+		if latest.Type == visit.CheckOutUndone {
+			return nil
+		}
+		if latest.Type != visit.CheckOut {
 			return ErrUndo
 		}
 		err = appendEvent(ctx, tx, visit.Event{

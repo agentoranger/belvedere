@@ -298,8 +298,15 @@ func TestCheckOutAndUndo(t *testing.T) {
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 1 {
 		t.Errorf("open visits after the undo: %+v, want 1 visit", list)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(6*time.Second)); !errors.Is(err, ErrUndo) {
-		t.Errorf("undo of a visit that is open: error %v, want ErrUndo", err)
+	// The same undo again, whose first answer was lost.
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(2*UndoWindow)); err != nil {
+		t.Errorf("the same undo again: error %v, want none", err)
+	}
+	if err := f.UndoCheckOut(ctx, other, storetest.VisitID(1), out.Add(2*UndoWindow)); !errors.Is(err, ErrUndo) {
+		t.Errorf("the same undo from another kiosk: error %v, want ErrUndo", err)
+	}
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(2*UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
+		t.Errorf("the same undo after the undo window: error %v, want ErrUndo", err)
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 4 {
 		t.Errorf("Verify after the check-out and the undo: %+v, want no problems and 4 events", report)

@@ -416,7 +416,9 @@ func agreementScene(t *testing.T) {
 // cannot know, must not say that the guest remains checked out. The
 // connection stays open past the Done screen's own time (10 seconds, here 1),
 // which must not start the page over unanswered. Only the first request is
-// held: Chromium sends the request again on each connection it kept open.
+// held: Chromium sends the request again on each connection it kept open. If
+// only the first answer is lost, the service answers the same request twice,
+// and the guest reads that the check-out was undone.
 //
 // The check-out before it is held as well: a guest who could go back would
 // miss the goodbye and the Undo, and one who could leave during the undo how
@@ -425,10 +427,11 @@ func undoScene(t *testing.T) {
 	f := setup(t)
 	var held sync.Once
 	var gateway atomic.Bool
+	var lose atomic.Int32 // how many of the next answers do not arrive
 	tapped := make(chan struct{})
 	release := sync.OnceFunc(func() { close(tapped) })
 	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/checkout/undo") {
+		if strings.HasSuffix(r.URL.Path, "/checkout/undo") && lose.Add(-1) >= 0 {
 			f.handler.ServeHTTP(httptest.NewRecorder(), r)
 			if gateway.Load() {
 				w.WriteHeader(http.StatusBadGateway)
@@ -444,8 +447,19 @@ func undoScene(t *testing.T) {
 	}))
 	t.Cleanup(release) // a scene that fails here must not leave the server waiting
 	f.checkIn(1, "Jane Doe")
-	for _, answer := range []string{"no response", "an answer of the web server"} {
-		gateway.Store(answer != "no response")
+	const unconfirmed = "The undo could not be confirmed.|Please open Check out. If your name is listed, you are still checked in."
+	for _, step := range []struct {
+		answer string
+		lost   int32
+		want   string
+	}{
+		{"no response", 100, unconfirmed},
+		{"an answer of the web server", 100, unconfirmed},
+		{"no response at first", 1, "Check-out undone.|You are still checked in."},
+	} {
+		answer := step.answer
+		gateway.Store(answer == "an answer of the web server")
+		lose.Store(step.lost)
 		b.home()
 		b.Click(`[data-go=checkout]`)
 		b.screen("checkout")
@@ -461,9 +475,8 @@ func undoScene(t *testing.T) {
 			t.Error("while the undo is pending, Undo or Done can still be tapped")
 		}
 		b.Wait("the Done screen to show the result of the undo", `document.querySelector('#done-title').textContent !== 'Goodbye, Jane.'`, 5*time.Second)
-		const unconfirmed = "The undo could not be confirmed.|Please open Check out. If your name is listed, you are still checked in."
-		if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != unconfirmed {
-			t.Errorf("after an undo that got %s the Done screen shows %q, want %q", answer, shown, unconfirmed)
+		if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != step.want {
+			t.Errorf("after an undo that got %s the Done screen shows %q, want %q", answer, shown, step.want)
 		}
 		if free := b.Do(`document.querySelector('#undo').hidden && !document.querySelector('#done .actions').inert`); free != true {
 			t.Errorf("after an undo that got %s the Done screen still offers Undo, or Done cannot be tapped", answer)

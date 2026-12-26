@@ -516,8 +516,11 @@ func TestCheckOutAndUndo(t *testing.T) {
 	if w := f.send("POST", out+"/undo", second, ""); w.Code != http.StatusConflict || reason(t, w).Error != "undo_expired" {
 		t.Errorf("undo from another kiosk: status %d, body %s, want 409 with the error \"undo_expired\"", w.Code, w.Body)
 	}
-	if w := f.send("POST", out+"/undo", f.token, ""); w.Code != http.StatusNoContent {
-		t.Fatalf("undo: status %d, body %s, want 204", w.Code, w.Body)
+	// A browser whose connection broke before the answer sends it again.
+	for range 2 {
+		if w := f.send("POST", out+"/undo", f.token, ""); w.Code != http.StatusNoContent {
+			t.Fatalf("undo: status %d, body %s, want 204", w.Code, w.Body)
+		}
 	}
 	if len(f.open(f.token)) != 1 {
 		t.Error("the visit is not in the open list after undo")
