@@ -163,8 +163,10 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 				continue
 			}
 			p := listed[key]
+			// A site removed while its groups were read keeps nobody: no later
+			// sync looks at it.
 			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO site_person (site, person, name, mail, upn, entra, user_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, site, p.Key, p.Name, p.Mail, p.UPN, p.Entra, intOrNull(p.account)); err != nil {
+				SELECT code, ?, ?, ?, ?, ?, ? FROM site WHERE code = ?`, p.Key, p.Name, p.Mail, p.UPN, p.Entra, intOrNull(p.account), site); err != nil {
 				return err
 			}
 		}

@@ -28,7 +28,7 @@ func open(t testing.TB) *Store {
 	return storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), Open)
 }
 
-// fixture is a store with one NDA published and one kiosk enrolled.
+// fixture is a store with two sites, one NDA published and one kiosk enrolled.
 type fixture struct {
 	*Store
 	nda   NDA
@@ -41,10 +41,16 @@ func setup(t testing.TB) fixture {
 	return fit(t, open(t))
 }
 
-// fit publishes the NDA and enrolls the kiosk in an empty store.
+// fit adds the sites, publishes the NDA and enrolls the kiosk in an empty
+// store.
 func fit(t testing.TB, s *Store) fixture {
 	t.Helper()
 	ctx := t.Context()
+	for _, site := range []Site{{Code: "NYC", Name: "New York", Zone: "America/New_York"}, {Code: "STL", Name: "Saint Louis", Zone: "America/Chicago"}} {
+		if err := s.PutSite(ctx, site); err != nil {
+			t.Fatal(err)
+		}
+	}
 	nda, err := s.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", t0)
 	if err != nil {
 		t.Fatal(err)

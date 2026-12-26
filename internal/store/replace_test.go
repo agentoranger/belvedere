@@ -399,8 +399,9 @@ func TestReset(t *testing.T) {
 	ctx := t.Context()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
-	if err := f.PutSite(ctx, Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}); err != nil {
-		t.Fatal(err)
+	before, err := f.Sites(ctx)
+	if err != nil || len(before) != 2 {
+		t.Fatalf("the sites: %v, error %v, want two", before, err)
 	}
 	if err := f.PutSettings(ctx, map[string]string{"organization": "Example Aerospace", "retention_days": "90"}); err != nil {
 		t.Fatal(err)
@@ -446,8 +447,8 @@ func TestReset(t *testing.T) {
 	}
 
 	// The installation's configuration is not test data, so it is kept.
-	if sites, err := s.Sites(ctx); err != nil || len(sites) != 1 || sites[0] != (Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}) {
-		t.Errorf("sites after the reset: %v, error %v, want the site NYC unchanged", sites, err)
+	if sites, err := s.Sites(ctx); err != nil || !slices.Equal(sites, before) {
+		t.Errorf("sites after the reset: %v, error %v, want them unchanged: %v", sites, err, before)
 	}
 	if settings, err := s.Settings(ctx); err != nil || len(settings) != 2 || settings["organization"] != "Example Aerospace" || settings["retention_days"] != "90" {
 		t.Errorf("settings after the reset: %v, error %v, want the 2 saved settings unchanged", settings, err)

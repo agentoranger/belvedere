@@ -241,6 +241,9 @@ func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	}
 
 	s := reopen(t, path)
+	if err := s.PutSite(ctx, Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := s.People(ctx, "NYC"); err != nil || !slices.Equal(got, byName("Alan Turing", "Grace Hopper")) {
 		t.Errorf("people of NYC after the migration of a database that stored only names: %+v, error %v, want Alan Turing and Grace Hopper with a name only", got, err)
 	}
@@ -506,7 +509,7 @@ func TestMigrationLinksStoredPeople(t *testing.T) {
 // untouched.
 func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
 	t.Parallel()
-	s := open(t)
+	s := setup(t).Store
 	ctx := t.Context()
 	written := func() (n int64) {
 		t.Helper()
@@ -595,6 +598,25 @@ func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
 	set("an empty list", "NYC", nil, 2)
 	if got, want := stored("STL"), reference(list[len(list)-5:]); !slices.Equal(got, want) {
 		t.Errorf("the people of STL after the changes at NYC: %q, want %q", got, want)
+	}
+}
+
+// A site can be removed while a sync reads its groups. Nobody is stored for
+// it then: no later sync looks at the site, so the names and addresses would
+// stay.
+func TestSetSitePeopleOfARemovedSiteStoresNobody(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	if err := errors.Join(
+		f.SetSitePeople(ctx, "STL", byName("Grace Hopper")),
+		f.RemoveSite(ctx, "STL", t0),
+		f.SetSitePeople(ctx, "STL", byName("Grace Hopper", "Alan Turing")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, f.Store, "SELECT COUNT(*) FROM site_person"); n != 0 {
+		t.Errorf("a sync that ended after the site was removed stored %d people, want none", n)
 	}
 }
 
