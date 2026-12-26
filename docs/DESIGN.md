@@ -141,7 +141,7 @@ The kiosk page is one HTML document holding all six screens. A typed check-in mo
 1. **Welcome.** Check in and Check out, under the organization's logo and welcome message. Every screen shows the chosen background.
 2. **About you.** Full name, company (optional), email (optional), who you are visiting, purpose of visit, and US person status. The keyboard's Next leads to the next field. The form refuses an email address the server would, so the rejection does not come after the agreement. An expected guest taps I am expected instead of typing.
 3. **Agreement.** The current NDA text under its heading, the guest's name and company, and one I agree button, enabled once the end of the text, the space under its last line, has been displayed; until then a line beside the name says to scroll to the end.
-4. **Done.** A thank-you that names the host. Returns to Welcome after 10 seconds.
+4. **Done.** A thank-you that names the host. Returns to Welcome after 10 seconds, or at once when the guest taps the button Done.
 
 Kiosk behavior (**must**):
 
@@ -167,7 +167,7 @@ Tapping I agree is the acceptance. The check-in event records the NDA version, t
 Check-out takes two taps and under five seconds.
 
 - The list shows the site's open visits for today, most recent first, by first name and last initial. Over 12 visits, a search box filters the list by the first word typed, with or without its accents, so a guest who types a full name finds the entry. It never shows a company, a host or a full last name. Anyone in the lobby can check out any visit open today.
-- Tapping a name checks the visit out at once. Done offers Undo for 5 seconds; the server accepts the undo only from the same kiosk within 15 seconds, as a `check_out_undone` event. An undo that the service does not answer is displayed as unconfirmed, with where to look, never as failed.
+- Tapping a name checks the visit out at once. The Done screen offers Undo for 5 seconds, or until the guest leaves it; the server accepts the undo only from the same kiosk within 15 seconds, as a `check_out_undone` event. The screen cannot be left while the undo is pending, and an undo that the service does not answer is displayed as unconfirmed, with where to look, never as failed.
 - A Host or an Administrator can close an open visit from the staff pages, as a `staff_check_out` event that records who did it.
 - The service closes a visit with an `auto_close` event if it is still open at midnight in its site's time zone, or when its site is removed. Neither close is ever shown as a guest's check-out.
 

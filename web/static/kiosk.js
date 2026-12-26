@@ -351,11 +351,13 @@ function finish(title, text, undoable = null) {
   show('done');
 }
 
-// The screen waits for the answer, then shows it for its full time.
+// The screen waits for the answer, then shows it for its full time. A guest who
+// left it meanwhile would not learn that the undo failed.
 undo.addEventListener('click', async () => {
-  undo.hidden = true;
+  undo.parentElement.inert = true; // no second tap and no way out while it is pending
   clearTimeout(idleTimer);
   const result = await call('POST', `/api/visits/${checkedOut}/checkout/undo`);
+  undo.parentElement.inert = false;
   if (current !== 'done') return;
   // Without the service's answer the outcome is unknown: it may have undone it.
   const [title, text] = result.ok ? ['Check-out undone.', 'You are still checked in.']

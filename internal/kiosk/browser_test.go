@@ -127,6 +127,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"expected guests":         expectedScene,
 		"a list of names":         namesScene,
 		"an undo with no answer":  undoScene,
+		"the Done button":         doneScene,
 		"the page reloads itself": reloadScene,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -414,7 +415,8 @@ func agreementScene(t *testing.T) {
 // held: Chromium sends the request again on each connection it kept open.
 //
 // The check-out before it is held as well: a guest who could go back would
-// miss the goodbye and the Undo.
+// miss the goodbye and the Undo, and one who could leave during the undo how
+// it ended.
 func undoScene(t *testing.T) {
 	f := setup(t)
 	var held sync.Once
@@ -451,10 +453,16 @@ func undoScene(t *testing.T) {
 		release()
 		b.screen("done")
 		b.Click("#undo")
+		if held := b.Do(`document.querySelector('#done .actions').inert`); held != true && answer == "no response" {
+			t.Error("while the undo is pending, Undo or Done can still be tapped")
+		}
 		b.Wait("the Done screen to show the result of the undo", `document.querySelector('#done-title').textContent !== 'Goodbye, Jane.'`, 5*time.Second)
 		const unconfirmed = "The undo could not be confirmed.|Please open Check out. If your name is listed, you are still checked in."
 		if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != unconfirmed {
 			t.Errorf("after an undo that got %s the Done screen shows %q, want %q", answer, shown, unconfirmed)
+		}
+		if free := b.Do(`document.querySelector('#undo').hidden && !document.querySelector('#done .actions').inert`); free != true {
+			t.Errorf("after an undo that got %s the Done screen still offers Undo, or Done cannot be tapped", answer)
 		}
 		visits, err := f.store.Visits(t.Context(), store.Filter{})
 		if err != nil || len(visits) != 1 || visits[0].State != store.StateOpen {
@@ -466,6 +474,79 @@ func undoScene(t *testing.T) {
 	b.Click(`[data-go=checkout]`)
 	b.screen("checkout")
 	b.Wait("the name back in the check-out list", `document.querySelector('#checkout .names button')?.textContent === 'Jane D.'`, 3*time.Second)
+	f.intact()
+}
+
+// Done ends the last screen at once, after a check-in and after a check-out,
+// which then stands. It keeps its place when Undo goes, and the buttons take
+// no tap in the screen's first moment, which can be the second half of a
+// double tap on a name.
+func doneScene(t *testing.T) {
+	f := setup(t)
+	b := tablet(t, f, f.handler)
+	b.Do(`window.setTimeout = () => 0`) // no screen ends by itself
+	buttons := `[...document.querySelectorAll('#done button:not([hidden])')].map((button) => button.textContent).join(', ')`
+
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	b.fill("Jane Doe", "Acme", "Sam Host", "Meeting")
+	b.screen("agreement")
+	b.Wait("the I agree button to be enabled (the NDA text fits the screen)", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Click("#agree")
+	b.screen("done")
+	// The focus is on the title, from which a screen reader reads the text too.
+	if shown, focused := b.Do(buttons), b.Do(`document.activeElement.id`); shown != "Done" || focused != "done-title" {
+		t.Errorf("after a check-in the Done screen has the buttons %v and the focus on %v, want Done alone and done-title", shown, focused)
+	}
+	b.Click(`#done [data-reset]`)
+	b.screen("welcome")
+	if left := b.Do(`document.querySelector('#about form').elements.name.value + document.querySelector('#done-title').textContent`); left != "" {
+		t.Errorf("after the Done button the page still contains the last guest's data: %q", left)
+	}
+
+	b.Click(`[data-go=checkout]`)
+	b.screen("checkout")
+	b.Wait("one name in the check-out list", `document.querySelectorAll('#checkout .names button').length === 1`, 3*time.Second)
+	b.Click("#checkout .names button")
+	b.screen("done")
+	if shown := b.Do(buttons); shown != "Undo, Done" {
+		t.Errorf("after a check-out the Done screen has the buttons %v, want Undo, Done", shown)
+	}
+	for _, size := range [][2]int{{1280, 620}, {800, 1280}} {
+		b.Resize(size[0], size[1])
+		b.Wait(fmt.Sprintf("a window of %d by %d pixels", size[0], size[1]), fmt.Sprintf("innerWidth === %d && innerHeight === %d", size[0], size[1]), 3*time.Second)
+		if wrong := b.Do(`(() => {
+			const [undo, done] = document.querySelectorAll('#done button');
+			const place = () => JSON.stringify(done.getBoundingClientRect());
+			if (undo.getBoundingClientRect().right > done.getBoundingClientRect().left) return 'Undo is not to the left of Done';
+			const before = place();
+			undo.hidden = true;
+			const after = place();
+			undo.hidden = false;
+			return before === after ? '' : 'Done moves from ' + before + ' to ' + after + ' when Undo goes';
+		})()`); wrong != "" {
+			t.Errorf("the Done screen in a window of %d by %d pixels: %v", size[0], size[1], wrong)
+		}
+	}
+	// The screen is shown once more, and its first moment is then ended.
+	if taps := b.Do(`(() => {
+		const [screen, row] = [document.querySelector('#done'), document.querySelector('#done .actions')];
+		const taken = () => getComputedStyle(row).pointerEvents;
+		screen.hidden = true;
+		screen.getBoundingClientRect();
+		screen.hidden = false;
+		const first = taken();
+		for (const run of row.getAnimations()) run.finish();
+		return first + ', then ' + taken();
+	})()`); taps != "none, then auto" {
+		t.Errorf("the buttons of the Done screen have the pointer-events %v, want none in its first moment, then auto", taps)
+	}
+	b.Click(`#done [data-reset]`)
+	b.screen("welcome")
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 1 || visits[0].State != store.StateCheckedOut {
+		t.Errorf("stored visits after a check-out and the Done button: %+v, error %v; want the one visit, checked out", visits, err)
+	}
 	f.intact()
 }
 

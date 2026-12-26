@@ -417,6 +417,30 @@ section:has(> input:not([hidden])) {
   text-align: center;
 }
 
+/* Done keeps its place when Undo goes: a finger on its way to Undo must not
+   end the screen. Nor must the second half of a double tap on a name, so the
+   buttons take no tap in the screen's first half second. */
+#done .actions {
+  display: grid;
+  grid-template-columns: 1fr 12rem 1fr;
+  animation: settle 500ms;
+
+  & .primary {
+    grid-column: 2;
+  }
+}
+
+#undo {
+  justify-self: end;
+}
+
+@keyframes settle {
+  from,
+  to {
+    pointer-events: none;
+  }
+}
+
 #notice,
 .problem {
   color: var(--danger);

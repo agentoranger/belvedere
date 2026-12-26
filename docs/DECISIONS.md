@@ -92,6 +92,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The end of the agreement is the space under its last line, and a line says why I agree is dimmed.** A guest who could read the last line, and was asked for a few more pixels of scrolling without being told, had no way to go on.
 - **A list's search looks for the first word typed.** An entry reads as a first name and an initial, so a guest who typed the full name found nothing.
 - **A page's one-hour age limit is counted from when it loaded,** not from the last touch: a lobby never idle for an hour would otherwise keep showing yesterday's names.
+- **The last screen has a button, Done, that ends it at once.** Owner decision (2026-12-25). Guests who arrive together would otherwise wait for each other's screens to end. Left alone it still ends after 10 seconds, so that no name stays on the tablet.
 
 ### Staff, roles and sign-in
 
