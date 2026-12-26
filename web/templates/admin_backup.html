@@ -19,7 +19,7 @@
 <section class="card">
 <h2>Manual Backup</h2>
 <dl>
-  <dt>Back up now</dt><dd>Runs the scheduled backup now.</dd>
+  <dt>Back up now</dt><dd>Backs up to the saved destination.</dd>
   <dt>Download snapshot</dt><dd>Creates a snapshot and downloads it.</dd>
 </dl>
 <div class="actions">
@@ -32,7 +32,8 @@
 <section class="card">
 <h2>Backup Schedule and Destination</h2>
 <p class="note">A backup is a database snapshot in a file named for the weekday. Seven are kept, on the server and at the destination.</p>
-<p class="note">The server itself is not backed up. The setup script rebuilds it.</p>
+<p class="note">A snapshot excludes the Authentication, Backups, Integrations, and System settings, log retention, and uploaded logos and backgrounds.</p>
+<p class="note">After the setup script rebuilds a server, restore a snapshot and configure these settings again.</p>
 <form method="post" action="/admin/backup" class="stack wide" data-guard>
   <fieldset>
     <legend>Schedule</legend>
@@ -98,7 +99,8 @@
 <h2>Restore</h2>
 <p class="note">Replaces the entire database with an uploaded snapshot.</p>
 <ul>
-  <li>All data is replaced, including sites, settings, and theme.</li>
+  <li>Visits, users, sites, and settings are replaced.</li>
+  <li>Settings that a snapshot excludes are kept.</li>
   <li>Kiosk enrollments and revocations are kept.</li>
   <li>Accepted only if complete and its visit log verifies.</li>
   <li>The current database is retained for seven days.</li>
@@ -118,7 +120,7 @@
 <h2>Reset</h2>
 <p class="note">Replaces the database with an empty one, to clear test data.</p>
 <ul>
-  <li>All visits, the Agreement, and all kiosk enrollments are deleted.</li>
+  <li>All visits, Agreements, and kiosks are deleted.</li>
   <li>All users are removed. Initial account: <code>admin</code>, <code>password</code>.</li>
   <li>Sites, settings, and theme are kept.</li>
   <li>The current database is retained for seven days.</li>

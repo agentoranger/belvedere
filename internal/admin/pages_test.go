@@ -230,7 +230,7 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	f.admin.store = unreadable{Store: f.admin.store}
-	const text = "The request could not be completed. See the service log for details."
+	const text = "The request could not be completed. An Administrator can find the details in the service log."
 
 	w := f.request("GET", "/admin/users", session, nil)
 	page := w.Body.String()

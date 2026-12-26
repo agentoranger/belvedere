@@ -26,7 +26,7 @@ import (
 
 const (
 	host    = "visitor.example.com"
-	off     = "Scheduled backups are disabled. Visit data is stored only on this server."
+	off     = "Scheduled backups are disabled. Visit data is stored only on this server. Configure a schedule on the Backups page."
 	noWhere = "Backups are stored only on this server. Configure an SSH or SMB destination on the Backups page."
 )
 

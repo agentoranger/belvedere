@@ -1277,8 +1277,8 @@ func TestKiosks(t *testing.T) {
 
 	w := f.request("POST", "/admin/kiosks", session, url.Values{"site": {"STL"}, "label": {"  Side   door "}})
 	found := regexp.MustCompile(`<code class="big">([A-Z2-7]{8})</code>`).FindStringSubmatch(w.Body.String())
-	if w.Code != http.StatusOK || found == nil || !strings.Contains(w.Body.String(), "Enroll Side door at STL") {
-		t.Fatalf("creating a kiosk: status %d, body %s, want 200, an enrollment code and \"Enroll Side door at STL\"", w.Code, w.Body)
+	if w.Code != http.StatusOK || found == nil || !strings.Contains(w.Body.String(), "Enroll Side door at STL") || !strings.Contains(w.Body.String(), "open <code>"+origin+"</code>") {
+		t.Fatalf("creating a kiosk: status %d, body %s, want 200, an enrollment code, \"Enroll Side door at STL\" and the public address", w.Code, w.Body)
 	}
 	code := found[1]
 	// The code appears only in this response, and nowhere afterwards.
@@ -1315,12 +1315,21 @@ func TestKiosks(t *testing.T) {
 		t.Errorf("the kiosk list after the revocation does not show \"Revoked Dec 10, 2026\", or does not have exactly one revoke form left: %s", list)
 	}
 	for _, target := range []string{"/admin/kiosks/2/revoke", "/admin/kiosks/99/revoke", "/admin/kiosks/x/revoke"} {
-		if w := f.request("POST", target, session, url.Values{}); w.Code != http.StatusNotFound {
-			t.Errorf("POST %s: status %d, want 404", target, w.Code)
+		if w := f.request("POST", target, session, url.Values{}); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `role="alert">Failed to revoke the kiosk: `) {
+			t.Errorf("POST %s: status %d, want 404 and \"Failed to revoke the kiosk: \"", target, w.Code)
 		}
 	}
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/kiosks/{id}/revoke","status":200`) || !strings.Contains(f.logs.String(), `"kiosk":2`) {
 		t.Errorf("the log does not record the revocation of kiosk 2: %s", f.logs)
+	}
+
+	// Without a public address the device opens the address of the request.
+	if err := f.settings.SaveGeneral(t.Context(), "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	w = f.request("POST", "/admin/kiosks", session, url.Values{"site": {"NYC"}, "label": {"Lobby"}}, func(r *http.Request) { r.Host = "10.0.0.5:8443" })
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "open <code>https://10.0.0.5:8443</code>") {
+		t.Errorf("creating a kiosk without a public address: status %d, body %s, want 200 and the address of the request", w.Code, w.Body)
 	}
 }
 
@@ -1376,7 +1385,7 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 	}
 	// The banner is text on every page, for signed-in staff only.
 	for _, target := range []string{"/admin/visits", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"} {
-		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The visit log failed verification. See the Visit Log Integrity page") {
+		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.") {
 			t.Errorf("%s does not show the alert banner for the failed verification", target)
 		}
 	}

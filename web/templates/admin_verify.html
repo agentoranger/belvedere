@@ -8,7 +8,7 @@
   <dt>Hash</dt><dd><code id="head">{{.Head.Hash}}</code> {{template "copy" "head"}}</dd>
 </dl>
 <p class="note">Each event's hash includes the previous event's hash, so the chain head represents the entire visit log.</p>
-<p class="note">Record the chain head outside this server. Only an externally recorded head detects a chain rebuilt after a modification.</p>
+<p class="note">Record the chain head outside this server.</p>
 <p class="note">The service writes the chain head to its log once a day.</p>
 </section>
 
@@ -17,7 +17,7 @@
 <form method="post" action="/admin/verify" class="stack wide">
   <p class="note">Verifies the hash chain, every visit's details, every purge, and every Agreement text.</p>
   <p class="note">Enter a recorded chain head to verify that the visit log still contains it.</p>
-  <p class="note">A head not found is checked at every verification and restart, until one found is entered.</p>
+  <p class="note">If the head is not found, the alert remains until a head that the visit log contains is entered.</p>
   <label>Sequence number (optional) <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
   <label>Hash (optional) <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
   <button class="primary">{{icon "verified"}}<span>Verify visit log</span></button>

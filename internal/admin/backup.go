@@ -218,7 +218,7 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 		h.fail(w, r, user, err)
 	default:
 		web.Note(r.Context(), slog.String("staged", kind))
-		again := "All users must sign in again."
+		again := "Users and passwords are those of the snapshot. Sign in again."
 		if kind == "reset" {
 			again = "All accounts were removed. Sign in as admin with the password \"password\", then set a new password."
 		}

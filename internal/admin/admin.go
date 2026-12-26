@@ -481,11 +481,11 @@ type view struct {
 // alertWords holds the banner text for each alert code except the directory
 // sync alert, whose text names the directory.
 var alertWords = map[string]string{
-	web.ChainBroken:             "The visit log failed verification. See the Visit Log Integrity page.",
+	web.ChainBroken:             "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.",
 	web.UpdateFailed:            "The last update failed. See the Updates page.",
 	web.CertificateExpiring:     "The TLS certificate expires soon. Replace it on the TLS Certificate page.",
 	web.BackupFailed:            "The last backup failed. See the Backups page.",
-	web.DefaultPassword:         "An Administrator account still has its initial password. It must be changed at the next sign-in.",
+	web.DefaultPassword:         "An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.",
 	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.",
 	web.MailFailed:              "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
 	web.TeamsFailed:             "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
@@ -625,7 +625,7 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, user store.User, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	h.say(w, r, user, http.StatusInternalServerError, "Error",
-		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to Dashboard"})
+		message{Text: "The request could not be completed. An Administrator can find the details in the service log.", Link: "/admin/", LinkText: "Back to Dashboard"})
 }
 
 func (h *Handler) site(code string) (Site, bool) {

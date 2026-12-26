@@ -155,7 +155,7 @@ func TestNewInstallDefaultsAndNotice(t *testing.T) {
 	if f.HasPassword() {
 		t.Error("a new install has a stored password, want none")
 	}
-	if got := f.Notice(); got != "Scheduled backups are disabled. Visit data is stored only on this server." {
+	if got := f.Notice(); got != "Scheduled backups are disabled. Visit data is stored only on this server. Configure a schedule on the Backups page." {
 		t.Errorf("notice of a new install: %q, want the \"Scheduled backups are disabled\" notice", got)
 	}
 	f.save(Settings{Schedule: Daily, Time: "02:00", Destination: Local, SSHPort: 22}, "")

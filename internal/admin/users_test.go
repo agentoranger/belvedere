@@ -1135,7 +1135,7 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 		{"The here", []string{host, `aria-label="Sites of The here: NYC"><span>NYC</span>`, `<span class="state">On</span>`, reset}, []string{administrator}},
 		{"The nowhere", []string{host, `<span>No sites</span>`}, []string{administrator, reset}},
 		// The Entra ID sign-in name is the shown name, so not repeated.
-		{"admin@example.com", []string{administrator, `<span>All sites</span>`, ` <span class="tag">You</span><small class="facts"><span>Entra ID</span>`}, []string{host, reset}},
+		{"admin@example.com", []string{administrator, `<span>All sites</span>`, ` <span class="tag">You</span><small class="facts"><span>Entra ID</span>`, "Entra ID\n      </td>"}, []string{host, reset}},
 	} {
 		_, row, found := strings.Cut(page, "<strong>"+account.name+"</strong>")
 		if !found {

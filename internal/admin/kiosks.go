@@ -31,6 +31,9 @@ type kiosksPage struct {
 	Code      string
 	CodeSite  string
 	CodeLabel string
+	// Address is where the device opens the kiosk page. An enrollment holds
+	// for one address, so it is the public one as soon as that is set.
+	Address string
 	// Waiting is true while a tablet can still enter its code; the list
 	// then refreshes until it shows the tablet enrolled.
 	Waiting bool
@@ -92,8 +95,12 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
+	address := "https://" + r.Host
+	if public := h.settings.Get().Address; public != nil {
+		address = public.String()
+	}
 	h.showKiosks(w, r, user, http.StatusOK, "Successfully registered the kiosk. The enrollment code is displayed below.", func(p *kiosksPage) {
-		p.Code, p.CodeSite, p.CodeLabel = code, site.Code, name
+		p.Code, p.CodeSite, p.CodeLabel, p.Address = code, site.Code, name, address
 	})
 }
 
@@ -106,7 +113,7 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 	status, said := http.StatusOK, "Successfully revoked the kiosk. The device can no longer connect."
 	switch {
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
-		status, said = http.StatusNotFound, "Kiosk not found or already revoked."
+		status, said = http.StatusNotFound, "Failed to revoke the kiosk: it was not found or is already revoked."
 	case err != nil:
 		h.fail(w, r, user, err)
 		return

@@ -324,7 +324,7 @@ func (s *Service) Failed() bool {
 func (s *Service) Notice() string {
 	switch settings := s.Settings(); {
 	case settings.Schedule == Off:
-		return "Scheduled backups are disabled. Visit data is stored only on this server."
+		return "Scheduled backups are disabled. Visit data is stored only on this server. Configure a schedule on the Backups page."
 	case settings.Destination == Local:
 		return "Backups are stored only on this server. Configure an SSH or SMB destination on the Backups page."
 	}

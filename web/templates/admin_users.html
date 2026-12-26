@@ -63,7 +63,7 @@
         {{if .Factor}}<form method="post" action="{{.Action}}">
           <span class="state">On</span>
           <button class="danger" name="action" value="factor-off" aria-label="Reset two-factor authentication for {{.Name}}" data-confirm="Reset two-factor authentication for {{.Name}}? Codes from the account's current authenticator app are no longer accepted.">Reset</button>
-        </form>{{else}}Off{{end}}
+        </form>{{else if eq .Source "Entra ID"}}Entra ID{{else}}Off{{end}}
       </td>
       <td>
         <form method="post" action="{{.Action}}" class="end">
@@ -78,7 +78,7 @@
             <button name="action" value="edit" aria-label="Save email of {{.Name}}">Save</button>
           </form>
           <form method="post" action="{{.Action}}">
-            <label>New password <input type="password" name="password" required minlength="{{$.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+            <label>Temporary password <input type="password" name="password" required minlength="{{$.MinPass}}" maxlength="128" autocomplete="new-password"></label>
             <button name="action" value="password" aria-label="Set password for {{.Name}}">Set</button>
           </form>
         </div>
