@@ -744,7 +744,8 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	}{
 		"no site URL":                  {SharePoint{On: true, List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
 		"a site name instead of a URL": {SharePoint{On: true, Site: "desk", List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
-		"a site URL with a query":      {SharePoint{On: true, Site: desk + "?web=1", List: "Visitor Log"}, "SharePoint: Site URL must start with https://."},
+		"a site URL with a query":      {SharePoint{On: true, Site: desk + "?web=1", List: "Visitor Log"}, "SharePoint: Site URL must contain only https://, a hostname, and a path: no port, query (?), or fragment (#)."},
+		"a list name with a slash":     {SharePoint{On: true, Site: desk, List: "Visitor/Log"}, `SharePoint: List name is required and must not contain / \ ? # or %.`},
 		"no list name":                 {SharePoint{On: true, Site: desk}, "SharePoint: List name is required."},
 		"a site that does not exist":   {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/nowhere", List: "Visitor Log"}, "SharePoint: Site or list not found."},
 		"a list that does not exist":   {SharePoint{On: true, Site: desk, List: "Visitors"}, "SharePoint: Site or list not found."},

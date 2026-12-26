@@ -56,10 +56,10 @@ func (l List) address() (string, error) {
 func (s *Service) FindList(ctx context.Context, address, name string) (List, []Column, error) {
 	site, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || site.Scheme != "https" || site.Hostname() == "" || site.Port() != "" || site.RawQuery != "" || site.Fragment != "" || site.User != nil {
-		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_site", Detail: "Site URL must start with https://"}
+		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_site", Detail: "Site URL must contain only https://, a hostname, and a path: no port, query (?), or fragment (#)"}
 	}
 	if name = strings.TrimSpace(name); name == "" || strings.ContainsAny(name, "/\\?#%") {
-		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: "List name is required"}
+		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: `List name is required and must not contain / \ ? # or %`}
 	}
 	// The root site is addressed by its host name, and a subsite by its
 	// path after a colon.
