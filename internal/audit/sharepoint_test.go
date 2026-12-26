@@ -344,24 +344,33 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 }
 
-// A snapshot holds visits open that ended since. The midnight close after the
-// restore, and in time the purge, leave the end an item already has, and give
-// one to the item that has none.
+// A snapshot holds visits open that ended since. After the restore, a close by
+// staff, the midnight close and in time the purge leave the end an item
+// already has, and give one to the item that has none. A guest who checks out
+// is there, so that end counts.
 func TestRestoreLeavesTheEndsInTheList(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := listed(t, true)
 	f.on()
-	f.checkIn(1, "Grace Hopper")
-	f.checkIn(2, "Ada Lovelace")
+	for n := 1; n <= 5; n++ {
+		f.checkIn(n, "Grace Hopper")
+	}
 	snapshot := filepath.Join(t.TempDir(), "visitor.db")
 	if err := f.store.Snapshot(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
-	out := f.now.Add(time.Hour)
-	if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(1), t0.Add(-time.Hour), out); err != nil {
-		t.Fatal(err)
+	checkOut := func(n int) {
+		t.Helper()
+		if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(n), t0.Add(-time.Hour), f.now); err != nil {
+			t.Fatal(err)
+		}
 	}
+	f.now = f.now.Add(time.Hour)
+	out := f.now
+	checkOut(1)
+	checkOut(3)
+	checkOut(5)
 	f.follow()
 
 	restored, err := store.Open(ctx, snapshot)
@@ -374,6 +383,15 @@ func TestRestoreLeavesTheEndsInTheList(t *testing.T) {
 	if err := f.audit.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}
+	f.now = f.now.Add(time.Hour)
+	since := f.now
+	for _, n := range []int{3, 4} {
+		if err := f.store.StaffCheckOut(ctx, storetest.VisitID(n), store.User{Role: store.RoleAdministrator}, since); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkOut(5)
+	f.follow()
 	f.now = f.now.Add(48 * time.Hour)
 	closing := f.now
 	if closed, err := f.store.AutoClose(ctx, "NYC", closing, closing); err != nil || closed != 2 {
@@ -382,16 +400,73 @@ func TestRestoreLeavesTheEndsInTheList(t *testing.T) {
 	for _, change := range []string{"the automatic close", "the purge"} {
 		purged := change == "the purge"
 		if purged {
-			if n, err := f.store.Purge(ctx, f.now, f.now); err != nil || n != 2 {
-				t.Fatalf("Purge purged %d visits, error %v; want 2", n, err)
+			if n, err := f.store.Purge(ctx, f.now, f.now); err != nil || n != 5 {
+				t.Fatalf("Purge purged %d visits, error %v; want 5", n, err)
 			}
 		}
 		f.follow()
-		if got := f.item(1); got["VisitState"] != "Checked out" || got["VisitEnded"] != out.Format(time.RFC3339) || got["DetailsPurged"] != purged {
-			t.Errorf("after a restore and %s, the item of a guest who had checked out: %+v, want VisitState \"Checked out\", VisitEnded %s and DetailsPurged %v", change, got, out.Format(time.RFC3339), purged)
+		for n, want := range map[int]struct {
+			guest, state string
+			ended        time.Time
+		}{
+			1: {"had checked out", "Checked out", out},
+			2: {"was still on site", "Closed by system", closing},
+			3: {"had checked out and was closed by staff", "Checked out", out},
+			4: {"was still on site and was closed by staff", "Closed by staff", since},
+			5: {"had checked out and does so again", "Checked out", since},
+		} {
+			if got := f.item(n); got["VisitState"] != want.state || got["VisitEnded"] != want.ended.Format(time.RFC3339) || got["DetailsPurged"] != purged {
+				t.Errorf("after a restore and %s, the item of a guest who %s: %+v, want VisitState %q, VisitEnded %s and DetailsPurged %v", change, want.guest, got, want.state, want.ended.Format(time.RFC3339), purged)
+			}
 		}
-		if got := f.item(2); got["VisitState"] != "Closed by system" || got["VisitEnded"] != closing.Format(time.RFC3339) || got["DetailsPurged"] != purged {
-			t.Errorf("after a restore and %s, the item of a guest still on site: %+v, want VisitState \"Closed by system\", VisitEnded %s and DetailsPurged %v", change, got, closing.Format(time.RFC3339), purged)
+	}
+}
+
+// A person can edit an item. The midnight close, and in time the purge, leave
+// an end entered with its state, and give the item of a guest who is on site
+// by its state both, whatever its end time.
+func TestEndEnteredByHandIsKeptWithItsState(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := listed(t, true)
+	f.on()
+	const entered = "2026-12-10T16:00:00Z"
+	edits := []map[string]any{
+		{"VisitState": "Checked out", "VisitEnded": entered},
+		{"VisitEnded": entered},
+		{"VisitState": nil, "VisitEnded": entered},
+		// Not an edit: what an earlier release wrote for a guest on site.
+		{"VisitState": "open"},
+	}
+	for i := range edits {
+		f.checkIn(i+1, "Grace Hopper")
+	}
+	f.follow()
+	for i, edit := range edits {
+		if err := f.m365.SetListItem(ctx, f.audit.Settings().SharePoint.Found, strconv.Itoa(i+1), edit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.now = f.now.Add(9 * time.Hour)
+	closing := f.now.Format(time.RFC3339)
+	if closed, err := f.store.AutoClose(ctx, "NYC", f.now, f.now); err != nil || closed != len(edits) {
+		t.Fatalf("AutoClose closed %d visits, error %v; want %d", closed, err, len(edits))
+	}
+	for _, change := range []string{"the automatic close", "the purge"} {
+		if change == "the purge" {
+			if n, err := f.store.Purge(ctx, f.now, f.now); err != nil || n != len(edits) {
+				t.Fatalf("Purge purged %d visits, error %v; want %d", n, err, len(edits))
+			}
+		}
+		f.follow()
+		for i, edit := range edits {
+			state, ended := "Closed by system", closing
+			if i == 0 {
+				state, ended = "Checked out", entered
+			}
+			if got := f.item(i + 1); got["VisitState"] != state || got["VisitEnded"] != ended {
+				t.Errorf("after %s, the item that was set to %v: %+v, want VisitState %q and VisitEnded %s", change, edit, got, state, ended)
+			}
 		}
 	}
 }

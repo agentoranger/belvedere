@@ -351,7 +351,7 @@ rounds:
 // after the given change. A purge alone creates none: the visit began and
 // ended before the list was followed, and is owed nothing.
 func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, change visit.EventType) error {
-	item, ended, err := s.m365.ListItem(ctx, to, v.ID, colEnded)
+	item, state, err := s.m365.ListItem(ctx, to, v.ID, colState)
 	if err != nil {
 		return err
 	}
@@ -360,10 +360,13 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, change 
 		stands[colEnded] = stamp(v.Ended)
 	}
 	if item != "" {
-		// The midnight close finds a visit open. If its item has an end all
-		// the same, a restore took that end from the record, and the item
-		// keeps it, at the purge too.
-		if ended && (change == visit.AutoClose || change == visit.Purge) {
+		// A close by staff and the midnight close find a visit open. If the
+		// state of its item says that it ended all the same, a restore took
+		// that end from the record or a person entered it, and the item keeps
+		// both, at the purge too. An end time alone does not count, or the
+		// item would stay "On site", which an earlier release wrote as "open".
+		ended := !slices.Contains([]string{"", store.StateOpen.Words(), "open"}, state)
+		if ended && (change == visit.StaffCheckOut || change == visit.AutoClose || change == visit.Purge) {
 			delete(stands, colState)
 			delete(stands, colEnded)
 		}

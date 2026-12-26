@@ -123,11 +123,11 @@ func (s *Service) FindList(ctx context.Context, address, name string) (List, []C
 }
 
 // ListItem returns the ID of the list item with the given title, or "" if
-// there is none, and whether that item has a value in the named column.
-func (s *Service) ListItem(ctx context.Context, list List, title, column string) (string, bool, error) {
+// there is none, and that item's text in the named column.
+func (s *Service) ListItem(ctx context.Context, list List, title, column string) (id, text string, err error) {
 	address, err := list.address()
 	if err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	var page struct {
 		Value []struct {
@@ -138,16 +138,17 @@ func (s *Service) ListItem(ctx context.Context, list List, title, column string)
 	filter := "fields/Title eq '" + strings.ReplaceAll(title, "'", "''") + "'"
 	query := "/items?$expand=fields($select=" + column + ")&$top=1&$filter=" + url.QueryEscape(filter)
 	if err := s.graph(ctx, http.MethodGet, address+query, nil, &page, "Prefer", unindexed); err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	if len(page.Value) == 0 {
-		return "", false, nil
+		return "", "", nil
 	}
 	item := page.Value[0]
 	if !part(item.ID) {
-		return "", false, unavailable(errors.New("an item without an ID"))
+		return "", "", unavailable(errors.New("an item without an ID"))
 	}
-	return item.ID, item.Fields[column] != nil, nil
+	text, _ = item.Fields[column].(string)
+	return item.ID, text, nil
 }
 
 // AddListItem adds an item with the given values, keyed by column name.
