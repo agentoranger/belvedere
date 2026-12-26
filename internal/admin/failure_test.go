@@ -109,6 +109,27 @@ func TestDashboardFailsWhenTheEndedVisitsCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestVisitRecordNamesAnEventOfANewerRelease(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.checkIn(1, "Jane Doe", "Acme", start)
+	// This release writes no such event, so edit the file.
+	db, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO event (seq, visit_id, type, site, at, prev_hash, row_hash)
+		SELECT seq + 1, visit_id, 'of_a_newer_release', site, at, row_hash, 'its hash' FROM event ORDER BY seq DESC LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("GET", "/admin/visits/"+storetest.VisitID(1), session, nil)
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "<td>of_a_newer_release</td>") {
+		t.Errorf("the record of a visit with an event of a newer release: status %d, body %s; want 200 and the event by its type's name", w.Code, body)
+	}
+}
+
 // The Users page takes sources from identities. A directory account whose
 // identities are gone, as after a hand edit, still shows its creating
 // source, not an empty cell.

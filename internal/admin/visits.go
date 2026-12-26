@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -227,7 +228,9 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		if ev.Type == visit.CheckIn {
 			page.Digest = ev.DetailDigest
 		}
-		row := eventRow{Seq: ev.Seq, What: eventWords[ev.Type], When: timeIn(zone, ev.At), Hash: ev.RowHash}
+		// After a rollback, an event of a type that only the newer release
+		// knows is shown by the type's name.
+		row := eventRow{Seq: ev.Seq, What: cmp.Or(eventWords[ev.Type], string(ev.Type)), When: timeIn(zone, ev.At), Hash: ev.RowHash}
 		if ev.KioskID != 0 {
 			row.Kiosk = kioskLabel("", ev.KioskID)
 		}
