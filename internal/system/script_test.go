@@ -117,6 +117,25 @@ func TestUpdateScriptFoldsLongNotes(t *testing.T) {
 	}
 }
 
+// The page takes the last line for the end of the run and is not renewed after
+// it, so the outcome is there by then.
+func TestUpdateScriptWritesTheOutcomeBeforeItsLastLine(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	out, err := shell(t, []string{"finish"}, "state="+folder+" scratch="+folder+"/scratch kind=Update step= failed= check=\n"+`
+plain() { cat; }
+say() { echo "$*, and the outcome is: $(sed -n 2p "$state/status")"; }
+mkdir "$scratch"
+echo 'New note.' >"$scratch/notes"
+printf '2026-12-10 02:11:40 -0500\nOld note.\n' >"$state/status"
+: >"$state/log"
+finish
+`, "/var/log/visitor-update.log", folder+"/runs")
+	if want := "Update completed, and the outcome is: New note.\n"; out != want || err != nil {
+		t.Errorf("the end of a run: %q, error %v; want %q", out, err, want)
+	}
+}
+
 // kiosk stands for one, in the folder that the commands start in, to the
 // functions of the update script that its parts share.
 const kiosk = `

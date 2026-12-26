@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -794,6 +795,62 @@ func TestUpdatesPageNamesNoStartWhileTheRequestIsUnread(t *testing.T) {
 				t.Errorf("with a request %s and %s, the page names a start or a random delay, or lacks the problem or the default schedule in its form", what, wait)
 			}
 		}
+	}
+}
+
+// A page that shows a run as ended is not renewed again, so it has all that the
+// run left, also if the run ends while the page is made.
+func TestUpdatesPageOfAnEndedRunHasItsResults(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.installCaddy("v2.11.9-go1.27.5+v4_7b9623a3")
+	f.rootStatus(system.Status{Started: f.now.Add(-time.Minute), Updated: f.now.Add(-time.Minute)})
+	leave := func(name, text string) error {
+		return os.WriteFile(filepath.Join(f.answers, name), []byte(text), 0o644)
+	}
+	const begun = "2026-12-10 11:59:01 Update started (manual)\n"
+	if err := errors.Join(leave(system.UpdateFile, "2026-12-09 02:11:40 -0500\nOld note.\n"), leave(system.OutputFile, begun)); err != nil {
+		t.Fatal(err)
+	}
+	// shown reports what the page shows: a run in progress, a version that is
+	// marked as newer, and the note of the run that ends.
+	shown := func() (renewed, marked, noted bool) {
+		body := f.request("GET", "/admin/updates", session, nil).Body.String()
+		return strings.Contains(body, `data-live="1"`), strings.Contains(body, " available</small>"), strings.Contains(body, "New note.")
+	}
+	if renewed, marked, noted := shown(); !renewed || !marked || noted {
+		t.Errorf("during a run: the page is renewed %v, marks a newer version %v, has the run's note %v; want true, true, false", renewed, marked, noted)
+	}
+	// From now on the output is a pipe, which the run opens once the page does.
+	// It leaves its results and then its last line, for which the page waits.
+	output := filepath.Join(f.answers, system.OutputFile)
+	if err := errors.Join(os.Remove(output), syscall.Mkfifo(output, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	left := make(chan error, 1)
+	go func() {
+		run, err := os.OpenFile(output, os.O_WRONLY, 0)
+		if err != nil {
+			left <- err
+			return
+		}
+		_, err = run.WriteString(begun)
+		err = errors.Join(err, leave(system.CaddyFile, ""), leave(system.UpdateFile, "2026-12-10 11:59:58 -0500\nNew note.\n"))
+		_, last := run.WriteString("2026-12-10 11:59:59 Update completed\n")
+		left <- errors.Join(err, last, run.Close())
+	}()
+	renewed, marked, noted := shown()
+	select {
+	case err := <-left:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the page did not read the output of the run")
+	}
+	if renewed || marked || !noted {
+		t.Errorf("a run that ends while the page is made: the page is renewed %v, marks a newer version %v, has the run's note %v; want false, false, true", renewed, marked, noted)
 	}
 }
 
