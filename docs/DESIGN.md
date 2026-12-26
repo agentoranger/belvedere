@@ -760,7 +760,7 @@ Done means demonstrated (**must**): a requirement in this guide is met only when
 - the canonical serializer against its golden vectors, the triggers, and each problem Verify detects;
 - each sign-in source, the attempt limits, the first account, and the second factor against the RFC 6238 test vectors;
 - one rejected restore upload for each validation check, then an accepted restore and a reset;
-- an upgrade from version N-1 to N and a rollback, with the chain verified each time;
+- an upgrade from version N-1 to N and a rollback, and a database of every release that changed what one holds, updated in place and restored from a backup, with the chain verified each time;
 - a purge, by searching the bytes of the database file and its write-ahead log for the purged name;
 - the handler budget, timed against a record of 5,000 visits;
 - every certificate file format, with fixtures that the tests generate and never commit;

@@ -808,6 +808,31 @@ func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 	}
 }
 
+// The recorded head that a chain lacked is a stored setting, which the next
+// release must find as this one wrote it. With another key or form, an update
+// would verify without the head and clear the alert of a rewritten record.
+func TestMissingHeadIsKeptInTheFormEveryReleaseReads(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	missing := Head{Seq: 7, Hash: strings.Repeat("ab", 32)}
+	const key = "chain_missing_head"
+	stored := "7 " + missing.Hash
+	edit(t, "file:"+f.path, "INSERT INTO setting (key, value) VALUES ('"+key+"', '"+stored+"')")
+	want := "Recorded chain head not found (event 7, hash " + missing.Hash + ")"
+	if report := f.verify(t, nil); len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], want) {
+		t.Errorf("Verify with the setting %s %q stored: problems %q, want the one problem %q", key, stored, report.Problems, want)
+	}
+
+	if err := f.PutSettings(ctx, map[string]string{key: ""}); err != nil {
+		t.Fatal(err)
+	}
+	f.verify(t, &missing)
+	if kept, err := f.Kept(ctx, key); err != nil || kept != stored {
+		t.Errorf("the setting %s after Verify against a head that the chain lacks: %q, error %v, want %q", key, kept, err, stored)
+	}
+}
+
 // olderText returns the statement that stores an NDA text without an event,
 // as a record from before the chain covered the texts holds it.
 func olderText(body string) string {

@@ -63,6 +63,20 @@ func TestPasswordHashAndCheck(t *testing.T) {
 	}
 }
 
+// A password that any earlier release stored still signs its user in: after an
+// update that read another form, no local account could. The stored text was
+// computed outside this program. Its salt and its key both contain + and /,
+// the characters in which the alphabets of base64 differ.
+func TestCheckAcceptsThePasswordsThatEveryReleaseStored(t *testing.T) {
+	t.Parallel()
+	const stored = "pbkdf2-sha256$1000$AG147/9Du5lwwgwR+vQonQ$pfkUjf4jUto/H/p5cR7SN+ki/WW5emjIlGQTaHa4GNI"
+	for password, want := range map[string]bool{"correct horse battery": true, "correct horse batterY": false} {
+		if got := (Passwords{}).Check(stored, password); got != want {
+			t.Errorf("Check of %s with the password %q: %v, want %v", stored, password, got, want)
+		}
+	}
+}
+
 func TestAcceptable(t *testing.T) {
 	t.Parallel()
 	for password, ok := range map[string]bool{
