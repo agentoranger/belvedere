@@ -178,10 +178,11 @@ type state struct {
 	Check     int64 `json:"check"`
 	// Scheduled is the date on which the schedule last started an update
 	// run, and Due is when that run starts, while it waits for its random
-	// delay. Asked is whether the last run found a request file: the run
-	// that finds it gone starts the schedule of the defaults as a first run
-	// does.
+	// delay. Began is when that wait began. Asked is whether the last run
+	// found a request file: the run that finds it gone starts the schedule of
+	// the defaults as a first run does.
 	Scheduled string    `json:"scheduled"`
+	Began     time.Time `json:"began,omitzero"`
 	Due       time.Time `json:"due,omitzero"`
 	Asked     bool      `json:"asked,omitempty"`
 	// Started is when an update run or an update check was last started,
@@ -618,8 +619,9 @@ func delayed(minutes int) time.Duration {
 // read, whose stand-in schedule starts nothing.
 //
 // A scheduled run waits for its random delay here, not by itself, so that
-// none starts once automatic updates were turned off. One whose time passed
-// while the container was off starts up to an hour late, or not at all.
+// none starts once the schedule was turned off, or moved to other days or a
+// later hour. One whose time passed while the container was off starts up to
+// an hour late, or not at all.
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (failed string) {
 	// A saved serial exceeds the request's only when the count started
 	// again: the file was deleted (the way to recover from choices that lock
@@ -630,8 +632,15 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 		st.UpdateNow, st.Check = 0, 0
 	}
 	before := *st
+	// A wait is dropped once the schedule in force would not have begun it, or
+	// if it began in the future, by a clock that ran ahead: the Updates page
+	// would name one start, and this job make another. No run started on that
+	// day, so the schedule can still start one.
+	if !unread && !st.Due.IsZero() && (now.Before(st.Began) || !request.Updates.Due(st.Began, "")) {
+		st.Scheduled, st.Due = "", time.Time{}
+	}
 	if !unread && request.Updates.Due(now, st.Scheduled) {
-		st.Scheduled, st.Due = now.Format(time.DateOnly), now.Truncate(time.Minute).Add(delayed(request.Updates.Delay))
+		st.Scheduled, st.Began, st.Due = now.Format(time.DateOnly), now, now.Truncate(time.Minute).Add(delayed(request.Updates.Delay))
 	}
 	var due []string
 	switch {

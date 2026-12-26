@@ -269,15 +269,20 @@ func (b *box) scheduled(hour time.Time) time.Time {
 	return hour
 }
 
-// waits leaves a scheduled run of this date that waits until then.
-func (b *box) waits(date string, until time.Time) {
+// waits saves a schedule and leaves a run of it that waits from one time until
+// another.
+func (b *box) waits(updates system.Updates, from, until time.Time) {
 	b.t.Helper()
+	if err := b.desk.SaveUpdates(updates); err != nil {
+		b.t.Fatal(err)
+	}
+	b.run(noon)
 	path := filepath.Join(b.paths.Web, stateFile)
 	var st state
 	if err := json.Unmarshal([]byte(b.read(path)), &st); err != nil {
 		b.t.Fatal(err)
 	}
-	st.Scheduled, st.Due = date, until
+	st.Scheduled, st.Began, st.Due = from.Format(time.DateOnly), from, until
 	text, err := json.Marshal(st)
 	if err != nil {
 		b.t.Fatal(err)
@@ -738,8 +743,8 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 
 	// The saved state is readable only by root.
 	var st state
-	if err := json.Unmarshal([]byte(b.read(filepath.Join(b.paths.Web, stateFile))), &st); err != nil || st.UpdateNow != 3 || st.Scheduled != "2026-12-11" {
-		t.Errorf("saved state: %+v, error %v; want UpdateNow 3 and Scheduled 2026-12-11", st, err)
+	if err := json.Unmarshal([]byte(b.read(filepath.Join(b.paths.Web, stateFile))), &st); err != nil || st.UpdateNow != 3 || st.Scheduled != "2026-12-11" || !st.Began.Equal(night) {
+		t.Errorf("saved state: %+v, error %v; want UpdateNow 3, Scheduled 2026-12-11 and a wait that began at %v", st, err, night)
 	}
 	info, err := os.Stat(filepath.Join(b.paths.Web, stateFile))
 	if err != nil {
@@ -885,11 +890,7 @@ func TestScheduledRunWaitsOutItsDelay(t *testing.T) {
 		"the request file is removed":         {meanwhile: func(b *box) error { return os.Remove(request(b)) }, at: until},
 	} {
 		b := newBox(t)
-		if err := b.desk.SaveUpdates(on); err != nil {
-			t.Fatal(err)
-		}
-		b.run(noon)
-		b.waits(friday, until)
+		b.waits(on, night, until)
 		if ran := b.run(night.Add(time.Minute)); ran != "" || !b.desk.Status().Due.Equal(until) {
 			t.Errorf("%s: a run in the wait ran %q and reported the start at %v, want no program and %v", name, ran, b.desk.Status().Due, until)
 		}
@@ -915,11 +916,7 @@ func TestScheduledRunWaitsOutItsDelay(t *testing.T) {
 	// A start that fails is made again in the next minute, and the run is
 	// the one of the day on which the wait began: the next Friday has its own.
 	b := newBox(t)
-	if err := b.desk.SaveUpdates(on); err != nil {
-		t.Fatal(err)
-	}
-	b.run(noon)
-	b.waits(friday, until)
+	b.waits(on, night, until)
 	tools := b.tools()
 	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
 	if err := run(context.Background(), b.paths, tools, until); err == nil {
@@ -958,6 +955,108 @@ func TestScheduledRunWaitsOutItsDelay(t *testing.T) {
 	b.run(night.Add(-21*time.Hour + time.Minute))
 	if status := b.desk.Status(); status.Problem != "" || status.Scheduled != "" || !status.Due.IsZero() {
 		t.Errorf("after a request that could not be read at the hour of the defaults: %+v, want no problem and no run of the day", status)
+	}
+}
+
+// A wait counts only while the schedule in force would have begun it. A
+// schedule that loses the day, gets a later hour or is turned off ends it, and
+// can then start a run on that day anew, as the Updates page says. Any other
+// change keeps the start that the page announced.
+func TestWaitEndsWithTheScheduleThatBeganIt(t *testing.T) {
+	t.Parallel()
+	const friday, scheduled = "2026-12-11", "started visitor-update --scheduled"
+	five := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	until := five.Add(80 * time.Minute)
+	on := system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"fri", "sat"}}
+	later, off := on, on
+	later.Hour, off.Automatic = 23, false
+	save := func(b *box, updates system.Updates) {
+		t.Helper()
+		if err := b.desk.SaveUpdates(updates); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		updates system.Updates
+		kept    bool
+	}{
+		"the same schedule": {on, true},
+		"no random delay":   {system.Updates{Automatic: true, Hour: 17, Days: on.Days}, true},
+		"an earlier hour":   {system.Updates{Automatic: true, Hour: 3, Delay: 120, Days: on.Days}, true},
+		"one more day":      {system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"fri", "sat", "sun"}}, true},
+		"a later hour":      {later, false},
+		"without this day":  {system.Updates{Automatic: true, Hour: 17, Delay: 120, Days: []string{"sat"}}, false},
+		"turned off":        {off, false},
+	} {
+		date, due, ends := friday, until, scheduled
+		if !c.kept {
+			date, due, ends = "", time.Time{}, ""
+		}
+		b := newBox(t)
+		b.waits(on, five, until)
+		save(b, c.updates)
+		ran := b.run(five.Add(10 * time.Minute))
+		if status := b.desk.Status(); ran != "" || status.Scheduled != date || !status.Due.Equal(due) {
+			t.Errorf("%s, saved in the wait: ran %q with %+v; want no program, the date %q and the start at %v", name, ran, status, date, due)
+		}
+		if ran := b.run(until); ran != ends {
+			t.Errorf("%s, saved in the wait: the run at its end ran %q, want %q", name, ran, ends)
+		}
+	}
+
+	// The root job runs between two saves, and the second one comes half an
+	// hour after the end of the wait. The page names Sunday then.
+	b := newBox(t)
+	b.waits(on, five, until)
+	save(b, off)
+	b.run(five.Add(10 * time.Minute))
+	b.run(until)
+	save(b, system.Updates{Automatic: true, Hour: 3, Delay: 120, Days: []string{"sun"}})
+	if ran := b.run(until.Add(30 * time.Minute)); ran != "" {
+		t.Errorf("turned on again after the wait, for Sundays: ran %q, want no program", ran)
+	}
+	// This day in the schedule again draws a new wait, which may be of no
+	// minutes.
+	save(b, on)
+	again := until.Add(31 * time.Minute)
+	ran := b.run(again)
+	if status := b.desk.Status(); status.Scheduled != friday || !(ran == "" && status.Due.After(again) || ran == scheduled && status.Due.IsZero()) {
+		t.Errorf("turned on again for this day: ran %q with %+v, want its run started or waiting", ran, status)
+	}
+
+	// A day whose run has started has no other one at a later hour.
+	b = newBox(t)
+	b.waits(on, five, until)
+	b.run(until)
+	save(b, later)
+	ran = b.run(five.Add(6 * time.Hour))
+	if status := b.desk.Status(); ran != "" || status.Scheduled != friday || !status.Due.IsZero() {
+		t.Errorf("a later hour, saved after the start: ran %q with %+v, want no program and no run waiting", ran, status)
+	}
+
+	// A request that cannot be read is nobody's schedule: the wait goes on.
+	b = newBox(t)
+	b.waits(on, five, until)
+	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+	saved := b.read(path)
+	b.write(path, `{"version":99}`)
+	b.run(five.Add(10 * time.Minute))
+	b.write(path, saved)
+	if ran := b.run(until); ran != scheduled {
+		t.Errorf("after a request that could not be read in the wait: ran %q at its end, want %q", ran, scheduled)
+	}
+
+	// The clock ran a year ahead when the wait began, and has been set right.
+	// The page would name that start for a year.
+	b = newBox(t)
+	b.waits(on, five.AddDate(1, 0, 0), until.AddDate(1, 0, 0))
+	ran = b.run(five.Add(-time.Hour))
+	if status := b.desk.Status(); ran != "" || status.Scheduled != "" || !status.Due.IsZero() {
+		t.Errorf("after a wait that began in the future: ran %q with %+v, want no program and no run waiting", ran, status)
+	}
+	b.run(five)
+	if status := b.desk.Status(); status.Scheduled != friday {
+		t.Errorf("at the hour of the schedule after it: %+v, want the run of that day", status)
 	}
 }
 
