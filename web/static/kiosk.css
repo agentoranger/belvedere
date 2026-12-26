@@ -48,9 +48,9 @@ main {
   padding: clamp(0.75rem, 3vmin, 3rem) clamp(1rem, 4vmin, 3rem);
 }
 
-/* A screen takes no tap in its first half second, which can be the second
-   half of a double tap: on Continue it would accept the agreement, and on
-   Check out it would check out whoever's name has come under the finger. */
+/* A screen takes no tap in its first third of a second, which can be the
+   second half of a double tap: on Continue it would accept the agreement, and
+   on Check out it would check out whoever's name has come under the finger. */
 section {
   display: flex;
   flex-direction: column;
@@ -59,7 +59,7 @@ section {
   min-block-size: 0;
   margin-inline: auto;
   justify-content: center;
-  animation: settle 500ms;
+  animation: settle 333ms;
 }
 
 @keyframes settle {
