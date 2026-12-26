@@ -308,7 +308,7 @@ Replace the database with the newest snapshot, as in "Put a database file in pla
 
 ### Put a database file in place by hand
 
-This procedure covers three cases: a database that cannot be opened, a snapshot larger than the 64 MB that Restore on the Backups page accepts, and a safety copy. Before the service migrates, restores over or resets the database, it saves it as `before-migration.db`, `before-restore.db` or `before-reset.db` in `/var/lib/visitor/`, and it deletes each copy after seven days. Until then, a mistaken restore or reset is undone by putting its copy back. As root in the container:
+This procedure covers three cases: a database that cannot be opened, a snapshot larger than the 64 MB that Restore on the Backups page accepts, and a safety copy. Before the service migrates, restores over or resets the database, it saves it as `before-migration.db`, `before-restore.db` or `before-reset.db` in `/var/lib/visitor/`. A copy lasts seven days, or until the next one of the same name replaces it. Until then, a mistaken restore or reset is undone by putting its copy back. As root in the container:
 
 ```sh
 rc-service visitor stop
