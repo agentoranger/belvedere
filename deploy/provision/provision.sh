@@ -66,14 +66,10 @@ write() {
   put "$scratch" "$@"
 }
 
-# seeded NAME TARGET OWNER:GROUP MODE: puts a seed file, which an earlier
-# run must have installed if the seed folder lacks it.
+# seeded NAME TARGET OWNER:GROUP MODE: puts the seed folder's file of that
+# name, if there is one.
 seeded() {
-  if [ -f "$seed/$1" ]; then
-    put "$seed/$1" "$2" "$3" "$4"
-  elif [ ! -f "$2" ]; then
-    die "$seed/$1 is missing"
-  fi
+  [ ! -f "$seed/$1" ] || put "$seed/$1" "$2" "$3" "$4"
 }
 
 link() {
@@ -170,12 +166,9 @@ folder /var/log/caddy caddy:caddy 0750
 # The seed files. Settings and deploy key are root's alone; Caddy reads
 # the certificate's key through its group.
 before=$changes
-if [ -f "$seed/visitor.env" ]; then
-  put "$seed/visitor.env" /etc/visitor/visitor.env root:root 0600
-elif [ ! -f /etc/visitor/visitor.env ]; then
-  # The steps below read it.
-  write /etc/visitor/visitor.env root:root 0600 </dev/null
-fi
+seeded visitor.env /etc/visitor/visitor.env root:root 0600
+# The steps below read it.
+[ -f /etc/visitor/visitor.env ] || write /etc/visitor/visitor.env root:root 0600 </dev/null
 # A changed file is marked for its service's restart below. The mark is in
 # /run, which a reboot empties as it restarts everything: a run that stops
 # before the restart leaves it, so the next run restarts the service even
@@ -231,19 +224,12 @@ else
   rm -rf "$made"
 fi
 [ "$changes" = "$before" ] || : >/run/visitor-provision-caddy
-if [ -f "$seed/deploy_key" ]; then
-  put "$seed/deploy_key" /etc/visitor/deploy_key root:root 0600
-fi
-if [ -f "$seed/known_hosts" ]; then
-  put "$seed/known_hosts" /etc/visitor/known_hosts root:root 0644
-elif [ ! -f /etc/visitor/known_hosts ]; then
-  put "$here/known_hosts" /etc/visitor/known_hosts root:root 0644
-fi
+seeded deploy_key /etc/visitor/deploy_key root:root 0600
+seeded known_hosts /etc/visitor/known_hosts root:root 0644
+[ -f /etc/visitor/known_hosts ] || put "$here/known_hosts" /etc/visitor/known_hosts root:root 0644
 # The module proxy of a site that keeps its own. Only root reads the file:
 # a URL can contain a password.
-if [ -f "$seed/goproxy" ]; then
-  put "$seed/goproxy" /etc/visitor/goproxy root:root 0600
-fi
+seeded goproxy /etc/visitor/goproxy root:root 0600
 # The repository the kiosk follows (see the top). Only root reads the
 # file: a URL can contain a password, which the update run refuses and the
 # file then still holds.
