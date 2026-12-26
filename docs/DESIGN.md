@@ -238,7 +238,7 @@ The Dashboard, Account, Visits and Expected pages are for Staff; every other pag
 
 | Page | What it does |
 | --- | --- |
-| Dashboard | Today's activity at the user's sites: three numbers, and the guests on site or still expected. For an Administrator, the setup checklist until done or dismissed |
+| Dashboard | Today's activity at the user's sites: three numbers, the guests on site or still expected, and, for a user with several sites, the numbers of each. For an Administrator, the setup checklist until done or dismissed |
 | Account | The user's own local password, and the second factor of a password account |
 | Visits | Search, the visit record, closing an open visit, CSV export of a date range |
 | Expected | Expected guests: list, add, remove |

@@ -377,7 +377,7 @@ func TestHomePage(t *testing.T) {
 
 	page := f.request("GET", "/admin/", session, nil).Body.String()
 	for _, want := range []string{"<strong>1</strong><span>Currently on site</span>", "<strong>1</strong><span>Checked in today</span>", "<strong>0</strong><span>Expected today</span>",
-		"Jane Doe", `<span class="tag">On site</span>`, "Dec 10, 2026", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
+		"Jane Doe", `<span class="tag">On site</span>`, "Dec 10, 2026", "<h2>Site Summary</h2>", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
 		// An Administrator sees the setup checklist and its progress.
 		"Setup Checklist", "4 of 6 steps completed.", "Configure external backups", `action="/admin/setup/dismiss"`, `<a href="/admin/settings">Settings</a>`, `<a href="/admin/" aria-current="page">`} {
 		if !strings.Contains(page, want) {
@@ -385,14 +385,20 @@ func TestHomePage(t *testing.T) {
 		}
 	}
 
-	// A Host sees only their own sites and no setup checklist.
+	// Register guest is once on the page, in the card that every user has.
+	if n := strings.Count(page, "<span>Register guest</span>"); n != 1 {
+		t.Errorf("the Administrator's home page has %d buttons Register guest, want 1", n)
+	}
+
+	// A Host sees only their own sites and no setup checklist. The numbers of
+	// a single site are those at the top.
 	here := f.request("GET", "/admin/", f.as("here"), nil).Body.String()
-	for _, want := range []string{"Jane Doe", "<span>Currently on site</span>"} {
+	for _, want := range []string{"Jane Doe", "<span>Currently on site</span>", "<span>Register guest</span>"} {
 		if !strings.Contains(here, want) {
 			t.Errorf("the home page of the NYC Host does not contain %s", want)
 		}
 	}
-	for _, other := range []string{"STL", "Setup Checklist"} {
+	for _, other := range []string{"STL", "Setup Checklist", "Site Summary"} {
 		if strings.Contains(here, other) {
 			t.Errorf("the home page of the NYC Host contains %s, want it absent", other)
 		}
@@ -403,7 +409,7 @@ func TestHomePage(t *testing.T) {
 			t.Errorf("the home page of the STL Host contains %s, want it absent", other)
 		}
 	}
-	for _, want := range []string{"<strong>0</strong><span>Currently on site</span>", "No visits or expected guests."} {
+	for _, want := range []string{"<strong>0</strong><span>Currently on site</span>", "No visits or expected guests.", "<span>Register guest</span>"} {
 		if !strings.Contains(there, want) {
 			t.Errorf("the home page of the STL Host does not contain %s", want)
 		}

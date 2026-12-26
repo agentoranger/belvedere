@@ -490,8 +490,9 @@ func TestHiddenPageIsUpToDateOnceShownInABrowser(t *testing.T) {
 	}
 }
 
-// A refresh puts a new row in its place and takes an old one away. The rows
-// that stay are the same elements, and the focus stays in them.
+// A refresh puts a new row in its place and takes an old one away, and the
+// Site Summary with the user's second site. The rows that stay are the same
+// elements, and the focus stays in them.
 func TestRefreshKeepsTheOtherRowsInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -527,6 +528,13 @@ func TestRefreshKeepsTheOtherRowsInABrowser(t *testing.T) {
 	shows("Ada Adams, Cleo Clark")
 	expect("Dan Dean")
 	shows("Ada Adams, Cleo Clark, Dan Dean")
+	if err := f.settings.RemoveSite(t.Context(), "STL", f.now); err != nil {
+		t.Fatal(err)
+	}
+	b.Wait("the Overview alone, as wide as the page", `(() => {
+		const row = document.querySelector('#day .columns');
+		return row.children.length === 1 && row.firstElementChild.offsetWidth === row.clientWidth;
+	})()`, 5*time.Second)
 	if b.Do(`document.activeElement === window.cleo && window.cleo.textContent === 'Cleo Clark'`) != true {
 		t.Error("a row that stayed on the page lost the focus in a refresh, or became another guest's")
 	}

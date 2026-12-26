@@ -25,6 +25,7 @@
 <div class="columns">
 <section class="card">
 <h2>Overview</h2>
+<p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a></p>
 {{if .Rows}}
 <div class="scroll">
 <table>
@@ -48,7 +49,7 @@
 <p class="note">No visits or expected guests.</p>
 {{end}}
 </section>
-
+{{if gt (len .Sites) 1}}
 <section class="card">
 <h2>Site Summary</h2>
 <div class="scroll">
@@ -63,8 +64,8 @@
   </tbody>
 </table>
 </div>
-<p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a></p>
 </section>
+{{end}}
 </div>
 </div>
 {{end}}
