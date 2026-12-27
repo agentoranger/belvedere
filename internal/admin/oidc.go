@@ -20,10 +20,11 @@ const (
 	sessionCookie = "admin"
 	loginCookie   = "login"
 	loginLife     = 10 * time.Minute
-	// This cookie marks a browser in which a user signed out, until an Entra
-	// ID sign-in completes there: no other sign-in changes anything at
-	// Microsoft. It lasts as long as Chrome keeps any cookie, because a
-	// session at Microsoft can last for months.
+	// This cookie marks a browser in which a user signed out or an account
+	// from Microsoft was refused, until an Entra ID sign-in completes there:
+	// no other sign-in changes anything at Microsoft. It lasts as long as
+	// Chrome keeps any cookie, because a session at Microsoft can last for
+	// months.
 	signedOutCookie = "signed-out"
 	signedOutLife   = 400 * 24 * time.Hour
 )
@@ -69,6 +70,16 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	h.notSignedIn(w, r, http.StatusBadRequest, "The sign-in was interrupted or timed out. Sign in again.")
 }
 
+// deny ends a sign-in whose account may not use the service. Microsoft would
+// send the same account again without a question, so the browser is marked to
+// have it ask.
+func (h *Handler) deny(w http.ResponseWriter, r *http.Request, why, said string) {
+	web.Note(r.Context(), slog.String("refused", why))
+	web.SetCookie(w, signedOutCookie, "1", signedOutLife)
+	h.say(w, r, store.User{}, http.StatusForbidden, "Access Denied",
+		message{Text: "Your account is " + said + " in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
+}
+
 // callback completes an Entra ID sign-in: it validates the state, redeems
 // the code for an identity with a role, and only then creates a session.
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
@@ -109,9 +120,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.sourceOff(w, r)
 		return
 	case errors.Is(err, auth.ErrNoRole):
-		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "in neither group"))
-		h.say(w, r, store.User{}, http.StatusForbidden, "Access Denied",
-			message{Text: "Your account is not assigned a role in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
+		web.Note(ctx, slog.String("admin", id.Name))
+		h.deny(w, r, "in neither group", "not assigned a role")
 		return
 	case err != nil:
 		h.providerDown(w, r, err)
@@ -126,9 +136,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
 	noteMoved(ctx, moved)
 	if user.Disabled {
-		web.Note(ctx, slog.String("refused", "the account is disabled"))
-		h.say(w, r, store.User{}, http.StatusForbidden, "Access Denied",
-			message{Text: "Your account is disabled in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
+		h.deny(w, r, "the account is disabled", "disabled")
 		return
 	}
 	web.ClearCookie(w, signedOutCookie)

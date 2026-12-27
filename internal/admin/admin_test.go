@@ -845,11 +845,12 @@ func TestSignOut(t *testing.T) {
 	}
 }
 
-// Sign out leaves the user's session with Microsoft, so the next Microsoft
-// sign-in in that browser asks which account to use. Only a completed one ends
-// that: neither an account that is refused nor a password sign-in does. A
-// session that ends by itself asks nothing.
-func TestMicrosoftAsksForTheAccountAfterSignOut(t *testing.T) {
+// Microsoft signs its last account in again without a question. After Sign
+// out, and after an account that was refused, the next Microsoft sign-in in
+// that browser therefore asks which account to use. Only a completed one ends
+// that; a password sign-in does not. Nothing else has Microsoft ask: not a
+// session that ends by itself, nor a sign-in that failed for another reason.
+func TestMicrosoftAsksForTheAccountAfterSignOutOrARefusal(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
@@ -870,7 +871,7 @@ func TestMicrosoftAsksForTheAccountAfterSignOut(t *testing.T) {
 	}
 	// microsoft signs in as the provider's user, and checks what the provider
 	// is told to ask and how the sign-in ends.
-	microsoft := func(when, prompt string, code int) {
+	microsoft := func(when, prompt string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		login := send("GET", "/admin/login/oidc", nil)
 		to, err := url.Parse(login.Header().Get("Location"))
@@ -889,9 +890,11 @@ func TestMicrosoftAsksForTheAccountAfterSignOut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w := send("GET", back.RequestURI(), nil); w.Code != code {
+		w := send("GET", back.RequestURI(), nil)
+		if w.Code != code {
 			t.Fatalf("the callback of a Microsoft sign-in %s: status %d, body %s, want %d", when, w.Code, w.Body, code)
 		}
+		return w
 	}
 
 	microsoft("in a new browser", "", http.StatusSeeOther)
@@ -900,11 +903,19 @@ func TestMicrosoftAsksForTheAccountAfterSignOut(t *testing.T) {
 		t.Fatalf("GET /admin/visits with a session that was idle for too long: status %d, want 303", w.Code)
 	}
 	microsoft("after a session that ended by itself", "", http.StatusSeeOther)
+	if w := send("GET", "/admin/callback?state=ANOTHERSTATE&code=ACODE", nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("a callback that belongs to no sign-in: status %d, want 400", w.Code)
+	}
+	microsoft("after one that was interrupted", "", http.StatusSeeOther)
 
 	// A session at Microsoft can last for months.
-	if mark := cookie(send("POST", "/admin/logout", url.Values{}), "__Host-signed-out"); mark == nil || mark.MaxAge < 365*24*60*60 {
-		t.Fatalf("Sign out left the cookie %+v, want __Host-signed-out for a year or more", mark)
+	marked := func(after string, mark *http.Cookie) {
+		t.Helper()
+		if mark == nil || mark.MaxAge < 365*24*60*60 {
+			t.Errorf("%s left the cookie %+v, want __Host-signed-out for a year or more", after, mark)
+		}
 	}
+	marked("Sign out", cookie(send("POST", "/admin/logout", url.Values{}), "__Host-signed-out"))
 	f.plays("stranger@example.com", "")
 	microsoft("after Sign out", "select_account", http.StatusForbidden)
 	if w := send("POST", "/admin/login", url.Values{"name": {"boss"}, "password": {chosen}}); w.Code != http.StatusSeeOther {
@@ -913,6 +924,18 @@ func TestMicrosoftAsksForTheAccountAfterSignOut(t *testing.T) {
 	f.plays("admin@example.com", "", adminGroup)
 	microsoft("after Sign out, a refused account and a password sign-in", "select_account", http.StatusSeeOther)
 	microsoft("after the one that asked", "", http.StatusSeeOther)
+
+	// The same person's other account is in neither group, or is disabled.
+	f.plays("stranger@example.com", "")
+	marked("an account in neither group", cookie(microsoft("with the wrong account", "", http.StatusForbidden), "__Host-signed-out"))
+	f.plays("admin@example.com", "", adminGroup)
+	microsoft("after an account in neither group", "select_account", http.StatusSeeOther)
+	user, err := f.store.UserBySubject(t.Context(), store.SourceOIDC, oidctest.ObjectID("admin@example.com"))
+	if err := errors.Join(err, f.store.SetUserDisabled(t.Context(), user.ID, true)); err != nil {
+		t.Fatal(err)
+	}
+	marked("a disabled account", cookie(microsoft("with a disabled account", "", http.StatusForbidden), "__Host-signed-out"))
+	microsoft("after a disabled account", "select_account", http.StatusForbidden)
 }
 
 func TestCrossSitePostsAreRejected(t *testing.T) {
