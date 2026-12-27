@@ -150,7 +150,7 @@ Kiosk behavior (**must**):
 - **Double taps.** A screen takes no tap in its first third of a second, so the second half of a double tap does not press what has come under the finger, such as I agree after Continue.
 - **Staying current.** The page polls `/healthz`. Idle on Welcome, it reloads when the server's build, appearance or NDA text differs from the page's, and when the page is an hour old. Partway through a check-in, a new NDA text is loaded in place and the guest keeps what they typed; a guest on Agreement is told and reads it to its end again. A new text appears within 30 seconds. A page whose check-in the running release cannot read, as after a rollback, reloads.
 - **Suggested names.** Who you are visiting is suggested from a `datalist` in the page, filtered by the browser without script or request: the site's people (members of the directory groups selected for the site, plus its assigned Hosts), by display name only, at most 1,000. The record stores the field's text, selected or typed.
-- **I am expected** lists the site's expected guests for today by first name and last initial, with the search box of the check-out list. A tap fills in that guest's name, company, host and purpose; the guest then answers the US person question and agrees. If the host already answered it, the tap leads directly to the agreement. The tablet learns only that an answer exists, never the answer. Anyone in the lobby can tap a name and see those four fields.
+- **I am expected** lists the site's expected guests for today by first name and last initial, with the search box of the check-out list. Where names read alike, each also shows the guest's company. A tap fills in that guest's name, company, host and purpose; the guest then answers the US person question and agrees. If the host already answered it, the tap leads directly to the agreement. The tablet learns only that an answer exists, never the answer. Anyone in the lobby can tap a name and see those four fields.
 - **Before the kiosk page.** Until an NDA text is published, `GET /` shows an enrolled tablet a neutral "this kiosk needs attention" page in the installation's theme, which checks again every minute. A device not enrolled gets the enrollment page, which renews the cookie of a browser that still holds a tablet's key ("Kiosk trust").
 - **One window.** Every screen fits a landscape tablet's browser-tab viewport of about 1,280 by 620 pixels; only the agreement text, a list of names longer than the window, and the form under a notice scroll.
 - **A notice** (a rejected field, a request that failed, a new agreement text) has a row of its own above the screen. It covers nothing, and the on-screen keyboard does not cover it.
@@ -168,7 +168,7 @@ Tapping I agree is the acceptance. The check-in event records the NDA version, t
 
 Check-out takes two taps and under five seconds.
 
-- The list shows the site's open visits for today, most recent first, by first name and last initial. Over 12 visits, a search box filters the list by the first word typed, with or without its accents, so a guest who types a full name finds the entry. It never shows a company, a host or a full last name. Anyone in the lobby can check out any visit open today.
+- The list shows the site's open visits for today, most recent first, by first name and last initial. Where names read alike, each also shows its check-in time. Over 12 visits, a search box filters the list by the first word typed, with or without its accents, so a guest who types a full name finds the entry. It never shows a company, a host or a full last name. Anyone in the lobby can check out any visit open today.
 - Tapping a name checks the visit out at once. The Done screen offers Undo for 5 seconds, or until the guest leaves it; the server accepts the undo only from the same kiosk within 15 seconds, as a `check_out_undone` event. The same check-out or undo again within that time, as a browser sends it whose connection broke before the answer, is accepted and changes nothing. The screen cannot be left while the undo is pending, and an undo that the service does not answer is displayed as unconfirmed, with where to look, never as failed.
 - A Host or an Administrator can close an open visit from the staff pages, as a `staff_check_out` event; who did it is in the service's log.
 - The service closes a visit with an `auto_close` event if it is still open at midnight in its site's time zone, or when its site is removed. Neither close is ever shown as a guest's check-out.
@@ -225,9 +225,9 @@ Routes open to a tablet and to any client on the network:
 | `POST /enroll` | Kiosk | One-time code for the kiosk cookie; submits the browser's public key |
 | `POST /enroll/key` | Kiosk | A signature made with that key for a new kiosk cookie |
 | `PUT /api/visits/{id}` | Kiosk | Check-in |
-| `GET /api/visits/open` | Kiosk | Today's open visits at this site: id, first name, last initial, check-in time |
+| `GET /api/visits/open` | Kiosk | Today's open visits at this site: id, first name, last initial, and the check-in time of those that read alike |
 | `POST /api/visits/{id}/checkout`, `.../checkout/undo` | Kiosk | Check-out, and its undo |
-| `GET /api/expected`, `GET /api/expected/{id}` | Kiosk | Today's expected guests (id, first name, last initial); one guest's name, company, host, purpose, and whether the US person answer exists |
+| `GET /api/expected`, `GET /api/expected/{id}` | Kiosk | Today's expected guests (id, first name, last initial, and the company of those that read alike); one guest's name, company, host, purpose, and whether the US person answer exists |
 | `GET /static/{version}/{file}` | Any | Embedded assets, immutable |
 | `GET /look/{look}/{file}` | Any | A stylesheet preceded by the theme's rules, immutable under the look's name |
 | `GET /media/{file}` | Any | An uploaded logo or background, named by its content, immutable |

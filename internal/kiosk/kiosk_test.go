@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -466,12 +467,12 @@ func TestOpenListShowsOnlyTodaysVisitsAtSite(t *testing.T) {
 		t.Fatalf("the open list is %v, want 2 visits", list)
 	}
 	want := []map[string]any{
-		{"id": storetest.VisitID(3), "first": "Raj", "initial": "B", "at": "1:30 PM"},
-		{"id": storetest.VisitID(2), "first": "Jane", "initial": "D", "at": "12:00 PM"},
+		{"id": storetest.VisitID(3), "first": "Raj", "initial": "B"},
+		{"id": storetest.VisitID(2), "first": "Jane", "initial": "D"},
 	}
 	for i, line := range list {
-		if len(line) != 4 {
-			t.Errorf("entry %d of the open list has %d fields, want 4: %v", i, len(line), line)
+		if len(line) != 3 {
+			t.Errorf("entry %d of the open list has %d fields, want 3: %v", i, len(line), line)
 		}
 		for key, value := range want[i] {
 			if line[key] != value {
@@ -484,6 +485,66 @@ func TestOpenListShowsOnlyTodaysVisitsAtSite(t *testing.T) {
 	}
 	if w := f.send("GET", "/api/visits/open", f.token, ""); strings.Contains(w.Body.String(), "Acme") || strings.Contains(w.Body.String(), "Sam") {
 		t.Errorf("the open list contains the company or the host: %s", w.Body)
+	}
+}
+
+// Two guests whose lines read alike see what tells them apart: on the
+// check-out list the time of their check-in on their site's clock, on the list
+// of expected guests the company. Nobody else's is on the screen in the lobby,
+// nor sent to it.
+func TestOnlyNamesThatReadAlikeAreToldApart(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.settings.SaveSite(t.Context(), "LAX", "", "America/Los_Angeles", ""); err != nil {
+		t.Fatal(err)
+	}
+	west := f.enrollFrom("LAX", "10.0.0.9")
+	for i, visited := range []struct{ token, name string }{{f.token, "Ada Lovelace"}, {west, "Ada Lovelace"}, {west, "Raj van der Berg"}, {west, "ADA Lane"}, {west, "Ada Byron"}, {west, "Ada"}} {
+		if w := f.send("PUT", "/api/visits/"+storetest.VisitID(i), visited.token, f.visitBody(visited.name)); w.Code != http.StatusCreated {
+			t.Fatalf("check-in of %s: status %d, body %s, want 201", visited.name, w.Code, w.Body)
+		}
+		f.now = f.now.Add(time.Minute)
+	}
+	line := func(n int, first, initial, field, value string) map[string]any {
+		l := map[string]any{"id": storetest.VisitID(n), "first": first, "initial": initial}
+		if field != "" {
+			l[field] = value
+		}
+		return l
+	}
+	want := []map[string]any{line(5, "Ada", "", "", ""), line(4, "Ada", "B", "", ""), line(3, "ADA", "L", "at", "9:03 AM"), line(2, "Raj", "B", "", ""), line(1, "Ada", "L", "at", "9:01 AM")}
+	if list := f.open(west); !reflect.DeepEqual(list, want) {
+		t.Errorf("the open list with two names that read alike: %v, want %v", list, want)
+	}
+	// One of the two has left.
+	if w := f.send("POST", "/api/visits/"+storetest.VisitID(1)+"/checkout", west, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("check-out: status %d, want 204", w.Code)
+	}
+	if list := f.open(west); len(list) != 4 || len(list[2]) != 3 {
+		t.Errorf("the open list once only one of them is left: %v, want no time in it", list)
+	}
+
+	// Three of the four expected guests read alike, and one of them has no
+	// company.
+	names := map[any]string{}
+	for name, company := range map[string]string{"Ada Lovelace": "Analytical Engines", "ada lane": "Lane & Sons", "Ada Long": "", "Grace Hopper": "Navy"} {
+		e, err := f.store.Expect(t.Context(), store.Expected{Site: "LAX", Day: "2026-12-10", Name: name, Company: company, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[e.ID] = name
+	}
+	f.expect("NYC", 0, "Ada Lovelace")
+	list, raw := f.expected(west)
+	companies := map[string]any{}
+	for _, guest := range list {
+		companies[names[guest["id"]]] = guest["company"]
+	}
+	if want := map[string]any{"Ada Lovelace": "Analytical Engines", "ada lane": "Lane & Sons", "Ada Long": nil, "Grace Hopper": nil}; !reflect.DeepEqual(companies, want) {
+		t.Errorf("the companies in the expected list: %v, want %v: %s", companies, want, raw)
+	}
+	if list, raw := f.expected(f.token); len(list) != 1 || len(list[0]) != 3 {
+		t.Errorf("the other site's expected list: %s, want one guest without a company", raw)
 	}
 }
 
@@ -576,8 +637,8 @@ func TestTabletFollowsItsOwnSitesDay(t *testing.T) {
 	if list := f.open(f.token); len(list) != 0 {
 		t.Errorf("the open list at NYC at 2:59 AM: %v, want no visit of the day before", list)
 	}
-	if list := f.open(west); len(list) != 1 || list[0]["first"] != "Ada" || list[0]["at"] != "9:00 AM" {
-		t.Errorf("the open list at LAX a second before its midnight: %v, want Ada, checked in at 9:00 AM there", list)
+	if list := f.open(west); len(list) != 1 || list[0]["first"] != "Ada" {
+		t.Errorf("the open list at LAX a second before its midnight: %v, want Ada", list)
 	}
 	out := "/api/visits/" + storetest.VisitID(2) + "/checkout"
 	if w := f.send("POST", out, west, ""); w.Code != http.StatusNoContent {

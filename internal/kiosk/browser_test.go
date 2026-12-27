@@ -28,6 +28,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/browsertest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
+	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -127,6 +128,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"a new agreement":         agreementScene,
 		"expected guests":         expectedScene,
 		"a list of names":         namesScene,
+		"names that read alike":   alikeScene,
 		"an undo with no answer":  undoScene,
 		"a check-out that fails":  failedScene,
 		"a check-in sent again":   resentScene,
@@ -895,6 +897,54 @@ func goneScene(t *testing.T) {
 		t.Errorf("stored visits: %+v, error %v, want one visit of Grace Hopper with the guest's own answer (not a US person)", visits, err)
 	}
 	f.intact()
+}
+
+// Two guests whose names read alike pick their own line by what is under it,
+// however long the company's name is.
+func alikeScene(t *testing.T) {
+	f := setup(t)
+	b := tablet(t, f, f.handler)
+	site, _ := f.settings.Get().Site("NYC")
+	now := f.now.In(site.Zone)
+	long := strings.Repeat("Unbroken", visit.MaxName/8)
+	f.expect("NYC", 0, "Grace Hopper")
+	ada := f.expect("NYC", 0, "Ada Lovelace")
+	if _, err := f.store.Expect(t.Context(), store.Expected{Site: "NYC", Day: ada.Day, Name: "Ada Lane", Company: long, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"Jane Doe", "Jane Dawson", "Raj Berg"} {
+		f.checkIn(i, name)
+	}
+	jane := "Jane D., since " + now.Format("3:04 PM") + "|"
+
+	shown := func(screen string) any {
+		t.Helper()
+		b.screen(screen)
+		names := `[...document.querySelectorAll('#` + screen + ` .names button')]`
+		b.Wait("three names", names+`.length === 3`, 3*time.Second)
+		if cut := b.Do(names + `.filter((button) => button.scrollWidth > button.clientWidth).length`); cut != 0.0 {
+			t.Errorf("on the %s screen, the text of %v names is wider than their button", screen, cut)
+		}
+		return b.Do(names + `.map((button) => button.innerText.replace('\n', ', ')).sort().join('|')`)
+	}
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	b.Click(`[data-go=expected]`)
+	if got, want := shown("expected"), "Ada L., Analytical Engines|Ada L., "+long+"|Grace H."; got != want {
+		t.Errorf("the list of expected guests shows %q, want %q", got, want)
+	}
+	b.Do(`[...document.querySelectorAll('#expected .names button')].find((button) => button.innerText.includes('Analytical')).id = 'mine'`)
+	b.Click("#mine")
+	b.screen("about")
+	if name := b.Do(`document.querySelector('#about form').elements.name.value`); name != "Ada Lovelace" {
+		t.Errorf("the line of Analytical Engines fills in the name %q, want Ada Lovelace", name)
+	}
+	b.Click(`#about [data-reset]`)
+	b.screen("welcome")
+	b.Click(`[data-go=checkout]`)
+	if got, want := shown("checkout"), jane+jane+"Raj B."; got != want {
+		t.Errorf("the check-out list shows %q, want %q", got, want)
+	}
 }
 
 // A list with a search box: a full name finds its entry, also one typed

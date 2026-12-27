@@ -2,10 +2,10 @@
 // check-in and check-out API.
 //
 // The tablet is untrusted. Its routes can add a visit and close one of
-// today's open visits at its own site, and return only the four fields of the
-// check-out list, an expected guest's four host-typed fields and whether the
-// US person question was answered (never the answer), and staff display
-// names. Store is all of the record they can reach.
+// today's open visits at its own site, and return only the fields of its two
+// lists, an expected guest's four host-typed fields and whether the US person
+// question was answered (never the answer), and staff display names. Store is
+// all of the record they can reach.
 package kiosk
 
 import (
@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/brand"
@@ -362,19 +363,34 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	web.JSON(w, http.StatusCreated, answer)
 }
 
-// openVisit is one line of the check-out list. These four fields are the
-// only visit data that any kiosk route returns.
-type openVisit struct {
+// line is one guest in a list on the tablet, which anyone in the lobby can
+// see: the first name and the last initial. Where two of a list's lines read
+// alike, each also has what tells them apart, an open visit its check-in time
+// and an expected guest the company.
+type line struct {
 	ID      string `json:"id"`
 	First   string `json:"first"`
 	Initial string `json:"initial"`
-	// At is the check-in time in the site's time zone, formatted for
-	// display: the tablet's clock and time zone are never trusted.
-	At string `json:"at"`
+	// At is in the site's time zone, formatted for display: the tablet's
+	// clock and time zone are never trusted.
+	At      string `json:"at,omitempty"`
+	Company string `json:"company,omitempty"`
 }
 
-type openVisits struct {
-	Visits []openVisit `json:"visits"`
+// apart removes what tells two lines apart from every line that reads like no
+// other. Names that differ only in capitals read alike.
+func apart(lines []line) []line {
+	name := func(l line) string { return strings.ToLower(l.First + " " + l.Initial) }
+	alike := map[string]int{}
+	for _, l := range lines {
+		alike[name(l)]++
+	}
+	for i, l := range lines {
+		if alike[name(l)] == 1 {
+			lines[i].At, lines[i].Company = "", ""
+		}
+	}
+	return lines
 }
 
 // open lists today's open visits at the kiosk's site, the newest first.
@@ -384,13 +400,11 @@ func (h *Handler) open(w http.ResponseWriter, r *http.Request, d device) {
 		internal(w, r, err)
 		return
 	}
-	body := openVisits{Visits: make([]openVisit, 0, len(list))}
+	visits := make([]line, 0, len(list))
 	for _, v := range list {
-		body.Visits = append(body.Visits, openVisit{
-			ID: v.ID, First: v.First, Initial: v.Initial, At: v.At.In(d.place.Zone).Format("3:04 PM"),
-		})
+		visits = append(visits, line{ID: v.ID, First: v.First, Initial: v.Initial, At: v.At.In(d.place.Zone).Format("3:04 PM")})
 	}
-	web.JSON(w, http.StatusOK, body)
+	web.JSON(w, http.StatusOK, map[string][]line{"visits": apart(visits)})
 }
 
 // checkOut closes one of today's open visits at the kiosk's site. The
@@ -425,18 +439,6 @@ func closed(w http.ResponseWriter, r *http.Request, err, refused error, reason s
 	}
 }
 
-// expectedLabel is one line of the I am expected list. It shows the same
-// guest data as the check-out list, and no more.
-type expectedLabel struct {
-	ID      string `json:"id"`
-	First   string `json:"first"`
-	Initial string `json:"initial"`
-}
-
-type expectedList struct {
-	Guests []expectedLabel `json:"guests"`
-}
-
 // expected lists the names of the guests expected at the kiosk's site
 // today.
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, d device) {
@@ -445,12 +447,12 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, d device) {
 		internal(w, r, err)
 		return
 	}
-	body := expectedList{Guests: make([]expectedLabel, 0, len(list))}
+	guests := make([]line, 0, len(list))
 	for _, e := range list {
 		first, initial := visit.Label(e.Name)
-		body.Guests = append(body.Guests, expectedLabel{ID: e.ID, First: first, Initial: initial})
+		guests = append(guests, line{ID: e.ID, First: first, Initial: initial, Company: e.Company})
 	}
-	web.JSON(w, http.StatusOK, body)
+	web.JSON(w, http.StatusOK, map[string][]line{"guests": apart(guests)})
 }
 
 // expectedDetail fills in the About you screen. Answered says whether the

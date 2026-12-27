@@ -251,7 +251,7 @@ agree.addEventListener('click', async () => {
 });
 
 // A list of names to tap, in the server's order, with a search box past
-// twelve. Open visits that share a label also show their check-in time.
+// twelve. Only names that read alike come with a check-in time or a company.
 let listing = 0; // counts the lists asked for
 async function listNames(screen, path, key, tap) {
   const parts = ['input', '.names', '.lead', '.actions'];
@@ -271,17 +271,16 @@ async function listNames(screen, path, key, tap) {
     return;
   }
   const people = result.data[key];
-  const label = (p) => (p.initial ? `${p.first} ${p.initial}.` : p.first);
-  const shared = Map.groupBy(people, label);
   for (const p of people) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = label(p);
-    button.dataset.find = plain(label(p));
-    if (p.at && shared.get(label(p)).length > 1) {
-      const since = document.createElement('small');
-      since.textContent = `since ${p.at}`;
-      button.append(since);
+    button.textContent = p.initial ? `${p.first} ${p.initial}.` : p.first;
+    button.dataset.find = plain(button.textContent);
+    const apart = p.at ? `since ${p.at}` : p.company;
+    if (apart) {
+      const small = document.createElement('small');
+      small.textContent = apart;
+      button.append(small);
     }
     button.addEventListener('click', async () => {
       names.inert = actions.inert = true; // no second tap and no way back while it is pending
