@@ -2,6 +2,38 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.34.0 (2026-12-27)
+
+This release replaces the shared first password of new installations with a setup code, displays which addresses the mail server refused, and keeps one full mailbox from delaying other emails.
+
+**Database migration:** None
+
+### What's new
+
+- **Setup code for the first account:** A new installation no longer has a password that everyone knows. Run as root in the container, `visitor system setup` prints a setup code that works once, for 10 minutes, and sets the password of the account `admin` on the page `/admin/setup`, which the staff sign-in page links to. The same command recovers the account if its password or its two-factor authentication is lost. Existing accounts are not changed by the update.
+- **Refused email addresses:** If the mail server refuses an email to an address, a banner now directs Administrators to the Notifications page, which lists the refused addresses of the last seven days. The alert code is `mail_refused`. An address leaves the list when an email to it is accepted, when the Notifications page is saved, or after seven days. An arrival is not announced to anyone else in its place.
+
+### Changes
+
+- A reset now asks for a new password for the account `admin`, the only one that remains. Previously, the account had the password `password` afterwards.
+- If the session of a user ends while a change of a password or of two-factor authentication, a restore, or a reset is in progress, the change is now refused. Previously, it was still made.
+- A full or disabled mailbox (4.2.1 or 4.2.2) now delays only emails to that recipient, which are tried again every five minutes. Previously, it delayed all emails.
+- If Microsoft takes a Teams notification but does not confirm it in time, the notification is not sent again. Previously, it was sent again every minute, for up to one hour. `teams_failed` is now also raised after two unconfirmed notifications in a row, and the alert states that notifications may not arrive.
+- On the tablet, expected guests whose displayed names are equal now also show their company. Every other name is displayed without it.
+- If a Microsoft account has no role or is disabled, the next sign-in in the same browser displays Microsoft's choice of accounts. Previously, Microsoft signed the same account in again without a prompt.
+- When a site is removed, its name-suggestion groups on the Authentication page are now deleted as well. Previously, a site that was added later under the same code took them over.
+
+### Required actions
+
+An action is required in the following cases:
+
+- **The account `admin` still has the password `password`:** Change the password now. The update does not change it, and `default_password` is raised until it is changed.
+- **Your recovery instructions use the file `reset-admin`:** Replace them with `visitor system setup` ([Recover Administrator access](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#recover-administrator-access)). The file no longer has an effect and is deleted at the next start.
+- **A script signs in to a new installation as `admin` with the password `password`:** Have it run `visitor system setup` as root and send the code and a new password to `/admin/setup`.
+- **A monitor compares the alert codes in `/healthz` with a fixed list:** Add `mail_refused`.
+- **The installation is updated from v0.32.0 or earlier:** The required actions of the releases in between apply as well ([Changelog](https://github.com/agentoranger/belvedere/blob/main/CHANGELOG.md)).
+- **The installation runs v0.27.1 or earlier:** Its update runs fail, and it continues to run its current release. Update through v0.29.0 ([Update from v0.27.1 or earlier](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#update-from-v0271-or-earlier)).
+
 ## v0.33.0 (2026-12-26)
 
 This release lists the web server's modules on the Updates page, states in the update output why a program was rebuilt, and corrects how the kiosk behaves after a restore, a manual rollback, an outage, or an interrupted task.
