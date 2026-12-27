@@ -25,9 +25,16 @@ type Person struct {
 // maxPages bounds the pages read for one list, beyond any list Graph returns.
 const maxPages = 100
 
-// plain is the request body of an email: text/plain, where every other one is
-// JSON.
-type plain []byte
+// message is the request body of an email or a Teams notification, with its
+// type. Its person is not to get it twice, so graph tells whether Microsoft
+// may have it when no answer says so.
+type message struct {
+	kind string
+	text []byte
+}
+
+// leastMessage is less than the bytes of any message.
+const leastMessage = 128
 
 // graph makes one Graph call with the registration's token. A path target is
 // resolved against the cloud's Graph endpoint; a full URL (a next-page link)
@@ -53,18 +60,18 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	}
 	var sent *bytes.Reader
 	kind, client := "application/json", s.client
-	// whole is true once an email was written to its connection. Microsoft
+	// whole is true once a message was written to its connection. Microsoft
 	// then has it, although no answer may say so, since the connection was
 	// made for it: one kept from an earlier call may have broken unnoticed,
 	// and what is written to it reaches nobody. Go calls a request written
-	// while up to 4 KB of it may wait in a buffer. An email is larger, and
-	// the end of a larger one goes out without the buffer.
+	// while its end may wait in the connection's buffer. Messenger's buffer is
+	// smaller than any message, whose end therefore goes out without it.
 	var whole atomic.Bool
 	switch body := body.(type) {
 	case nil:
 		sent = bytes.NewReader(nil)
-	case plain:
-		sent, kind, client = bytes.NewReader(body), "text/plain", s.mailer
+	case message:
+		sent, kind, client = bytes.NewReader(body.text), body.kind, s.messenger
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 			WroteRequest: func(wrote httptrace.WroteRequestInfo) { whole.Store(wrote.Err == nil) },
 		})
@@ -186,14 +193,14 @@ func (s *Service) MemberOf(ctx context.Context, person string, groups ...string)
 // SendMail submits a MIME message to be sent from mailbox and saved in its
 // Sent Items. Exchange Online's role assignment for the mailbox decides
 // whether it may; the token carries no Graph permission for it.
-func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) error {
+func (s *Service) SendMail(ctx context.Context, mailbox string, mime []byte) error {
 	if !strings.Contains(mailbox, "@") {
 		return &Refused{Status: http.StatusBadRequest, Code: "not_a_mailbox", Detail: "a mailbox is named by its address"}
 	}
 	// Graph expects MIME as base64 in a text/plain body.
-	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
-	base64.StdEncoding.Encode(encoded, message)
+	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(mime)))
+	base64.StdEncoding.Encode(encoded, mime)
 	// Escaping keeps the address one path segment even with / ? # or %; a
 	// name with an @ is never a dot segment.
-	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)
+	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", message{"text/plain", encoded}, nil)
 }

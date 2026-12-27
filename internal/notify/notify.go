@@ -15,7 +15,6 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -124,6 +123,8 @@ type way struct {
 	// sure reports whether one such error proves the channel is failing;
 	// otherwise it takes a second failing per-minute run.
 	sure func(error) bool
+	// row counts the messages the server took and did not confirm.
+	row *pace.Row
 	// gate sets each message's deadline and holds the channel while its
 	// server asked it to wait.
 	gate *pace.Gate
@@ -173,7 +174,7 @@ func New(o Options) (*Service, error) {
 		wake: make(chan struct{}, 1),
 	}
 	s.byMail = &way{
-		name: store.ByMail, state: s.store.Follower(placeKey), failed: web.MailFailed, fault: "mail_error", desk: true,
+		name: store.ByMail, state: s.store.Follower(placeKey), failed: web.MailFailed, fault: "mail_error", desk: true, row: &s.mail.Row,
 		on: s.mail.On,
 		// Until a save replaces settings that did not load.
 		unread: func() bool { return s.mail.Fault() != nil },
@@ -188,18 +189,14 @@ func New(o Options) (*Service, error) {
 		took: func(context.Context, string, bool) {},
 	}
 	s.ways = []*way{s.byMail, {
-		name: store.ByTeams, state: s.store.Follower(teamsKey), keys: []string{missedKey}, failed: web.TeamsFailed, fault: "teams_error",
+		name: store.ByTeams, state: s.store.Follower(teamsKey), keys: []string{missedKey}, failed: web.TeamsFailed, fault: "teams_error", row: &s.m365.Row,
 		on: s.TeamsOn,
 		// Teams is turned on in the email settings, whose load failure
 		// raises only email's alert.
 		unread: func() bool { return false },
 		reach:  inTeams,
 		send:   func(ctx context.Context, to string, n notice) error { return s.m365.Notify(ctx, to, n.activity) },
-		// 403: the app is not installed for the user; 404: unknown user.
-		own: func(err error) bool {
-			refused, known := errors.AsType[*m365.Refused](err)
-			return known && !refused.Registration && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
-		},
+		own:    m365.Unreached,
 		// Only a rejection: one timeout or throttling answer is no outage.
 		sure: func(err error) bool {
 			_, rejected := errors.AsType[*m365.Refused](err)
@@ -383,8 +380,8 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	}
 	if !since.IsZero() {
 		s.alerts.Set(w.failed, true)
-		// Which of its two reasons raised the email alert is not stored.
-		w.doubt = w == s.byMail
+		// Which of its two reasons raised the alert is not stored.
+		w.doubt = true
 	}
 	// While the server asks to wait, nothing is sent, even on a check-in,
 	// and the channel does not count as working, so no alert email either.
@@ -485,11 +482,12 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 	return mail.recorded(s.store.Keep(context.WithoutCancel(ctx), alertsKey, now))
 }
 
-// unconfirmed reports whether a mail server took a whole message and did not
+// unconfirmed reports whether a server took a whole message and did not
 // confirm it, so that it may have delivered it.
 func unconfirmed(err error) bool {
-	failed, is := errors.AsType[*email.Failure](err)
-	return is && failed.Unconfirmed
+	failed, _ := errors.AsType[*email.Failure](err)
+	_, is := errors.AsType[*m365.Unconfirmed](err)
+	return is || failed != nil && failed.Unconfirmed
 }
 
 // raised returns the alerts to email: all but email's own failure.
@@ -534,12 +532,12 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		// Sent again, it would reach the person once a minute for an hour.
 		w.last, w.unsure, w.doubt = n, true, true
 		about = append(about, slog.String(w.fault, err.Error()))
-		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again", about...)
+		s.logger.WarnContext(ctx, "the server did not confirm a notification, which may have been delivered and is not sent again", about...)
 		// One may arrive all the same. After a second in a row the server
 		// confirms none, and each of them may be lost.
-		if s.mail.Unconfirmed() > 1 && !s.alerts.Raised(w.failed) {
+		if w.row.Unconfirmed() > 1 && !s.alerts.Raised(w.failed) {
 			s.alerts.Set(w.failed, true)
-			s.logger.ErrorContext(ctx, "the mail server does not confirm notifications, which may not arrive", about...)
+			s.logger.ErrorContext(ctx, "the server does not confirm notifications, which may not arrive", about...)
 		}
 		return true
 	case w.own(err):

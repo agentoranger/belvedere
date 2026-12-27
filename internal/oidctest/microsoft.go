@@ -475,7 +475,7 @@ func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
 	if !p.allowed(w, r) {
 		return
 	}
-	if p.unwell(w, r, p.Busy, http.StatusTooManyRequests, "TooManyRequests") {
+	if p.Busy && p.unwell(w, r, true, http.StatusTooManyRequests, "TooManyRequests") {
 		return
 	}
 	named := r.PathValue("person")
@@ -532,5 +532,7 @@ func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.told = append(p.told, told)
 	p.mu.Unlock()
-	w.WriteHeader(http.StatusNoContent)
+	if !p.unwell(w, r, p.Late, http.StatusGatewayTimeout, "UnknownError") {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

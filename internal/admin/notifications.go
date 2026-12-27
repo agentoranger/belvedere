@@ -148,7 +148,10 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 		web.Note(r.Context(), slog.String("teams_error", err.Error()))
 	}
 	refused, isRefused := errors.AsType[*m365.Refused](err)
+	_, unconfirmed := errors.AsType[*m365.Unconfirmed](err)
 	switch {
+	case unconfirmed:
+		h.reply(w, r, user, http.StatusGatewayTimeout, page, "The test notification was sent, but Microsoft did not confirm it. Check Activity in Teams.")
 	case err == nil:
 		h.alerts.Set(web.TeamsFailed, false)
 		h.reached(context.WithoutCancel(r.Context()), person)

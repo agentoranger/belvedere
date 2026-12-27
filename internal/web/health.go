@@ -21,9 +21,8 @@ const (
 	// The Microsoft 365 app registration's certificate, not the web server's.
 	M365CertificateExpiring = "m365_certificate_expiring"
 	// No email is sent until the problem is fixed, or the mail server confirms
-	// none of those it takes.
-	MailFailed = "mail_failed"
-	// No Teams notification is sent until the problem is fixed.
+	// none of those it takes. TeamsFailed is the same for Teams notifications.
+	MailFailed  = "mail_failed"
 	TeamsFailed = "teams_failed"
 	// The syslog collector has been unreachable for five minutes.
 	SyslogFailed = "syslog_failed"

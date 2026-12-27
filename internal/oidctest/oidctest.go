@@ -73,7 +73,7 @@ type Provider struct {
 	Mailboxes     map[string]bool
 	Undeliverable string
 	// Late makes Microsoft Graph return 504 Gateway Timeout, while it is
-	// true, for each message that Exchange Online sends.
+	// true, for each message that Exchange Online or Teams takes.
 	Late bool
 	// Installed lists the users, by lower-case user principal name, for whom
 	// the registration's Teams app is installed.

@@ -321,15 +321,15 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Errorf("the log after Teams failed in three runs in a row: %s, want one entry for the failing Teams delivery, with Microsoft's status code", logs)
 	}
 
-	// A new process raises it again, with no second log line or email, also
-	// after as many failing runs as raise it.
+	// A new process raises it again, with no second email. As the reason is not
+	// stored, the log gets it again, after as many failing runs as raise it.
 	f.restart()
-	for range 2 {
+	for run := range 3 {
 		f.deliver()
+		if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || f.failures() != 1+min(run, 1) || len(f.took(&mails)) != 0 {
+			t.Errorf("after run %d since a restart while Teams is failing: alerts %v, failures logged %d; want only TeamsFailed, raised again, one more log line from the second run on and no email", run+1, list, f.failures())
+		}
 		f.now = f.now.Add(pace.Unstated)
-	}
-	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || f.failures() != 1 || len(f.took(&mails)) != 0 {
-		t.Errorf("after a restart while Teams is failing: alerts %v, failures logged %d; want only TeamsFailed, raised again, no second log line and no email", list, f.failures())
 	}
 
 	// Teams is back: the waiting ones go in order and the alert clears.
@@ -581,7 +581,8 @@ func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 }
 
 // A Teams that never answers holds the follower one message's deadline, not
-// email, and one such run raises no alert.
+// email, and one such run raises no alert. It has the notification, which is
+// not sent again.
 func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -609,11 +610,12 @@ func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	if took := time.Since(begun); took > 5*time.Second {
 		t.Errorf("a run while Teams never answers took %v, want it to end at the deadline of %v", took, deadline)
 	}
-	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || len(f.notified(&feeds)) != 0 || len(f.alerts.List()) != 0 || f.failures() != 0 {
-		t.Errorf("after a run while Teams never answers: emails %+v, alerts %v, failures logged %d; want the arrival email, no Teams notification, no alert and no log line", got, f.alerts.List(), f.failures())
+	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || len(f.alerts.List()) != 0 || f.failures() != 0 || written.Load() != (f.unconfirmed() == 1) {
+		t.Errorf("after a run while Teams never answers: emails %+v, alerts %v, failures logged %d, the notification written %v, log %s; want the arrival email, no alert, no failure, and a line for a written notification that it is not confirmed",
+			got, f.alerts.List(), f.failures(), written.Load(), f.logs)
 	}
-	// On a busy computer the request can still be on its way, and Teams would
-	// take it once it answers again.
+	// On a busy computer the deadline can pass before the notification is
+	// written, which is then sent later, or before Teams has read it.
 	for deadline := time.Now().Add(10 * time.Second); written.Load() && f.tenant.Asked("stalled") == 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for Teams to have the notification")
@@ -623,6 +625,6 @@ func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	teams.gate = pace.New(f.options.Now, pace.Deadline)
 	f.deliver()
 	if told := f.notified(&feeds); len(told) != 1 || len(f.alerts.List()) != 0 {
-		t.Errorf("after Teams answers again: Teams notifications %+v, alerts %v; want the waiting notification and no alert", told, f.alerts.List())
+		t.Errorf("after Teams answers again: Teams notifications since the arrival %+v, alerts %v; want it once and no alert", told, f.alerts.List())
 	}
 }

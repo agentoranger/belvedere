@@ -800,17 +800,52 @@ func (l late) Write(data []byte) (int, error) {
 	return n, err
 }
 
+// The ends of the addresses to which an email and a Teams notification go.
+const (
+	emails = "/sendMail"
+	teams  = "/sendActivityNotification"
+)
+
+// sends returns what sends a message to one of the two addresses, each as
+// small as any that the service sends.
+func (f *fixture) sends(path string) func(context.Context) error {
+	const mailbox = "visitors@example.com"
+	ada := oidctest.Person("ada@example.com", "Ada Lovelace")
+	f.provider.Mailboxes = map[string]bool{mailbox: true}
+	f.provider.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada}}
+	f.provider.Installed = map[string]bool{ada.UPN: true}
+	if path == emails {
+		message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 200))
+		return func(ctx context.Context) error { return f.service.SendMail(ctx, mailbox, message) }
+	}
+	arrived := Activity{Kind: GuestArrived, Values: map[string]string{"guest": "X"}, Topic: "Y", Preview: "Z"}
+	return func(ctx context.Context) error { return f.service.Notify(ctx, ada.ID, arrived) }
+}
+
+// received returns how many emails and Teams notifications Microsoft has.
+func (f *fixture) received() int {
+	return len(f.provider.Mail()) + len(f.provider.Activities())
+}
+
 // A message that Microsoft took whole may be sent although no answer says so.
 // One that it turned away, that never reached it, or that something in between
 // answered is not. What is written to a connection kept from an earlier call
 // may reach nobody, so no message goes over one, nor over HTTP/2, which
 // Microsoft Graph offers: there it can be turned away after it was written.
-// The message is larger than what Go keeps in a buffer, as all that the service
-// sends are, so its answer can be here before its last write returns.
+// The end of a message goes out without a buffer, so its answer can be here
+// before its last write returns.
 func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 	t.Parallel()
-	const mail, token, mailbox = "/sendMail", "/token", "visitors@example.com"
-	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 200))
+	for _, message := range []string{emails, teams} {
+		t.Run(message, func(t *testing.T) {
+			t.Parallel()
+			takenWithoutAnAnswer(t, message)
+		})
+	}
+}
+
+func takenWithoutAnAnswer(t *testing.T, message string) {
+	const token = "/token"
 	taken := make(chan struct{})
 	silent := func(_ http.ResponseWriter, r *http.Request) {
 		taken <- struct{}{}
@@ -848,24 +883,24 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		reply       http.HandlerFunc
 		unconfirmed bool
 	}{
-		{"is not answered", mail, silent, true},
-		{"is taken before the connection breaks off", mail, brokenOff, true},
-		{"is accepted in an answer that breaks off", mail, torn(http.StatusAccepted), true},
-		{"is accepted in an answer with a page", mail, page(http.StatusAccepted), true},
-		{"is answered with a page", mail, page(http.StatusOK), false},
-		{"is answered with a page that forbids it", mail, page(http.StatusForbidden), false},
-		{"is answered with a redirect and a page", mail, page(http.StatusFound), false},
-		{"is answered with a choice of addresses and a page", mail, page(http.StatusMultipleChoices), false},
-		{"is answered with 504", mail, status(http.StatusGatewayTimeout), true},
-		{"is answered with 500", mail, status(http.StatusInternalServerError), false},
-		{"is answered with 503", mail, status(http.StatusServiceUnavailable), false},
-		{"is answered with a 503 that breaks off", mail, torn(http.StatusServiceUnavailable), false},
-		{"is answered with 429", mail, status(http.StatusTooManyRequests), false},
+		{"is not answered", message, silent, true},
+		{"is taken before the connection breaks off", message, brokenOff, true},
+		{"is accepted in an answer that breaks off", message, torn(http.StatusAccepted), true},
+		{"is accepted in an answer with a page", message, page(http.StatusAccepted), true},
+		{"is answered with a page", message, page(http.StatusOK), false},
+		{"is answered with a page that forbids it", message, page(http.StatusForbidden), false},
+		{"is answered with a redirect and a page", message, page(http.StatusFound), false},
+		{"is answered with a choice of addresses and a page", message, page(http.StatusMultipleChoices), false},
+		{"is answered with 504", message, status(http.StatusGatewayTimeout), true},
+		{"is answered with 500", message, status(http.StatusInternalServerError), false},
+		{"is answered with 503", message, status(http.StatusServiceUnavailable), false},
+		{"is answered with a 503 that breaks off", message, torn(http.StatusServiceUnavailable), false},
+		{"is answered with 429", message, status(http.StatusTooManyRequests), false},
 		{"waits for a token that never comes", token, silent, false},
 		{"waits for a token that is answered with 504", token, status(http.StatusGatewayTimeout), false},
 	}
 	f := setup(t, true)
-	f.provider.Mailboxes = map[string]bool{mailbox: true}
+	send := f.sends(message)
 	tenant := f.provider.Handler()
 	// now is the index of the running test, or -1 while everything answers.
 	var now atomic.Int32
@@ -875,7 +910,7 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 			tenant.ServeHTTP(w, r)
 			return
 		}
-		if want := map[string]string{mail: "HTTP/1.1", token: "HTTP/2.0"}[tests[i].path]; r.Proto != want {
+		if want := map[string]string{message: "HTTP/1.1", token: "HTTP/2.0"}[tests[i].path]; r.Proto != want {
 			t.Errorf("the request to %s came over %s, want %s", tests[i].path, r.Proto, want)
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -906,7 +941,7 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		written := make(chan struct{}, 4)
 		traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 			GotConn: func(got httptrace.GotConnInfo) {
-				if got.Reused && tt.path == mail {
+				if got.Reused && tt.path == message {
 					t.Errorf("a message that %s went over the connection of an earlier call", tt.name)
 				}
 			},
@@ -920,7 +955,7 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 			}
 			giveUp()
 		}()
-		err := f.service.SendMail(traced, mailbox, message)
+		err := send(traced)
 		giveUp()
 		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed != tt.unconfirmed || !errors.Is(err, ErrUnavailable) {
 			t.Errorf("a message that %s: error %v, unconfirmed %v; want ErrUnavailable, unconfirmed %v", tt.name, err, unconfirmed, tt.unconfirmed)
@@ -932,7 +967,7 @@ func TestMessageTakenWithoutAnAnswerIsUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idp.Close()
-	err := f.service.SendMail(t.Context(), mailbox, message)
+	err := send(t.Context())
 	if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || !errors.Is(err, ErrUnavailable) {
 		t.Errorf("a message while nothing answers at Microsoft's address: error %v, unconfirmed %v; want ErrUnavailable, not unconfirmed", err, unconfirmed)
 	}
@@ -1004,6 +1039,40 @@ func TestConnectionTooLateForItsMessageIsClosed(t *testing.T) {
 	}
 }
 
+// Microsoft may have delivered the notifications that it took and did not
+// confirm. Two in a row tell that it confirms none, as for emails. A user whom
+// Teams rejects changes nothing, nor does one that never got to Microsoft.
+func TestUnconfirmedTeamsNotificationsInARowAreCounted(t *testing.T) {
+	t.Parallel()
+	f := setup(t, true)
+	ada := f.sends(teams)
+	arrived := Activity{Kind: GuestArrived, Values: map[string]string{"guest": "X"}, Topic: "Y", Preview: "Z"}
+	nobody := func(ctx context.Context) error { return f.service.Notify(ctx, "nobody@example.com", arrived) }
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	for i, step := range []struct {
+		what  string
+		ctx   context.Context
+		send  func(context.Context) error
+		late  bool
+		row   int
+		tried bool
+	}{
+		{"is for a user whom Teams does not know", t.Context(), nobody, false, 0, false},
+		{"is given up by its caller", gone, ada, false, 0, false},
+		{"is not confirmed", t.Context(), ada, true, 1, true},
+		{"is for a user whom Teams does not know", t.Context(), nobody, true, 1, true},
+		{"is not confirmed either", t.Context(), ada, true, 2, true},
+		{"is confirmed", t.Context(), ada, false, 0, true},
+	} {
+		f.provider.Late = step.late
+		err := step.send(step.ctx)
+		if f.service.Row.Unconfirmed() != step.row || f.service.Row.Tried() != step.tried {
+			t.Errorf("step %d, a notification that %s: error %v, Unconfirmed %d, Tried %v; want %d and %v", i, step.what, err, f.service.Row.Unconfirmed(), f.service.Row.Tried(), step.row, step.tried)
+		}
+	}
+}
+
 // breaking is a connection that breaks once it has taken left writes.
 type breaking struct {
 	net.Conn
@@ -1012,21 +1081,26 @@ type breaking struct {
 
 func (b *breaking) Write(data []byte) (int, error) {
 	if b.left--; b.left < 0 {
-		b.Conn.Close()
 		return 0, errors.New("the connection broke")
 	}
 	return b.Conn.Write(data)
 }
 
 // A message whose connection breaks while it is written, down to the last
-// part, was not taken: no server acts on a part of a request. This one is as
-// large as the smallest that the service sends.
+// part, was not taken: no server acts on a part of a request.
 func TestMessageCutOffWhileItIsWrittenIsNotUnconfirmed(t *testing.T) {
 	t.Parallel()
-	const mailbox = "visitors@example.com"
-	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\n" + strings.Repeat("Nothing more.\r\n", 200))
+	for _, message := range []string{emails, teams} {
+		t.Run(message, func(t *testing.T) {
+			t.Parallel()
+			cutOffWhileItIsWritten(t, message)
+		})
+	}
+}
+
+func cutOffWhileItIsWritten(t *testing.T, message string) {
 	f := setup(t, true)
-	f.provider.Mailboxes = map[string]bool{mailbox: true}
+	send := f.sends(message)
 	f.serve(f.provider.Handler(), true)
 	transport := f.idp.Client().Transport.(*http.Transport)
 	dial := transport.DialContext
@@ -1046,8 +1120,8 @@ func TestMessageCutOffWhileItIsWrittenIsNotUnconfirmed(t *testing.T) {
 	}
 	for writes := range 50 {
 		left.Store(int32(writes))
-		err := f.service.SendMail(t.Context(), mailbox, message)
-		sent := len(f.provider.Mail())
+		err := send(t.Context())
+		sent := f.received()
 		// Two writes are the TLS handshake, and the message takes several.
 		if err == nil && sent == 1 && writes > 3 {
 			return

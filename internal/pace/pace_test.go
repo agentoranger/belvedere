@@ -107,3 +107,39 @@ func TestGateHoldsAsLongAsTheServerAsks(t *testing.T) {
 		t.Error("the gate is closed after a reset, want it open")
 	}
 }
+
+// A message that says nothing about the server neither extends the row nor
+// ends it, and does not count as tried.
+func TestRowCountsTheUnconfirmedMessages(t *testing.T) {
+	t.Parallel()
+	stays := t.Context()
+	left, leave := context.WithCancel(stays)
+	leave()
+	late, end := context.WithDeadline(stays, t0)
+	defer end()
+	failed := errors.New("the server closed the connection")
+	var row Row
+	for i, step := range []struct {
+		what               string
+		ctx                context.Context
+		err                error
+		alone, unconfirmed bool
+		length             int
+		tried              bool
+	}{
+		{"rejected alone", stays, failed, true, false, 0, false},
+		{"whose caller left", left, failed, false, true, 0, false},
+		{"not confirmed", stays, failed, false, true, 1, true},
+		{"not confirmed by its deadline", late, failed, false, true, 2, true},
+		{"rejected alone", stays, failed, true, false, 2, true},
+		{"whose caller left", left, failed, false, true, 2, true},
+		{"that failed", stays, failed, false, false, 0, true},
+		{"not confirmed", stays, failed, false, true, 1, true},
+		{"delivered as its caller left", left, nil, false, false, 0, true},
+	} {
+		row.Note(step.ctx, step.err, step.alone, step.unconfirmed)
+		if row.Unconfirmed() != step.length || row.Tried() != step.tried {
+			t.Errorf("after message %d, one %s: Unconfirmed %d, Tried %v; want %d and %v", i, step.what, row.Unconfirmed(), row.Tried(), step.length, step.tried)
+		}
+	}
+}

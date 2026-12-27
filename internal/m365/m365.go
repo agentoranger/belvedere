@@ -25,6 +25,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -229,8 +230,8 @@ type credential struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Client makes the requests to Microsoft 365, those for emails through a
-	// copy of it. If nil, the service makes its own.
+	// Client makes the requests to Microsoft 365, those that carry a message
+	// through a copy of it. If nil, the service makes its own.
 	Client *http.Client
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
@@ -240,9 +241,14 @@ type Options struct {
 type Service struct {
 	root   *os.Root
 	client *http.Client
-	// mailer sends the emails, each over a connection of its own.
-	mailer *http.Client
-	now    func() time.Time
+	// messenger sends the emails and the Teams notifications, each over a
+	// connection of its own.
+	messenger *http.Client
+	now       func() time.Time
+
+	// Row counts the Teams notifications that Microsoft took and did not
+	// confirm.
+	Row pace.Row
 
 	// saving is held while a registration file is written. asking is full
 	// while a token is requested: a channel, not a mutex, so a caller waits
@@ -294,7 +300,7 @@ func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
 }
 
 // unshared returns a client with the limits of the one given, but which makes
-// a connection for each request and closes it after the answer: no email is
+// a connection for each request and closes it after the answer: no message is
 // written to one that broke unnoticed (see graph). It speaks HTTP/1.1. Over
 // HTTP/2 a server can turn a request away after it was written, and Go then
 // makes it again by itself or fails as if the server had taken it.
@@ -310,15 +316,16 @@ func unshared(client *http.Client) *http.Client {
 	}
 	own := shared.Clone()
 	own.DisableKeepAlives = true
+	own.WriteBufferSize = leastMessage
 	own.Protocols = new(http.Protocols)
 	own.Protocols.SetHTTP1(true)
 	if own.TLSClientConfig != nil {
 		// The copy still offers HTTP/2 to the server.
 		own.TLSClientConfig.NextProtos = nil
 	}
-	mailer := *client
-	mailer.Transport = capped{own}
-	return &mailer
+	messenger := *client
+	messenger.Transport = capped{own}
+	return &messenger
 }
 
 // Open loads the stored registration, or starts with none.
@@ -327,7 +334,7 @@ func Open(o Options) (*Service, error) {
 	if s.client == nil {
 		s.client = newClient()
 	}
-	s.mailer = unshared(s.client)
+	s.messenger = unshared(s.client)
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -421,7 +428,7 @@ func (s *Service) Save(settings Settings) error {
 }
 
 // Client returns the HTTP client that makes every call to Microsoft except
-// for emails, so that a sign-in through Entra ID uses it too.
+// those that carry a message, so that a sign-in through Entra ID uses it too.
 func (s *Service) Client() *http.Client {
 	return s.client
 }

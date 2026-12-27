@@ -495,9 +495,10 @@ type view struct {
 }
 
 // alertWords holds the banner text for each alert code except the directory
-// sync alert, whose text names the directory. AlertSays has two more texts for
-// the email alert: for emails that are sent and not confirmed, and for an
-// alert from before a restart, until an email shows which of the two it is.
+// sync alert, whose text names the directory. AlertSays has more texts for the
+// email and the Teams alert: for messages that are sent and not confirmed, and
+// for an alert from before a restart, until a message shows which of the two
+// it is.
 var alertWords = map[string]string{
 	web.ChainBroken:               "The visit log failed verification. Select Verify visit log on the Visit Log Integrity page for details.",
 	web.UpdateFailed:              "The last update failed. See the Updates page.",
@@ -520,12 +521,20 @@ var alertWords = map[string]string{
 // by its code.
 func (h *Handler) AlertSays(code string) string {
 	switch {
-	case code == web.MailFailed && h.mail.Unconfirmed() > 0:
+	case code == web.MailFailed && h.mail.Row.Unconfirmed() > 0:
 		return "The mail server does not confirm emails. They may not arrive. Send a test email on the Notifications page for details."
-	case code == web.MailFailed && !h.mail.Tried() && h.mail.Fault() == nil:
+	case code == web.MailFailed && !h.mail.Row.Tried() && h.mail.Fault() == nil:
 		// Raised without an email since the start, and not for settings that
 		// did not load.
 		return "Email delivery failed or was not confirmed before the service restarted. Emails may not arrive. Send a test email on the Notifications page for details."
+	case code == web.TeamsFailed && !h.alerts.Raised(code):
+		// The email that the alert was cleared. Which of the two it stood for
+		// is no longer known.
+		return "Teams notification delivery failed or was not confirmed."
+	case code == web.TeamsFailed && h.m365.Row.Unconfirmed() > 0:
+		return "Microsoft does not confirm Teams notifications. They may not arrive. Send a test notification on the Notifications page for details."
+	case code == web.TeamsFailed && !h.m365.Row.Tried():
+		return "Teams notification delivery failed or was not confirmed before the service restarted. Teams notifications may not arrive. Send a test notification on the Notifications page for details."
 	case code != web.DirectoryFailed:
 		return cmp.Or(alertWords[code], code)
 	}

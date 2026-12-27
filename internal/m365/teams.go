@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed" // the two icons of the Teams app
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -74,9 +75,22 @@ type Activity struct {
 }
 
 // Notify sends a Teams notification to a user identified by object ID or
-// user principal name. Teams returns 403 for a user the app is not
-// installed for, and 404 for an unknown user.
+// user principal name.
 func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
+	err := s.notify(ctx, person, a)
+	_, unconfirmed := errors.AsType[*Unconfirmed](err)
+	s.Row.Note(ctx, err, Unreached(err), unconfirmed)
+	return err
+}
+
+// Unreached reports whether Teams rejected a notification for its user alone:
+// 403, as the app is not installed for them, or 404, for an unknown user.
+func Unreached(err error) bool {
+	refused, is := errors.AsType[*Refused](err)
+	return is && !refused.Registration && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
+}
+
+func (s *Service) notify(ctx context.Context, person string, a Activity) error {
 	if person == "" || strings.ContainsAny(person, "/\\") {
 		return &Refused{Status: http.StatusBadRequest, Code: "not_a_person", Detail: "a person is named by their object ID or their user principal name"}
 	}
@@ -113,13 +127,16 @@ func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 	}
 	// A text topic requires a link into Teams, and the app is the only
 	// thing to link to.
-	body := map[string]any{
+	text, err := json.Marshal(map[string]any{
 		"topic":              map[string]string{"source": "text", "value": a.Topic, "webUrl": teams + "/l/app/" + settings.ClientID},
 		"activityType":       a.Kind,
 		"previewText":        map[string]string{"content": a.Preview},
 		"templateParameters": values,
+	})
+	if err != nil {
+		return err
 	}
-	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(person)+"/teamwork/sendActivityNotification", body, nil)
+	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(person)+"/teamwork/sendActivityNotification", message{"application/json", text}, nil)
 }
 
 // TeamsApp returns the zip package (manifest and two icons) to upload to the

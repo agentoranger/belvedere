@@ -61,9 +61,13 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		t.Errorf("the log of a rejected test notification must contain \"notifications\":\"test notification\" and \"teams_error\":\"Microsoft returned 403 Forbidden\", and neither Microsoft's error text nor the user's object ID: %s", logs)
 	}
 	// With the app installed, the notification arrives and clears the
-	// delivery alert.
+	// delivery alert, which was raised before a restart and says so.
 	f.provider.Installed = map[string]bool{me.UPN: true}
 	f.alerts.Set(web.TeamsFailed, true)
+	const restarted = "Teams notification delivery failed or was not confirmed before the service restarted. Teams notifications may not arrive. Send a test notification on the Notifications page for details."
+	if words := f.admin.AlertSays(web.TeamsFailed); words != restarted {
+		t.Errorf("the text of the Teams delivery alert after a restart is %q, want %q", words, restarted)
+	}
 	code, body = post(test, session, nil)
 	if f.reached != me.ID || strings.Contains(body, "Rejected by Teams") {
 		t.Errorf("after Teams accepted a test notification: accepted for %q, page %s; want it noted for the user's object ID, and the page without the user among the rejected", f.reached, body)
@@ -80,18 +84,35 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		got.Preview != "This is a test notification from Belvedere. Guest notifications appear here." {
 		t.Errorf("the test notification that Teams received: %+v; want the signed-in user as the recipient, the kind TeamsTest, the organization as the topic and as the only value, and the test preview text", got)
 	}
+	// Teams takes a notification and does not confirm it. It may arrive, so the
+	// page does not say that the send failed, nor the banner that none is sent.
+	f.alerts.Set(web.TeamsFailed, true)
+	f.provider.Late, f.reached = true, ""
+	const doubtful = "Microsoft does not confirm Teams notifications. They may not arrive. Send a test notification on the Notifications page for details."
+	if code, body := post(test, session, nil); code != http.StatusGatewayTimeout || f.reached != "" || !f.alerts.Raised(web.TeamsFailed) || !strings.Contains(body, doubtful) ||
+		!strings.Contains(body, `role="alert">The test notification was sent, but Microsoft did not confirm it. Check Activity in Teams.`) {
+		t.Errorf("sending a test notification that Microsoft does not confirm: status %d, body %s; want 504, that Microsoft did not confirm it, and the alert's text %q", code, body, doubtful)
+	}
+	f.provider.Late = false
 	// Teams is busy, and then does not find the account.
 	f.provider.Busy = true
-	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test notification: Microsoft is limiting requests. Try again in a few minutes.`) {
-		t.Errorf("sending a test notification while Teams is busy: status %d, body %s; want 502 and the alert that Microsoft is limiting requests", code, body)
+	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test notification: Microsoft is limiting requests. Try again in a few minutes.`) ||
+		!strings.Contains(body, "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds.") {
+		t.Errorf("sending a test notification while Teams is busy: status %d, body %s; want 502, the alert that Microsoft is limiting requests, and the text of the delivery alert for a failure", code, body)
 	}
 	f.provider.Busy = false
+	// The email that it was cleared does not tell of another fault than the
+	// one that it was raised.
+	f.alerts.Set(web.TeamsFailed, false)
+	if words := f.admin.AlertSays(web.TeamsFailed); words != "Teams notification delivery failed or was not confirmed." {
+		t.Errorf("the text of the Teams delivery alert once it is cleared: %q, want one that holds for both of its reasons", words)
+	}
 	f.provider.Groups[adminGroup] = nil
 	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: this account was not found in Teams.`) {
 		t.Errorf("sending a test notification to an account that Teams does not find: status %d, body %s; want 400 and the alert \"Failed to send the test notification: this account was not found in Teams.\"", code, body)
 	}
-	if len(f.provider.Activities()) != 1 {
-		t.Errorf("a rejected test notification reached Teams: activities %+v, want 1 activity", f.provider.Activities())
+	if len(f.provider.Activities()) != 2 {
+		t.Errorf("a rejected test notification reached Teams: activities %+v, want the accepted one and the one that was not confirmed", f.provider.Activities())
 	}
 	// A local account has no identity in Teams.
 	f.local("boss", store.RoleAdministrator)

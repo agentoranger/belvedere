@@ -1,7 +1,8 @@
 // Package pace sets the pace of the followers that deliver to another
 // server (email, Teams, the SharePoint visitor log): each delivery has a
 // deadline, and a server that asks to be called later is not called by that
-// follower before then, while the other followers go on.
+// follower before then, while the other followers go on. It also counts the
+// messages that a server took and did not confirm.
 package pace
 
 import (
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -104,4 +106,38 @@ func (g *Gate) Reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.until = time.Time{}
+}
+
+// Row counts the messages in a row that a server took whole and did not
+// confirm. The zero value is ready to use.
+type Row struct {
+	count atomic.Int32
+	tried atomic.Bool
+}
+
+// Note counts the result of one message. An unconfirmed one extends the row
+// and any other ends it, except one that says nothing about the server: it
+// was rejected alone, or its caller left, as a browser that closes the page of
+// a test message, and the server had no time to answer.
+func (r *Row) Note(ctx context.Context, err error, alone, unconfirmed bool) {
+	switch {
+	case alone, err != nil && errors.Is(ctx.Err(), context.Canceled):
+		return
+	case unconfirmed:
+		r.count.Add(1)
+	default:
+		r.count.Store(0)
+	}
+	r.tried.Store(true)
+}
+
+// Unconfirmed returns the length of the row.
+func (r *Row) Unconfirmed() int {
+	return int(r.count.Load())
+}
+
+// Tried reports whether a message has extended the row or ended it since the
+// service started. Until one has, nothing is known of the server.
+func (r *Row) Tried() bool {
+	return r.tried.Load()
 }

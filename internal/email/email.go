@@ -13,7 +13,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	texttemplate "text/template"
 	"time"
 	"unicode"
@@ -22,6 +21,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -95,6 +95,7 @@ var ErrOff = errors.New("email is off")
 type Failure struct {
 	// Recipient is true if only this message or its recipient was refused
 	// and the delivery path works; if false, nothing can be sent until fixed.
+
 	// Unconfirmed is true if the server took the whole message and did not
 	// confirm it: it may have delivered it, so sending it again may deliver a
 	// copy.
@@ -117,6 +118,7 @@ func (f *Failure) Error() string {
 	case f.Recipient && f.code == 0:
 		// No server was asked: the address itself cannot be mailed.
 		return "the recipient address cannot be mailed"
+
 	case f.Recipient:
 		return fmt.Sprintf("the message was refused (%d)", f.code)
 	case f.plain != "":
@@ -162,10 +164,8 @@ type Service struct {
 	// fault is the error that Fault returns. A save clears it.
 	fault error
 
-	// unconfirmed is the count that Unconfirmed returns, and tried is what
-	// Tried returns.
-	unconfirmed atomic.Int32
-	tried       atomic.Bool
+	// Row counts the messages that a server took and did not confirm.
+	Row pace.Row
 }
 
 // Open loads the stored settings, or starts with email off.
@@ -364,33 +364,9 @@ func (s Settings) check(hasPassword bool) error {
 // which tells whether the next message is worth trying.
 func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	err := s.send(ctx, to, letter)
-	failed, _ := errors.AsType[*Failure](err)
-	switch {
-	case failed != nil && failed.Recipient, err != nil && errors.Is(ctx.Err(), context.Canceled):
-		// This says nothing about the server: the address alone was rejected,
-		// or the caller left, as a browser that closes the page of the test
-		// message, and the server had no time to answer.
-		return err
-	case failed != nil && failed.Unconfirmed:
-		s.unconfirmed.Add(1)
-	default:
-		s.unconfirmed.Store(0)
-	}
-	s.tried.Store(true)
+	failed, isFailure := errors.AsType[*Failure](err)
+	s.Row.Note(ctx, err, isFailure && failed.Recipient, isFailure && failed.Unconfirmed)
 	return err
-}
-
-// Unconfirmed returns how many messages in a row, up to the last one, a server
-// took whole and did not confirm. One that was rejected alone, or whose caller
-// left before the answer, neither counts nor ends the row.
-func (s *Service) Unconfirmed() int {
-	return int(s.unconfirmed.Load())
-}
-
-// Tried reports whether, since the service started, a message has counted in
-// the row or ended it. Until one has, nothing is known of the server.
-func (s *Service) Tried() bool {
-	return s.tried.Load()
 }
 
 func (s *Service) send(ctx context.Context, to string, letter Letter) error {

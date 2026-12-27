@@ -1202,7 +1202,7 @@ func TestUnconfirmedMessagesInARowAreCounted(t *testing.T) {
 		server.Mute(step.mute)
 		server.RefuseAll(step.refusal)
 		err := f.mail.Send(t.Context(), step.to, arrived)
-		if got := f.mail.Unconfirmed(); got != step.want {
+		if got := f.mail.Row.Unconfirmed(); got != step.want {
 			t.Errorf("step %d, a message that %s: error %v, Unconfirmed %d, want %d", i, step.what, err, got, step.want)
 		}
 	}
@@ -1210,12 +1210,12 @@ func TestUnconfirmedMessagesInARowAreCounted(t *testing.T) {
 	// is none.
 	f.provider.Late = true
 	save(Settings{Way: Graph, From: mailbox})
-	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); f.mail.Unconfirmed() != 1 {
-		t.Errorf("a message that Microsoft answers with 504: error %v, Unconfirmed %d, want 1", err, f.mail.Unconfirmed())
+	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); f.mail.Row.Unconfirmed() != 1 {
+		t.Errorf("a message that Microsoft answers with 504: error %v, Unconfirmed %d, want 1", err, f.mail.Row.Unconfirmed())
 	}
 	save(Settings{})
-	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !errors.Is(err, ErrOff) || f.mail.Unconfirmed() != 0 {
-		t.Errorf("a message while email is off: error %v, Unconfirmed %d, want ErrOff and 0", err, f.mail.Unconfirmed())
+	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !errors.Is(err, ErrOff) || f.mail.Row.Unconfirmed() != 0 {
+		t.Errorf("a message while email is off: error %v, Unconfirmed %d, want ErrOff and 0", err, f.mail.Row.Unconfirmed())
 	}
 }
 
@@ -1244,10 +1244,10 @@ func TestServerIsUnknownUntilAMessageHasAResult(t *testing.T) {
 		server.Mute(tt.mute)
 		server.RefuseAll(tt.refusal)
 		rejected, abandoned := f.mail.Send(t.Context(), "gone@example.com", arrived), f.mail.Send(left, "sam@example.com", arrived)
-		if rejected == nil || abandoned == nil || f.mail.Tried() {
-			t.Errorf("after a start, a message whose address is rejected and one whose caller has left: errors %v and %v, Tried %v; want both errors and false", rejected, abandoned, f.mail.Tried())
+		if rejected == nil || abandoned == nil || f.mail.Row.Tried() {
+			t.Errorf("after a start, a message whose address is rejected and one whose caller has left: errors %v and %v, Tried %v; want both errors and false", rejected, abandoned, f.mail.Row.Tried())
 		}
-		if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !f.mail.Tried() {
+		if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !f.mail.Row.Tried() {
 			t.Errorf("after a message that %s: error %v, Tried false, want true", tt.what, err)
 		}
 	}
@@ -1272,8 +1272,8 @@ func TestMessageWhoseCallerLeavesChangesNoRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.provider.Late = true
-	if err := f.mail.Send(over{t.Context(), context.DeadlineExceeded}, "sam@example.com", arrived); f.mail.Unconfirmed() != 1 {
-		t.Fatalf("a message that is not confirmed by its deadline: error %v, Unconfirmed %d, want 1", err, f.mail.Unconfirmed())
+	if err := f.mail.Send(over{t.Context(), context.DeadlineExceeded}, "sam@example.com", arrived); f.mail.Row.Unconfirmed() != 1 {
+		t.Fatalf("a message that is not confirmed by its deadline: error %v, Unconfirmed %d, want 1", err, f.mail.Row.Unconfirmed())
 	}
 	f.provider.Late = false
 	f.provider.Stalled.Store(true)
@@ -1287,13 +1287,13 @@ func TestMessageWhoseCallerLeavesChangesNoRow(t *testing.T) {
 		{"once the server has it", httptrace.WithClientTrace(gone, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { leave() }}), true},
 		{"before it is sent", gone, false},
 	} {
-		if failed := failure(t, f.mail.Send(tt.ctx, "sam@example.com", arrived)); failed.Unconfirmed != tt.unconfirmed || f.mail.Unconfirmed() != 1 {
-			t.Errorf("a message whose caller leaves %s, after one that was not confirmed: failure %+v, Unconfirmed %d; want Unconfirmed %v, and still 1", tt.what, failed, f.mail.Unconfirmed(), tt.unconfirmed)
+		if failed := failure(t, f.mail.Send(tt.ctx, "sam@example.com", arrived)); failed.Unconfirmed != tt.unconfirmed || f.mail.Row.Unconfirmed() != 1 {
+			t.Errorf("a message whose caller leaves %s, after one that was not confirmed: failure %+v, Unconfirmed %d; want Unconfirmed %v, and still 1", tt.what, failed, f.mail.Row.Unconfirmed(), tt.unconfirmed)
 		}
 	}
 	f.provider.Stalled.Store(false)
-	if err := f.mail.Send(over{t.Context(), context.Canceled}, "sam@example.com", arrived); err != nil || f.mail.Unconfirmed() != 0 {
-		t.Errorf("a message that is confirmed as its caller leaves: error %v, Unconfirmed %d, want none and 0", err, f.mail.Unconfirmed())
+	if err := f.mail.Send(over{t.Context(), context.Canceled}, "sam@example.com", arrived); err != nil || f.mail.Row.Unconfirmed() != 0 {
+		t.Errorf("a message that is confirmed as its caller leaves: error %v, Unconfirmed %d, want none and 0", err, f.mail.Row.Unconfirmed())
 	}
 }
 
