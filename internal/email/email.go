@@ -95,11 +95,13 @@ var ErrOff = errors.New("email is off")
 type Failure struct {
 	// Recipient is true if only this message or its recipient was refused
 	// and the delivery path works; if false, nothing can be sent until fixed.
-
+	// Later is true if it was refused for now, as its recipient's mailbox is
+	// full, and can be sent again.
 	// Unconfirmed is true if the server took the whole message and did not
 	// confirm it: it may have delivered it, so sending it again may deliver a
 	// copy.
 	Recipient   bool
+	Later       bool
 	Unconfirmed bool
 	// Words describes the failure for an Administrator. It may quote the
 	// server, and so the recipient, so it is shown only on a page.
@@ -118,7 +120,8 @@ func (f *Failure) Error() string {
 	case f.Recipient && f.code == 0:
 		// No server was asked: the address itself cannot be mailed.
 		return "the recipient address cannot be mailed"
-
+	case f.Later:
+		return fmt.Sprintf("the recipient's mailbox takes no message for now (%d)", f.code)
 	case f.Recipient:
 		return fmt.Sprintf("the message was refused (%d)", f.code)
 	case f.plain != "":

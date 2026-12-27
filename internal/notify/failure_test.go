@@ -25,27 +25,23 @@ func TestTeamsRejectionChangesNothingWhenTheListCannotBeRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var teams *way
-	for _, w := range service.ways {
-		if w.name == store.ByTeams {
-			teams = w
-		}
-	}
-	teams.took(ctx, "bob@example.com", false)
-	stored, err := db.Kept(ctx, missedKey)
-	if err != nil || service.Missed(ctx) != 1 {
-		t.Fatalf("after Teams rejected one person: Missed %d, error %v, want 1", service.Missed(ctx), err)
+	teams := service.way(store.ByTeams)
+	missed := func() int { return len(service.Missed(ctx, store.ByTeams)) }
+	service.reached(ctx, teams, "bob@example.com", false)
+	stored, err := db.Kept(ctx, teamsKey+missedList)
+	if err != nil || missed() != 1 {
+		t.Fatalf("after Teams rejected one person: Missed %d, error %v, want 1", missed(), err)
 	}
 
 	faults.Fail("SELECT value FROM setting WHERE key = ?", 0, errors.New("disk I/O error"))
-	teams.took(ctx, "ada@example.com", false)
-	if after, err := db.Kept(ctx, missedKey); err != nil || after != stored {
+	service.reached(ctx, teams, "ada@example.com", false)
+	if after, err := db.Kept(ctx, teamsKey+missedList); err != nil || after != stored {
 		t.Errorf("the stored list after a rejection during which it could not be read: %s, error %v, want it unchanged: %s", after, err, stored)
 	}
 	// The same rejection, once the database works, is counted.
-	teams.took(ctx, "ada@example.com", false)
-	if missed := service.Missed(ctx); missed != 2 {
-		t.Errorf("Missed after the rejection was repeated with a database that works: %d, want 2", missed)
+	service.reached(ctx, teams, "ada@example.com", false)
+	if missed() != 2 {
+		t.Errorf("Missed after the rejection was repeated with a database that works: %d, want 2", missed())
 	}
 }
 
@@ -92,26 +88,40 @@ func TestRecordThatCannotBeReadFailsTheDeliveryAndTheSkip(t *testing.T) {
 func TestMessageOnAFullDiskIsSentOnce(t *testing.T) {
 	t.Parallel()
 	alert := func(f *fixture) { f.alerts.Set(web.BackupFailed, true) }
+	arrival := func(f *fixture) { f.arrive("NYC", "Ada One", "Nobody Known", "") }
+	scheduled := func(f *fixture) { f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat}) }
 	for what, test := range map[string]struct {
 		// refused is the statement that fails: one that records the message
 		// as sent, or the deletion of old entries.
 		refused string
 		happen  func(f *fixture)
+		// waits says that two messages wait for a mailbox, which each of these
+		// runs passes over.
+		waits bool
 	}{
-		"an alert": {"INSERT INTO setting", alert},
+		"an alert": {"INSERT INTO setting", alert, false},
 		"an alert whose email is not confirmed": {"INSERT INTO setting", func(f *fixture) {
 			f.server.Mute(true)
 			alert(f)
-		}},
-		"an alert while an old entry stays": {"DELETE FROM visit_person", alert},
-		"an arrival":                        {"INSERT INTO setting", func(f *fixture) { f.arrive("NYC", "Ada One", "Nobody Known", "") }},
-		"a scheduled guest":                 {"UPDATE expected_guest", func(f *fixture) { f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat}) }},
+		}, false},
+		"an alert while an old entry stays":       {"DELETE FROM visit_person", alert, false},
+		"an arrival":                              {"INSERT INTO setting", arrival, false},
+		"a scheduled guest":                       {"UPDATE expected_guest", scheduled, false},
+		"an alert while other messages wait":      {"INSERT INTO setting", alert, true},
+		"an arrival while other messages wait":    {"INSERT INTO setting", arrival, true},
+		"a scheduled guest while other ones wait": {"UPDATE expected_guest", scheduled, true},
 	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			db, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), store.OpenWith)
-			f := setupOn(t, db)
+			f := setupOn(t, db).hosts()
 			f.deliver()
+			if test.waits {
+				f.server.Refuse(gone, "452 4.2.2 Mailbox full")
+				f.arrive("NYC", "Bob Two", "Gone Away", "")
+				f.expect("Cy Three", store.Person{Name: "Gone Away", Mail: gone})
+				f.deliver()
+			}
 			seen := len(f.server.Messages())
 			test.happen(f)
 			full := errors.New("database or disk is full")

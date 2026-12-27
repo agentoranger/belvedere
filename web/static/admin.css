@@ -556,9 +556,11 @@ label.choice:has(> input:disabled) {
   background: var(--danger-soft);
 }
 
+/* An address in one may have no place to break. */
 .notice {
   border-color: var(--warn);
   background: var(--warn-soft);
+  overflow-wrap: anywhere;
 }
 
 /* A change that waits for its confirmation stays in view at any scroll, above

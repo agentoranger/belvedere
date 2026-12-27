@@ -85,11 +85,14 @@ type fixture struct {
 	copyFails error
 	copying   func()
 	// told counts the Notifications page's wake-ups of the notifier and owed
-	// the deliveries a saved guest starts; missed is how many people it reports
-	// Teams rejected, rejected the name of one of them, and reached the person
-	// for whom Teams last accepted a test, who is no longer one.
-	told, owed, missed int
-	rejected, reached  string
+	// the deliveries a saved guest starts. missed lists, by channel, the
+	// recipients that the notifier reports as rejected, and rejected the name
+	// of one of them. reached lists the channel and recipient of each accepted
+	// test, who is then no longer one.
+	told, owed int
+	missed     map[string][]string
+	rejected   map[string]string
+	reached    []string
 	// restarts counts requested service restarts.
 	restarts int
 	// settings: two sites, the base URL and a retention of one year.
@@ -121,7 +124,7 @@ func install(t testing.TB, registered bool) *fixture {
 func installOn(t testing.TB, registered bool, open func(path string) *store.Store) *fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &fixture{t: t, now: start, alerts: &web.Alerts{}, logs: &strings.Builder{}}
+	f := &fixture{t: t, now: start, alerts: &web.Alerts{}, logs: &strings.Builder{}, missed: map[string][]string{}, rejected: map[string]string{}}
 	f.dir = t.TempDir()
 	f.path = filepath.Join(f.dir, "visitor.db")
 	s := open(f.path)
@@ -189,18 +192,21 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 		t.Fatal(err, f.audit.Fault())
 	}
 	h, err := New(Options{
-		Store:     s,
-		Sources:   f.sources,
-		M365:      f.m365,
-		Mail:      f.mail,
-		Audit:     f.audit,
-		Log:       f.log,
-		Told:      func() { f.told++ },
-		Owed:      func() { f.owed++ },
-		Teams:     func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
-		Missed:    func(context.Context) int { return f.missed },
-		Rejected:  func(_ context.Context, person store.Person) bool { return person.Name == f.rejected },
-		Reached:   func(_ context.Context, person string) { f.reached, f.missed = person, f.missed-1 },
+		Store:    s,
+		Sources:  f.sources,
+		M365:     f.m365,
+		Mail:     f.mail,
+		Audit:    f.audit,
+		Log:      f.log,
+		Told:     func(context.Context) { f.told++ },
+		Owed:     func() { f.owed++ },
+		Teams:    func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
+		Missed:   func(_ context.Context, way string) []string { return f.missed[way] },
+		Rejected: func(_ context.Context, way string, person store.Person) bool { return person.Name == f.rejected[way] },
+		Reached: func(_ context.Context, way, to string) {
+			f.reached = append(f.reached, way+": "+to)
+			f.missed[way] = slices.DeleteFunc(f.missed[way], func(one string) bool { return one == to })
+		},
 		Passwords: auth.Passwords{Rounds: 1000},
 		Backup:    f.backups,
 		System:    f.system,

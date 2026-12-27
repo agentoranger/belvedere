@@ -68,15 +68,24 @@ func answered(words string, err error) *Failure {
 
 // refusal classifies a rejected recipient or message. A 5xx applies to this
 // message only, except an enhanced status 5.7.x (sender or policy): a relay
-// that refuses this installation accepts no message at all.
+// that refuses this installation accepts no message at all. A 4xx with the
+// enhanced status 4.2.1 or 4.2.2 speaks of the recipient's mailbox, which is
+// disabled or full; any other, and every 421, with which a server ends the
+// session, asks to wait with all messages.
 func refusal(words, otherwise string, err error) *Failure {
 	line, ok := errors.AsType[*textproto.Error](err)
-	if ok && line.Code >= 500 && !strings.HasPrefix(strings.TrimSpace(line.Msg), "5.7.") {
-		failure := answered(words, err)
-		failure.Recipient = true
-		return failure
+	if !ok {
+		return answered(otherwise, err)
 	}
-	return answered(otherwise, err)
+	status, _, _ := strings.Cut(strings.TrimSpace(line.Msg), " ")
+	later := line.Code > 421 && line.Code < 500 && (status == "4.2.1" || status == "4.2.2")
+	if !later && (line.Code < 500 || strings.HasPrefix(status, "5.7.")) {
+		return answered(otherwise, err)
+	}
+	failure := answered(words, err)
+	// The wait that a 4xx asks for is this recipient's alone.
+	failure.Recipient, failure.Later, failure.cause = true, later, err
+	return failure
 }
 
 func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, message []byte) error {

@@ -52,15 +52,17 @@ type fixture struct {
 	server  *smtptest.Server
 	alerts  *web.Alerts
 	service *Service
-	// options and mailing are what the service and email were made with.
-	options Options
-	mailing email.Options
-	dir     string
-	logs    *bytes.Buffer
-	nda     store.NDA
-	kiosks  map[string]store.Kiosk
-	now     time.Time
-	visits  int
+	// options, mailing and registering are what the service, email and the
+	// registration at Microsoft were made with.
+	options     Options
+	mailing     email.Options
+	registering m365.Options
+	dir         string
+	logs        *bytes.Buffer
+	nda         store.NDA
+	kiosks      map[string]store.Kiosk
+	now         time.Time
+	visits      int
 }
 
 func setup(t *testing.T) *fixture {
@@ -109,12 +111,13 @@ func setupOn(t *testing.T, record *store.Store) *fixture {
 
 	// The tenant, and a registration in it with an uploaded certificate.
 	dir := t.TempDir()
-	f.tenant, _, f.m365 = m365test.Tenant(t, dir, nil, true)
+	tenant, microsoft, registration := m365test.Tenant(t, dir, nil, true)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
+	f.tenant, f.m365, f.registering = tenant, registration, m365.Options{Root: root, Client: microsoft.Client()}
 	f.dir, f.mailing = dir, email.Options{Root: root, M365: f.m365, Templates: frontend.Templates, Now: func() time.Time { return f.now }}
 	if f.mail, err = email.Open(f.mailing); err != nil {
 		t.Fatal(err)
@@ -151,11 +154,15 @@ func (f *fixture) email(alerts string) {
 func (f *fixture) restart() {
 	f.t.Helper()
 	var err error
+	if f.m365, err = m365.Open(f.registering); err != nil {
+		f.t.Fatal(err)
+	}
+	f.mailing.M365 = f.m365
 	if f.mail, err = email.Open(f.mailing); err != nil {
 		f.t.Fatal(err)
 	}
 	f.alerts = &web.Alerts{}
-	f.options.Mail, f.options.Alerts = f.mail, f.alerts
+	f.options.M365, f.options.Mail, f.options.Alerts = f.m365, f.mail, f.alerts
 	if f.service, err = New(f.options); err != nil {
 		f.t.Fatal(err)
 	}
@@ -164,6 +171,11 @@ func (f *fixture) restart() {
 // logged returns how often the log holds a message.
 func (f *fixture) logged(message string) int {
 	return strings.Count(f.logs.String(), `"msg":"`+message+`"`)
+}
+
+// missed returns how many recipients count as rejected by a channel.
+func (f *fixture) missed(way string) int {
+	return len(f.service.Missed(f.t.Context(), way))
 }
 
 // failures returns how often the log says that a channel fails.
@@ -569,8 +581,8 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	f.arrive("NYC", "Bob Two", "Pat Smith", "")
 	f.expect("Cy Three", people[1])
 	f.deliver()
-	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Bob Two has arrived" || len(f.alerts.List()) != 0 {
-		t.Errorf("after one address was rejected: emails sent %+v, alerts %v; want only the arrival email for Bob Two and no alert", got, f.alerts.List())
+	if got := f.took(&seen); len(got) != 2 || got[0].subject != "Bob Two has arrived" || got[1].to != it || f.alerts.Raised(web.MailFailed) {
+		t.Errorf("after one address was rejected: emails sent %+v, alerts %v; want the arrival email for Bob Two and one to the alerts address, and no MailFailed alert", got, f.alerts.List())
 	}
 	if untold, err := f.store.Untold(ctx, store.ByMail, f.now.Add(-fresh)); err != nil || len(untold) != 0 {
 		t.Errorf("expected guest entries still waiting for an email after the address was rejected: %+v, error %v; want none", untold, err)
@@ -588,8 +600,8 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	for range 2 {
 		f.deliver()
 	}
-	if got := f.took(&seen); len(got) != 0 || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailFailed}) {
-		t.Errorf("while the SMTP server rejects every message: emails sent %+v, alerts %v; want no email and the alerts BackupFailed and MailFailed", got, f.alerts.List())
+	if got := f.took(&seen); len(got) != 0 || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailFailed, web.MailRefused}) {
+		t.Errorf("while the SMTP server rejects every message: emails sent %+v, alerts %v; want no email and the alerts BackupFailed, MailFailed and MailRefused", got, f.alerts.List())
 	}
 	// The log has the reply code, never the text, which may name the
 	// recipient.
@@ -614,8 +626,8 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 		subjects = append(subjects, m.subject)
 	}
 	want := []string{"Dee Four has arrived", "Eve Five has arrived", "Fay Six is scheduled to visit you on Friday, December 11, 2026", "Belvedere: alert raised"}
-	if !slices.Equal(subjects, want) || !slices.Equal(f.alerts.List(), []string{web.BackupFailed}) {
-		t.Errorf("after the SMTP server accepts messages again: subjects %v, alerts %v; want the waiting notifications in record order, then the alert email, and only the BackupFailed alert", subjects, f.alerts.List())
+	if !slices.Equal(subjects, want) || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailRefused}) {
+		t.Errorf("after the SMTP server accepts messages again: subjects %v, alerts %v; want the waiting notifications in record order, then the alert email, and the alerts BackupFailed and MailRefused", subjects, f.alerts.List())
 	}
 	f.deliver()
 	if got := f.took(&seen); len(got) != 0 {
@@ -932,7 +944,7 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 		service.Follow(ctx)
 		close(done)
 	}()
-	service.Wake()
+	service.Wake(t.Context())
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
@@ -1021,7 +1033,7 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 	if err := f.mail.Save(email.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	f.service.Wake()
+	f.service.Wake(t.Context())
 	if f.alerts.Raised(web.MailFailed) {
 		t.Error("the MailFailed alert is still raised after the save that turned email off")
 	}
@@ -1063,7 +1075,7 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 		}
 		for range 2 {
 			f.deliver()
-			f.service.Wake()
+			f.service.Wake(t.Context())
 			if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || f.alerts.Raised(web.TeamsFailed) || len(kept) != 0 {
 				t.Errorf("after a delivery with email settings that did not load: alerts %v, stored settings %v; want only the MailFailed alert and nothing stored", f.alerts.List(), kept)
 			}
@@ -1072,7 +1084,7 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Wake settles the alert before the page is shown again.
-		f.service.Wake()
+		f.service.Wake(t.Context())
 		if f.alerts.Raised(web.MailFailed) {
 			t.Errorf("the MailFailed alert is still raised after the page was saved %s", name)
 		}
@@ -1088,7 +1100,7 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 	}
 	f.restart()
 	f.deliver()
-	f.service.Wake()
+	f.service.Wake(t.Context())
 	if len(f.alerts.List()) != 0 {
 		t.Errorf("alerts with email turned off: %v, want none", f.alerts.List())
 	}
@@ -1099,13 +1111,14 @@ func TestInterruptedSendIsNoFailure(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.inTeams(true)
+	f.deliver()
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
 	n := notice{kind: "arrival", letter: email.Letter{Subject: "Ada One has arrived", Heading: "Ada One has arrived"},
 		activity: m365.Activity{Kind: m365.GuestArrived, Values: map[string]string{"guest": "Ada One"}, Topic: "Head Office", Preview: "Ada One checked in."}}
 	for _, w := range f.service.ways {
 		for range 2 {
-			if f.service.send(gone, w, pat, n) {
+			if f.service.send(gone, w, "1", pat, n) {
 				t.Errorf("send by %s with a cancelled context reported that the next notification can be sent", w.name)
 			}
 		}
@@ -1196,11 +1209,13 @@ func TestMessageAcceptedAsServiceStopsIsNotSentAgain(t *testing.T) {
 		t.Errorf("emails for a scheduled guest across a stop: %+v, want one", got)
 	}
 
+	// The address counted as refused until now, which the stop does not keep.
 	f.now = f.now.Add(10 * time.Minute)
+	f.service.reached(t.Context(), f.service.byMail, pat, false)
 	f.arrive("NYC", "Jane Doe", "Pat Smith", entry.ID)
 	stopping()
-	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Jane Doe has arrived" {
-		t.Errorf("emails for an arrival across a stop: %+v, want one", got)
+	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Jane Doe has arrived" || f.missed(store.ByMail) != 0 {
+		t.Errorf("emails for an arrival across a stop: %+v, refused addresses %d; want one and none", got, f.missed(store.ByMail))
 	}
 
 	f.alerts.Set(web.BackupFailed, true)

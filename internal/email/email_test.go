@@ -1313,21 +1313,47 @@ func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {
 	if err := f.mail.Save(settings, ""); err != nil {
 		t.Fatal(err)
 	}
+	// alone is a refusal of this recipient, and later one that may pass. Only
+	// the two statuses that speak of a mailbox are both: a mailbox that is
+	// full or disabled holds back nobody else's email.
+	const everyone, alone, later = 0, 1, 2
 	for _, tt := range []struct {
-		line string
-		wait bool
+		line    string
+		wait    bool
+		refused int
 	}{
-		{"451 4.3.0 Try again later", true},
-		{"450 4.2.0 Greylisted", true},
-		{"400 4.0.0 Not now", true},
-		{"500 5.5.1 Unrecognized command", false},
-		{"550 5.1.1 User unknown", false},
-		{"554 5.7.1 Relay access denied", false},
+		{"451 4.3.0 Try again later", true, everyone},
+		{"450 4.2.0 Greylisted", true, everyone},
+		{"400 4.0.0 Not now", true, everyone},
+		{"450 4.2.1 Mailbox disabled", false, later},
+		{"452 4.2.2 Mailbox full", false, later},
+		{"452-4.2.2 The mailbox is full.\r\n452 4.2.2 Ask its owner to delete something.", false, later},
+		{"452 4.3.1 The disk of the server is full", true, everyone},
+		{"452 Mailbox full", true, everyone},
+		{"450 4.2.10 A status of the future", true, everyone},
+		{"421 4.2.1 Closing the connection", true, everyone},
+		{"500 5.5.1 Unrecognized command", false, alone},
+		{"550 5.1.1 User unknown", false, alone},
+		{"552 5.2.2 Mailbox full", false, alone},
+		{"554 5.7.1 Relay access denied", false, everyone},
 	} {
-		server.Refuse("sam@example.com", tt.line)
-		asked("server response "+tt.line, failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)), tt.wait)
+		// As the answer to the address, and to the message.
+		for what, refuse := range map[string]func(line string){
+			"to the recipient": func(line string) { server.Refuse("sam@example.com", line) },
+			"to the message":   server.RefuseAll,
+		} {
+			refuse(tt.line)
+			failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+			asked("server response "+what+" "+tt.line, failed, tt.wait)
+			if failed.Recipient != (tt.refused != everyone) || failed.Later != (tt.refused == later) || !strings.Contains(failed.Words, "Server response: "+tt.line[:3]+" ") {
+				t.Errorf("server response %s %s: failure %+v; want Recipient %v, Later %v and the reply code in Words", what, tt.line, failed, tt.refused != everyone, tt.refused == later)
+			}
+			if text := "the recipient's mailbox takes no message for now (" + tt.line[:3] + ")"; tt.refused == later && failed.Error() != text {
+				t.Errorf("server response %s %s: error %q, want %q", what, tt.line, failed.Error(), text)
+			}
+			refuse("")
+		}
 	}
-	server.Refuse("sam@example.com", "")
 
 	for _, tt := range []struct {
 		greeting string

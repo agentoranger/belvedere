@@ -3,7 +3,8 @@
 // and emails the alerts address when the alerts change.
 //
 // There is no queue: each enabled channel follows the record from the
-// sequence number it last handled, starting at the end. An expected guest's
+// sequence number it last handled, starting at the end, and lists only the
+// messages whose recipient's mailbox takes none for now. An expected guest's
 // entry records whether it was told, and the alerts are compared with the
 // list last emailed. A check-in wakes the follower; the per-minute job is the
 // retry.
@@ -41,20 +42,25 @@ const fresh = time.Hour
 // visit.
 const remembered = 24 * time.Hour
 
-// week is how long a user that Teams rejected is counted as unreachable.
+// week is how long a recipient that a channel rejected counts as missed.
 const week = 7 * 24 * time.Hour
 
 // The settings keys of this package's state: each channel's position and
-// alert time, the alert list last emailed, and the users Teams rejected.
+// alert time, and the alert list last emailed. A channel's two lists are
+// stored under its key with their endings: the recipients it missed, with the
+// time each was last rejected, and the messages that wait for their
+// recipient, with the time of the next attempt.
 const (
 	placeKey  = "notify_mail"
 	teamsKey  = "notify_teams"
 	alertsKey = "notify_alerts"
-	missedKey = "notify_teams_missed"
+
+	missedList  = "_missed"
+	waitingList = "_waiting"
 )
 
-// batch is the check-ins read at a time; mostMissed caps the rejected Teams
-// users stored.
+// batch is the check-ins read at a time; mostMissed caps the recipients
+// stored as missed.
 const (
 	batch      = 50
 	mostMissed = 200
@@ -90,18 +96,17 @@ type Service struct {
 	// One delivery at a time.
 	mu   sync.Mutex
 	wake chan struct{}
-	// counting is held while the list of people Teams rejected changes.
+	// counting is held while a list of missed recipients changes.
 	counting sync.Mutex
 }
 
 // way is one notification channel.
 type way struct {
-	// name names the channel in the store and the log. state holds its
-	// position and alert time, keys what else it stores; all is cleared
-	// while the channel is off.
-	name  string
-	state *store.Follower
-	keys  []string
+	// name names the channel in the store and the log, and key its state
+	// there: its position and alert time (state) and its two lists. All is
+	// cleared while the channel is off.
+	name, key string
+	state     *store.Follower
 	// failed is the channel's alert code, fault the log key of the reason.
 	failed, fault string
 	// desk sends a guest whose host is unreachable to the front desk.
@@ -118,8 +123,6 @@ type way struct {
 	// own reports whether an error rejects only this message or recipient;
 	// any other means the channel is failing.
 	own func(error) bool
-	// took is told of each message accepted or rejected for its recipient.
-	took func(ctx context.Context, to string, ok bool)
 	// sure reports whether one such error proves the channel is failing;
 	// otherwise it takes a second failing per-minute run.
 	sure func(error) bool
@@ -135,24 +138,31 @@ type way struct {
 	// the gate was closed; unsure: a message of this run was not confirmed,
 	// and none follows it; doubt: the alert may stand for messages that were
 	// not confirmed, so the next failure is logged; works: what this run's
-	// walk reported; last: the message last sent, until it is recorded as
-	// sent.
-	minute bool
-	misses int
-	missed bool
-	held   bool
-	unsure bool
-	doubt  bool
-	works  bool
-	last   notice
+	// walk reported; sent: the messages sent and not yet recorded as sent, by
+	// name; waiting: the list of that name, as this run read and changed it.
+	minute  bool
+	misses  int
+	missed  bool
+	held    bool
+	unsure  bool
+	doubt   bool
+	works   bool
+	sent    map[string]notice
+	waiting *times
 }
 
-// recorded passes on the result of recording what was sent. Once that is
+// waits reports whether a message still waits for its recipient.
+func (w *way) waits(name string) bool {
+	_, is := w.waiting.at[name]
+	return is
+}
+
+// recorded passes on the result of recording a message as sent. Once that is
 // recorded, an equal message is about something else: the same alert raised
-// again, or another guest of that name.
-func (w *way) recorded(err error) error {
+// again.
+func (w *way) recorded(name string, err error) error {
 	if err == nil {
-		w.last = notice{}
+		delete(w.sent, name)
 	}
 	return err
 }
@@ -174,7 +184,7 @@ func New(o Options) (*Service, error) {
 		wake: make(chan struct{}, 1),
 	}
 	s.byMail = &way{
-		name: store.ByMail, state: s.store.Follower(placeKey), failed: web.MailFailed, fault: "mail_error", desk: true, row: &s.mail.Row,
+		name: store.ByMail, key: placeKey, failed: web.MailFailed, fault: "mail_error", desk: true, row: &s.mail.Row,
 		on: s.mail.On,
 		// Until a save replaces settings that did not load.
 		unread: func() bool { return s.mail.Fault() != nil },
@@ -185,11 +195,9 @@ func New(o Options) (*Service, error) {
 			return known && failure.Recipient
 		},
 		sure: func(error) bool { return true },
-		// Email keeps no count of the recipients it rejected.
-		took: func(context.Context, string, bool) {},
 	}
 	s.ways = []*way{s.byMail, {
-		name: store.ByTeams, state: s.store.Follower(teamsKey), keys: []string{missedKey}, failed: web.TeamsFailed, fault: "teams_error", row: &s.m365.Row,
+		name: store.ByTeams, key: teamsKey, failed: web.TeamsFailed, fault: "teams_error", row: &s.m365.Row,
 		on: s.TeamsOn,
 		// Teams is turned on in the email settings, whose load failure
 		// raises only email's alert.
@@ -202,10 +210,9 @@ func New(o Options) (*Service, error) {
 			_, rejected := errors.AsType[*m365.Refused](err)
 			return rejected
 		},
-		took: s.reached,
 	}}
 	for _, w := range s.ways {
-		w.gate = pace.New(s.now, pace.Deadline)
+		w.state, w.gate, w.sent = s.store.Follower(w.key), pace.New(s.now, pace.Deadline), map[string]notice{}
 	}
 	return s, nil
 }
@@ -225,12 +232,17 @@ func (s *Service) Arrived() {
 
 // Wake wakes the follower after a save of the Notifications page. It settles
 // an off channel's alert before the page is shown again and reopens every
-// gate.
-func (s *Service) Wake() {
+// gate. The addresses refused so far no longer count: the save may have named
+// another mail server, and it is how an Administrator clears their alert.
+func (s *Service) Wake(ctx context.Context) {
 	for _, w := range s.ways {
 		w.gate.Reset()
 		s.off(w)
 	}
+	s.counting.Lock()
+	err := s.forget(ctx, s.byMail.key+missedList)
+	s.counting.Unlock()
+	s.settled(ctx, err)
 	s.stir()
 }
 
@@ -286,10 +298,10 @@ func (s *Service) Deliver(ctx context.Context, now time.Time) error {
 func (s *Service) Skip(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	errs := []error{s.forget(ctx, alertsKey, missedKey)}
+	errs := []error{s.forget(ctx, alertsKey)}
 	for _, w := range s.ways {
 		// An alert that is raised now is stored again by the next delivery.
-		errs = append(errs, w.state.Forget(ctx))
+		errs = append(errs, w.state.Forget(ctx), s.forget(ctx, w.key+missedList, w.key+waitingList))
 		if w.on() {
 			errs = append(errs, w.state.Start(ctx))
 		}
@@ -340,17 +352,16 @@ func (s *Service) sendDue(ctx context.Context, now time.Time, minute bool) error
 	if err := errors.Join(failed...); err != nil {
 		return err
 	}
+	errs := []error{s.settle(ctx)}
 	// Alerts go by email: while it is off none is owed, ever; while it is
 	// failing, one would fail too.
-	var err error
 	switch {
 	case !s.byMail.on():
-		err = s.forget(ctx, alertsKey)
+		errs = append(errs, s.forget(ctx, alertsKey))
 	case s.byMail.works:
-		err = s.tell(ctx, s.byMail, minute, s.mail.Settings().Alerts)
+		errs = append(errs, s.tell(ctx, s.byMail, minute, s.mail.Settings().Alerts))
 	}
 	// Stored, so a restart neither clears an alert nor emails it twice.
-	errs := []error{err}
 	for _, w := range s.ways {
 		// A run that did not try neither ends the streak nor adds to it.
 		if !w.missed && !w.held {
@@ -371,7 +382,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	// turned on, it starts at the end.
 	if s.off(w) {
 		w.misses = 0
-		return false, errors.Join(w.state.Forget(ctx), s.forget(ctx, w.keys...))
+		return false, errors.Join(w.state.Forget(ctx), s.forget(ctx, w.key+missedList, w.key+waitingList))
 	}
 	// An alert raised at the last stop stays raised until a message goes.
 	since, err := w.state.Resume(ctx)
@@ -397,35 +408,59 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	if w.waiting, err = s.times(ctx, w.key+waitingList, now.Add(-fresh)); err != nil {
+		return false, err
+	}
 	// What was sent is recorded even during a stop; otherwise the message
 	// would be sent again after the restart.
 	kept := context.WithoutCancel(ctx)
 
-	// Check-ins in record order; a failed one blocks every later one.
+	// Check-ins in record order; a failed one blocks every later one. The
+	// first may be one that waits for its recipient; those after it that do
+	// not wait were handled already.
+	after := place.Seq
+	for name := range w.waiting.at {
+		if seq, err := strconv.ParseInt(name, 10, 64); err == nil {
+			after = min(after, seq-1)
+		}
+	}
 	for more := true; more; {
-		arrivals, err := s.store.Arrivals(ctx, place.Seq, batch)
+		arrivals, err := s.store.Arrivals(ctx, after, batch)
 		if err != nil {
 			return false, err
 		}
 		for _, a := range arrivals {
+			after = a.Seq
+			name := strconv.FormatInt(a.Seq, 10)
+			if a.Seq <= place.Seq && !w.waits(name) {
+				continue
+			}
+			var to string
+			var n notice
 			if now.Sub(a.At) <= fresh && a.Name != "" {
-				to, n, err := s.arrival(ctx, w, a)
-				if err != nil {
+				if to, n, err = s.arrival(ctx, w, a); err != nil {
 					return false, err
 				}
-				if to != "" && !s.send(ctx, w, to, n, slog.String("visit", a.VisitID), slog.String("site", a.Site)) {
-					// Store the position even on a channel just started, so
-					// the next run starts here, not at the end.
-					return false, place.Keep(ctx, place.Seq)
-				}
 			}
-			if err := w.recorded(place.Keep(kept, a.Seq)); err != nil {
+			if to != "" && !s.send(ctx, w, name, to, n, slog.String("visit", a.VisitID), slog.String("site", a.Site)) {
+				// Store the position even on a channel just started, so
+				// the next run starts here, not at the end.
+				return false, place.Keep(ctx, place.Seq)
+			}
+			// The list first: a message that waits would be lost if the
+			// position passed it and the list were not stored.
+			err := w.waiting.keep(kept)
+			if err == nil {
+				err = place.Keep(kept, max(place.Seq, a.Seq))
+			}
+			if err := w.recorded(name, err); err != nil {
 				return false, err
 			}
 		}
 		more = len(arrivals) == batch
 	}
-	if err := place.Keep(ctx, max(place.Seq, head.Seq)); err != nil {
+	// The list too: what waited in it for over an hour is gone from it.
+	if err := errors.Join(w.waiting.keep(ctx), place.Keep(ctx, max(place.Seq, head.Seq))); err != nil {
 		return false, err
 	}
 
@@ -435,10 +470,14 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 		return false, err
 	}
 	for _, e := range owed {
-		if !s.send(ctx, w, w.reach(e.Person), s.scheduled(e), slog.String("expected", e.ID), slog.String("site", e.Site)) {
+		if !s.send(ctx, w, e.ID, w.reach(e.Person), s.scheduled(e), slog.String("expected", e.ID), slog.String("site", e.Site)) {
 			return false, nil
 		}
-		if err := w.recorded(s.store.Told(kept, w.name, e.ID, now)); err != nil {
+		err := w.waiting.keep(kept)
+		if err == nil && !w.waits(e.ID) {
+			err = s.store.Told(kept, w.name, e.ID, now)
+		}
+		if err := w.recorded(e.ID, err); err != nil {
 			return false, err
 		}
 	}
@@ -464,22 +503,26 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 	}
 	if told == now {
 		// An alert whose email was not recorded may have ended since.
-		return mail.recorded(nil)
+		return mail.recorded(alertsKey, nil)
 	}
 	if told != "" && !minute {
 		return nil
 	}
+	// As in walk, stored even during a stop.
+	kept := context.WithoutCancel(ctx)
 	if to != "" && told != "" {
 		var before []string
 		if told != nothing {
 			before = strings.Split(told, ",")
 		}
-		if !s.send(ctx, mail, to, s.alert(before, raised)) {
+		if !s.send(ctx, mail, alertsKey, to, s.alert(before, raised)) {
 			return nil
 		}
+		if err := mail.waiting.keep(kept); err != nil || mail.waits(alertsKey) {
+			return err
+		}
 	}
-	// As in walk, stored even during a stop.
-	return mail.recorded(s.store.Keep(context.WithoutCancel(ctx), alertsKey, now))
+	return mail.recorded(alertsKey, s.store.Keep(kept, alertsKey, now))
 }
 
 // unconfirmed reports whether a server took a whole message and did not
@@ -490,19 +533,33 @@ func unconfirmed(err error) bool {
 	return is || failed != nil && failed.Unconfirmed
 }
 
+// later reports whether a message was refused for now, as its recipient's
+// mailbox is full.
+func later(err error) bool {
+	failed, is := errors.AsType[*email.Failure](err)
+	return is && failed.Later
+}
+
 // raised returns the alerts to email: all but email's own failure.
 func (s *Service) raised() []string {
 	return slices.DeleteFunc(s.alerts.List(), func(code string) bool { return code == web.MailFailed })
 }
 
 // send sends one notice and reports whether to go on: true if sent or
-// rejected alone, false while the channel fails or is off. The log never
-// names the recipient, and logs a channel's failure once, when its alert is
-// raised or, if that stands already, while its reason is in doubt (see way).
-func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
+// rejected alone, false while the channel fails or is off. The message has
+// its name in the list of those that wait, where it is afterwards if its
+// recipient takes none for now. The log never names the recipient, and logs a
+// channel's failure once, when its alert is raised or, if that stands already,
+// while its reason is in doubt (see way).
+func (s *Service) send(ctx context.Context, w *way, name, to string, n notice, about ...any) bool {
+	due, waited := w.waiting.at[name]
+	if waited && s.now().Before(due) {
+		return true
+	}
+	delete(w.waiting.at, name)
 	// Sent already, and not recorded as sent, as on a full disk, where every
 	// run would send it again.
-	if reflect.DeepEqual(n, w.last) {
+	if reflect.DeepEqual(n, w.sent[name]) {
 		return true
 	}
 	// The message before this one was taken, and with it came the request to
@@ -515,11 +572,11 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 	err := w.gate.Deliver(ctx, func(ctx context.Context) error { return w.send(ctx, to, n) })
 	switch {
 	case err == nil:
-		w.last = n
+		w.sent[name] = n
 		w.misses = 0
 		s.alerts.Set(w.failed, false)
 		s.logger.InfoContext(ctx, "a notification was sent", about...)
-		w.took(ctx, to, true)
+		s.reached(ctx, w, to, true)
 		return true
 	case errors.Is(err, email.ErrOff) || !w.on():
 		// Turned off meanwhile, which is no failure.
@@ -530,7 +587,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		return false
 	case unconfirmed(err):
 		// Sent again, it would reach the person once a minute for an hour.
-		w.last, w.unsure, w.doubt = n, true, true
+		w.sent[name], w.unsure, w.doubt = n, true, true
 		about = append(about, slog.String(w.fault, err.Error()))
 		s.logger.WarnContext(ctx, "the server did not confirm a notification, which may have been delivered and is not sent again", about...)
 		// One may arrive all the same. After a second in a row the server
@@ -540,9 +597,16 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 			s.logger.ErrorContext(ctx, "the server does not confirm notifications, which may not arrive", about...)
 		}
 		return true
+	case later(err):
+		w.waiting.at[name] = s.now().Add(pace.Unstated)
+		if !waited {
+			s.logger.WarnContext(ctx, "a notification waits, because its recipient's mailbox takes none for now, and the next one is tried", append(about, slog.String(w.fault, err.Error()))...)
+		}
+		s.reached(ctx, w, to, false)
+		return true
 	case w.own(err):
 		s.logger.WarnContext(ctx, "a notification was rejected, and the next one is tried", append(about, slog.String(w.fault, err.Error()))...)
-		w.took(ctx, to, false)
+		s.reached(ctx, w, to, false)
 		return true
 	}
 	if w.minute && !w.missed {
@@ -566,78 +630,141 @@ func inTeams(p store.Person) string {
 	return p.UPN
 }
 
-// missed reads the users Teams rejected in the last week, with the last
-// rejection's time. An unreadable value counts as none.
-func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
-	kept, err := s.store.Kept(ctx, missedKey)
+// times is a stored list of names, each with a time.
+type times struct {
+	store *store.Store
+	key   string
+	at    map[string]time.Time
+	// kept is the list as it is stored.
+	kept string
+}
+
+// times reads the list under a key, without the names whose time is before
+// since. An unreadable value counts as an empty list.
+func (s *Service) times(ctx context.Context, key string, since time.Time) (*times, error) {
+	kept, err := s.store.Kept(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	people := map[string]time.Time{}
-	if kept != "" && json.Unmarshal([]byte(kept), &people) != nil {
-		clear(people)
+	list := &times{store: s.store, key: key, at: map[string]time.Time{}, kept: kept}
+	var stored map[string]time.Time
+	if kept != "" && json.Unmarshal([]byte(kept), &stored) == nil {
+		maps.Copy(list.at, stored)
 	}
-	now := s.now()
-	maps.DeleteFunc(people, func(_ string, at time.Time) bool { return now.Sub(at) > week })
-	return people, nil
+	maps.DeleteFunc(list.at, func(_ string, at time.Time) bool { return at.Before(since) })
+	return list, nil
 }
 
-// reached counts a user Teams rejected for a week, until one is accepted. A
-// rejection raises no alert, since a Teams administrator chooses whom the
-// app is installed for; the count is how an Administrator learns of it.
-func (s *Service) reached(ctx context.Context, person string, took bool) {
-	s.counting.Lock()
-	defer s.counting.Unlock()
-	person = strings.ToLower(person)
-	people, err := s.missed(ctx)
-	if _, counted := people[person]; err != nil || took && !counted {
-		return
-	}
-	if took {
-		delete(people, person)
-	} else {
-		people[person] = s.now()
-	}
-	for len(people) > mostMissed {
-		oldest := ""
-		for who, at := range people {
-			if oldest == "" || at.Before(people[oldest]) {
-				oldest = who
-			}
-		}
-		delete(people, oldest)
-	}
+// keep stores the list if it changed.
+func (t *times) keep(ctx context.Context) error {
 	text := ""
-	if len(people) > 0 {
-		list, err := json.Marshal(people)
+	if len(t.at) > 0 {
+		list, err := json.Marshal(t.at)
 		if err != nil {
-			return
+			return err
 		}
 		text = string(list)
 	}
-	if err := s.store.Keep(ctx, missedKey, text); err != nil {
-		s.logger.ErrorContext(ctx, "the list of people Teams rejected could not be stored", slog.String("error", err.Error()))
+	if text == t.kept {
+		return nil
+	}
+	if err := t.store.Keep(ctx, t.key, text); err != nil {
+		return err
+	}
+	t.kept = text
+	return nil
+}
+
+// missed reads the recipients a channel rejected in the last week.
+func (s *Service) missed(ctx context.Context, w *way) (*times, error) {
+	return s.times(ctx, w.key+missedList, s.now().Add(-week))
+}
+
+// reached counts a recipient that a channel rejected as missed for a week,
+// until it accepts a message for them. As in walk, it is stored even during a
+// stop.
+func (s *Service) reached(ctx context.Context, w *way, to string, took bool) {
+	ctx = context.WithoutCancel(ctx)
+	s.counting.Lock()
+	defer s.counting.Unlock()
+	missed, err := s.missed(ctx, w)
+	if err == nil {
+		to = strings.ToLower(to)
+		if took {
+			delete(missed.at, to)
+		} else {
+			missed.at[to] = s.now()
+		}
+		for len(missed.at) > mostMissed {
+			oldest := ""
+			for who, at := range missed.at {
+				if oldest == "" || at.Before(missed.at[oldest]) {
+					oldest = who
+				}
+			}
+			delete(missed.at, oldest)
+		}
+		err = missed.keep(ctx)
+	}
+	if err != nil {
+		s.logger.ErrorContext(ctx, "the list of rejected recipients could not be changed", slog.String("by", w.name), slog.String("error", err.Error()))
 	}
 }
 
-// Reached notes that Teams accepted the Notifications page's test for a
-// person, who then no longer counts as rejected.
-func (s *Service) Reached(ctx context.Context, person string) {
-	s.reached(ctx, person, true)
+// settle deletes the missed recipients whose week is over, and raises the
+// alert of the refused addresses or clears it. Teams has none: a Teams
+// administrator chooses whom the app is installed for, and the Notifications
+// page counts the others.
+func (s *Service) settle(ctx context.Context) error {
+	s.counting.Lock()
+	defer s.counting.Unlock()
+	var errs []error
+	for _, w := range s.ways {
+		missed, err := s.missed(ctx, w)
+		if err == nil {
+			if w == s.byMail {
+				s.alerts.Set(web.MailRefused, len(missed.at) > 0)
+			}
+			err = missed.keep(ctx)
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
-// Missed returns the number of users Teams rejected in the last week and has
-// not accepted since.
-func (s *Service) Missed(ctx context.Context) int {
-	people, _ := s.missed(ctx)
-	return len(people)
+// settled settles that alert after a page changed the list, with the change's
+// own result. The page's action is done, so a failure is only logged.
+func (s *Service) settled(ctx context.Context, err error) {
+	if err = errors.Join(err, s.settle(ctx)); err != nil {
+		s.logger.ErrorContext(ctx, "the alert of the refused addresses could not be settled", slog.String("error", err.Error()))
+	}
 }
 
-// Rejected reports whether the person is one of the users Missed counts.
-func (s *Service) Rejected(ctx context.Context, person store.Person) bool {
-	people, _ := s.missed(ctx)
-	_, is := people[strings.ToLower(inTeams(person))]
-	return is
+// way returns the channel of a name.
+func (s *Service) way(name string) *way {
+	return s.ways[slices.IndexFunc(s.ways, func(w *way) bool { return w.name == name })]
+}
+
+// Reached notes that a channel accepted the Notifications page's test for a
+// recipient, who then no longer counts as missed.
+func (s *Service) Reached(ctx context.Context, way, to string) {
+	s.reached(ctx, s.way(way), to, true)
+	s.settled(ctx, nil)
+}
+
+// Missed returns the recipients a channel rejected in the last week and has
+// not accepted since, in lower case.
+func (s *Service) Missed(ctx context.Context, way string) []string {
+	missed, err := s.missed(ctx, s.way(way))
+	if err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(missed.at))
+}
+
+// Rejected reports whether a person is one of those Missed returns.
+func (s *Service) Rejected(ctx context.Context, way string, person store.Person) bool {
+	return slices.Contains(s.Missed(ctx, way), strings.ToLower(s.way(way).reach(person)))
 }
 
 const (

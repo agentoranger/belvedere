@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptrace"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,10 +123,10 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	shouted := people[1]
 	shouted.UPN = strings.ToUpper(shouted.UPN)
 	rejected := func() [2]bool {
-		return [2]bool{f.service.Rejected(ctx, people[0]), f.service.Rejected(ctx, shouted)}
+		return [2]bool{f.service.Rejected(ctx, store.ByTeams, people[0]), f.service.Rejected(ctx, store.ByTeams, shouted)}
 	}
-	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 || rejected() != [2]bool{false, true} {
-		t.Errorf("after Teams rejected one user: alerts %v, Missed %d, Rejected for the two users %v; want no alert, Missed 1, and Rejected for that user", list, f.service.Missed(ctx), rejected())
+	if list := f.alerts.List(); len(list) != 0 || f.missed(store.ByTeams) != 1 || rejected() != [2]bool{false, true} {
+		t.Errorf("after Teams rejected one user: alerts %v, Missed %d, Rejected for the two users %v; want no alert, Missed 1, and Rejected for that user", list, f.missed(store.ByTeams), rejected())
 	}
 	logs := f.logs.String()
 	if !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"by":"teams"`, `"teams_error":"Microsoft returned 403 Forbidden"`, `"by":"mail"`) ||
@@ -137,28 +136,28 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	// A second rejection counts him once; once installed, he is uncounted.
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
-	if missed, sent := f.service.Missed(ctx), f.notified(&feeds); missed != 1 || len(sent) != 0 {
+	if missed, sent := f.missed(store.ByTeams), f.notified(&feeds); missed != 1 || len(sent) != 0 {
 		t.Errorf("after a second rejection of the same user: Missed %d, Teams notifications %+v; want Missed 1 and no Teams notification", missed, sent)
 	}
 	f.tenant.Installed[bob.UPN] = true
 	f.arrive("NYC", "Fourth Guest", bob.Name, "")
 	f.deliver()
-	if told = f.notified(&feeds); len(told) != 1 || told[0].Person != bob.UPN || f.service.Missed(ctx) != 0 || rejected() != [2]bool{} {
-		t.Errorf("after the app was installed for the user: Teams notifications %+v, Missed %d, Rejected %v; want one notification to that user, Missed 0, and Rejected for nobody", told, f.service.Missed(ctx), rejected())
+	if told = f.notified(&feeds); len(told) != 1 || told[0].Person != bob.UPN || f.missed(store.ByTeams) != 0 || rejected() != [2]bool{} {
+		t.Errorf("after the app was installed for the user: Teams notifications %+v, Missed %d, Rejected %v; want one notification to that user, Missed 0, and Rejected for nobody", told, f.missed(store.ByTeams), rejected())
 	}
-	if _, has := f.kept()[missedKey]; has {
+	if _, has := f.kept()[teamsKey+missedList]; has {
 		t.Errorf("no user is counted as rejected, but the list of rejected users is still stored: %v", f.kept())
 	}
 	// A rejection stops counting after a week.
 	delete(f.tenant.Installed, bob.UPN)
 	f.arrive("NYC", "Fifth Guest", bob.Name, "")
 	f.deliver()
-	if f.service.Missed(ctx) != 1 {
-		t.Errorf("Missed after a rejection: %d, want 1", f.service.Missed(ctx))
+	if f.missed(store.ByTeams) != 1 {
+		t.Errorf("Missed after a rejection: %d, want 1", f.missed(store.ByTeams))
 	}
 	f.now = f.now.Add(week + time.Minute)
-	if f.service.Missed(ctx) != 0 || rejected() != [2]bool{} {
-		t.Errorf("for a rejection more than a week old: Missed %d, Rejected %v; want 0 and nobody", f.service.Missed(ctx), rejected())
+	if f.missed(store.ByTeams) != 0 || rejected() != [2]bool{} {
+		t.Errorf("for a rejection more than a week old: Missed %d, Rejected %v; want 0 and nobody", f.missed(store.ByTeams), rejected())
 	}
 	// Ada is known to Teams by her object ID.
 	delete(f.tenant.Installed, ada.UPN)
@@ -168,9 +167,9 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("after Teams rejected a user with an object ID: Rejected for the two users %v, want it for that user", rejected())
 	}
 	// The page's test notification reached her.
-	f.service.Reached(ctx, ada.ID)
-	if rejected() != [2]bool{} || f.service.Missed(ctx) != 0 {
-		t.Errorf("after a test notification reached the user: Rejected for the two users %v, Missed %d; want nobody and 0", rejected(), f.service.Missed(ctx))
+	f.service.Reached(ctx, store.ByTeams, ada.ID)
+	if rejected() != [2]bool{} || f.missed(store.ByTeams) != 0 {
+		t.Errorf("after a test notification reached the user: Rejected for the two users %v, Missed %d; want nobody and 0", rejected(), f.missed(store.ByTeams))
 	}
 }
 
@@ -181,10 +180,12 @@ func TestRejectedPeopleAreCountedWhileOthersAre(t *testing.T) {
 	const people = 20
 	var counting sync.WaitGroup
 	for i := range people {
-		counting.Go(func() { f.service.reached(t.Context(), fmt.Sprintf("person%d@example.com", i), false) })
+		counting.Go(func() {
+			f.service.reached(t.Context(), f.service.way(store.ByTeams), fmt.Sprintf("person%d@example.com", i), false)
+		})
 	}
 	counting.Wait()
-	if got := f.service.Missed(t.Context()); got != people {
+	if got := f.missed(store.ByTeams); got != people {
 		t.Errorf("%d people whom Teams rejected at the same time: Missed %d, want %d", people, got, people)
 	}
 }
@@ -217,8 +218,8 @@ func TestTeamsRejectionLimits(t *testing.T) {
 	f.arrive("NYC", "Second Guest", ada.Name, "")
 	f.deliver()
 	told := f.notified(&feeds)
-	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 || len(told) != 1 || told[0].Values["guest"] != "Second Guest" {
-		t.Errorf("after an arrival for a person Teams does not know: alerts %v, Missed %d, Teams notifications %+v; want no alert, Missed 1 and the notification for Second Guest", list, f.service.Missed(ctx), told)
+	if list := f.alerts.List(); len(list) != 0 || f.missed(store.ByTeams) != 1 || len(told) != 1 || told[0].Values["guest"] != "Second Guest" {
+		t.Errorf("after an arrival for a person Teams does not know: alerts %v, Missed %d, Teams notifications %+v; want no alert, Missed 1 and the notification for Second Guest", list, f.missed(store.ByTeams), told)
 	}
 	if logs := f.logs.String(); !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"teams_error":"Microsoft returned 404 NotFound"`) {
 		t.Errorf("the log of a rejection for a person Teams does not know lacks the rejection entry with \"Microsoft returned 404 NotFound\": %s", logs)
@@ -229,11 +230,11 @@ func TestTeamsRejectionLimits(t *testing.T) {
 	f.now = f.now.Add(week)
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
-	if missed := f.service.Missed(ctx); missed != 2 {
+	if missed := f.missed(store.ByTeams); missed != 2 {
 		t.Errorf("Missed with one rejection exactly a week old and one new: %d, want 2", missed)
 	}
 	f.now = f.now.Add(time.Second)
-	if missed := f.service.Missed(ctx); missed != 1 {
+	if missed := f.missed(store.ByTeams); missed != 1 {
 		t.Errorf("Missed with one rejection a week and a second old and one new: %d, want 1", missed)
 	}
 
@@ -246,17 +247,17 @@ func TestTeamsRejectionLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.Keep(ctx, missedKey, string(list)); err != nil {
+	if err := f.store.Keep(ctx, teamsKey+missedList, string(list)); err != nil {
 		t.Fatal(err)
 	}
 	f.arrive("NYC", "Fourth Guest", bob.Name, "")
 	f.deliver()
-	if missed := f.service.Missed(ctx); missed != 200 {
+	if missed := f.missed(store.ByTeams); missed != 200 {
 		t.Errorf("Missed after the 200th person was rejected: %d, want 200", missed)
 	}
 	f.arrive("NYC", "Fifth Guest", "Cy Unknown", "")
 	f.deliver()
-	if missed, kept := f.service.Missed(ctx), f.kept()[missedKey]; missed != 200 || strings.Contains(kept, "oldest@example.com") || !has(kept, bob.UPN, "cy@example.com", "person0@example.com") {
+	if missed, kept := f.missed(store.ByTeams), f.kept()[teamsKey+missedList]; missed != 200 || strings.Contains(kept, "oldest@example.com") || !has(kept, bob.UPN, "cy@example.com", "person0@example.com") {
 		t.Errorf("after the 201st person was rejected: Missed %d, stored list %s; want 200, without the person rejected longest ago and with the two rejected last", missed, kept)
 	}
 }
@@ -360,7 +361,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	}
 	f.inTeams(false)
 	f.deliver()
-	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[teamsKey] != "" || kept[teamsKey+"_failed"] != "" || kept[missedKey] != "" || kept[placeKey] == "" {
+	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[teamsKey] != "" || kept[teamsKey+"_failed"] != "" || kept[teamsKey+missedList] != "" || kept[placeKey] == "" {
 		t.Errorf("with Teams turned off: alerts %v, stored settings %v; want no alert, nothing stored for Teams and the email position kept", f.alerts.List(), kept)
 	}
 	f.tenant.Busy = false
@@ -370,7 +371,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	// As every save does, wake the follower, ending Teams' last wait.
-	f.service.Wake()
+	f.service.Wake(t.Context())
 	f.took(&mails)
 	f.notified(&feeds)
 	f.deliver()
@@ -386,7 +387,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	}
 	// A restore starts every channel that is on at the end and clears the
 	// emailed alert list and the rejected users.
-	for _, key := range []string{alertsKey, missedKey} {
+	for _, key := range []string{alertsKey, teamsKey + missedList} {
 		if err := f.store.Keep(ctx, key, "[]"); err != nil {
 			t.Fatal(err)
 		}
@@ -573,7 +574,7 @@ func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 
 	// A save of the page ends the wait.
 	f.tenant.Busy = false
-	f.service.Wake()
+	f.service.Wake(t.Context())
 	f.deliver()
 	if told := f.notified(&feeds); len(told) != 1 || told[0].Values["guest"] != "Second Guest" || len(f.alerts.List()) != 0 {
 		t.Errorf("after a save of the page: Teams notifications %+v, alerts %v; want the waiting notification and no alert", told, f.alerts.List())
@@ -591,7 +592,7 @@ func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	f.deliver()
 	// A short Teams deadline the test can wait for; email keeps its own.
 	const deadline = 300 * time.Millisecond
-	teams := f.service.ways[slices.IndexFunc(f.service.ways, func(w *way) bool { return w.name == store.ByTeams })]
+	teams := f.service.way(store.ByTeams)
 	teams.gate = pace.New(f.options.Now, deadline)
 	mails, feeds := 0, 0
 	// With a token at hand, the one request to Microsoft is the notification.

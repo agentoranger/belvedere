@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -24,9 +25,11 @@ type notificationsPage struct {
 	// trust is for the SMTP server's certificate.
 	trust
 	// To is where the test email was last sent. Ready means email is
-	// enabled in the saved settings.
-	To    string
-	Ready bool
+	// enabled in the saved settings. Refused lists the addresses to which the
+	// mail server refused emails in the last week, separated by commas.
+	To      string
+	Ready   bool
+	Refused string
 	// HasTeams means the registration's cloud offers Teams; InTeams means
 	// notifications are sent there. Missed counts the people for whom
 	// Teams rejected a notification in the last week.
@@ -40,13 +43,17 @@ type notificationsPage struct {
 func (h *Handler) notificationsData(ctx context.Context, settings email.Settings) notificationsPage {
 	_, _, registered := h.m365.Registration()
 	page := notificationsPage{Settings: settings, HasPassword: h.mail.HasPassword(), Registered: registered, Ready: h.mail.On(),
-		HasTeams: h.m365.HasTeams(), InTeams: h.teams(), trust: h.authorities(settings.CA)}
+		HasTeams: h.m365.HasTeams(), InTeams: h.teams(), trust: h.authorities(settings.CA), Refused: h.refusedMail(ctx)}
 	if page.InTeams {
-		page.Missed = h.missed(ctx)
+		page.Missed = len(h.missed(ctx, store.ByTeams))
 	}
 	page.Unread = unloaded(h.mail.Fault())
 	page.Port = shownPort(settings.Port, email.Usual(settings.Security))
 	return page
+}
+
+func (h *Handler) refusedMail(ctx context.Context) string {
+	return strings.Join(h.missed(ctx, store.ByMail), ", ")
 }
 
 func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -69,7 +76,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	}
 	changed(r, "notifications")
 	// Wake the notifier, which starts from the record's current position.
-	h.told()
+	h.told(context.WithoutCancel(r.Context()))
 	done := "Successfully saved the settings."
 	if h.mail.On() {
 		done += " Send a test email to verify delivery."
@@ -93,6 +100,8 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 	case err == nil:
 		// Delivery just worked, so clear the alert until the next check.
 		h.alerts.Set(web.MailFailed, false)
+		h.reached(context.WithoutCancel(r.Context()), store.ByMail, page.To)
+		page.Refused = h.refusedMail(r.Context())
 		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
 		h.reject(w, r, user, page, "Failed to send the test email: email is disabled. Select a delivery method and save.")
@@ -154,7 +163,7 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 		h.reply(w, r, user, http.StatusGatewayTimeout, page, "The test notification was sent, but Microsoft did not confirm it. Check Activity in Teams.")
 	case err == nil:
 		h.alerts.Set(web.TeamsFailed, false)
-		h.reached(context.WithoutCancel(r.Context()), person)
+		h.reached(context.WithoutCancel(r.Context()), store.ByTeams, person)
 		// Read again, for the number of people Teams rejects.
 		h.reply(w, r, user, http.StatusOK, h.notificationsData(r.Context(), h.mail.Settings()), "Successfully sent a test notification. Check Activity in Teams.")
 	case isRefused && refused.Registration:

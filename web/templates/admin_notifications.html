@@ -24,6 +24,7 @@
   <p class="note">No single match: the site's front desk address (<a href="/admin/sites">Sites</a> page).</p>
   <p class="note">A notification not sent within one hour is discarded.</p>
   <p class="note">Guests receive no notifications.</p>
+  {{with .Refused}}<p class="notice">Addresses refused in the last seven days: {{.}}. Correct an address in the directory, or on the <a href="/admin/users">Users</a>, <a href="/admin/sites">Sites</a> or this page. A test email shows the reason. Saving this page clears the list.</p>{{end}}
   </section>
 
   <section class="card stack wide">

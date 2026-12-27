@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -63,7 +64,7 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	// As wired: the notifier's first delivery raises the alert, and the
 	// save's wake-up settles it before the page is shown again.
 	f.alerts.Set(web.MailFailed, true)
-	f.admin.told = func() {
+	f.admin.told = func(context.Context) {
 		f.told++
 		f.alerts.Set(web.MailFailed, false)
 	}

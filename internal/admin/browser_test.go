@@ -637,6 +637,8 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
 			Fingerprint: strings.Repeat("C5", 32), Checks: 14},
 	}})
+	// A refused address without a place to break.
+	f.missed[store.ByMail] = []string{unbroken.Email}
 	session := f.signIn()
 	for i, name := range []string{"Ada Lovelace", "Katherine Johnson"} {
 		form := guest("NYC", f.day(i), name)

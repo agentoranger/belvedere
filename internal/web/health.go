@@ -24,6 +24,9 @@ const (
 	// none of those it takes. TeamsFailed is the same for Teams notifications.
 	MailFailed  = "mail_failed"
 	TeamsFailed = "teams_failed"
+	// The mail server refused emails to an address and has accepted none for it
+	// since.
+	MailRefused = "mail_refused"
 	// The syslog collector has been unreachable for five minutes.
 	SyslogFailed = "syslog_failed"
 	// The certificate presented to the syslog collector expires soon.

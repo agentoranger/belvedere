@@ -27,8 +27,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 	const test = "/admin/notifications/teams"
 
-	// Teams rejected somebody, whom the page counts only while Teams is on.
-	f.missed = 1
+	// Teams rejected the user, whom the page counts only while Teams is on.
+	f.missed[store.ByTeams] = []string{me.ID}
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<h2>Test Teams Notification</h2>", `<p class="note">Teams notifications are disabled or not configured.</p>`} {
 		if !strings.Contains(page, want) {
@@ -53,7 +53,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// App not installed: the response says so; the log keeps Microsoft's
 	// status code, not its error text.
 	code, body = post(test, session, nil)
-	if code != http.StatusBadRequest || f.reached != "" || !strings.Contains(body, `role="alert">Failed to send the test notification: the Teams app is not installed for this account.`) {
+	if code != http.StatusBadRequest || len(f.reached) != 0 || !strings.Contains(body, `role="alert">Failed to send the test notification: the Teams app is not installed for this account.`) {
 		t.Errorf("sending a test notification without the Teams app installed: status %d, body %s; want 400 and the alert that the Teams app is not installed for this account", code, body)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"notifications":"test notification"`) || !strings.Contains(logs, `"teams_error":"Microsoft returned 403 Forbidden"`) ||
@@ -69,7 +69,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		t.Errorf("the text of the Teams delivery alert after a restart is %q, want %q", words, restarted)
 	}
 	code, body = post(test, session, nil)
-	if f.reached != me.ID || strings.Contains(body, "Rejected by Teams") {
+	if !slices.Equal(f.reached, []string{store.ByTeams + ": " + me.ID}) || strings.Contains(body, "Rejected by Teams") {
 		t.Errorf("after Teams accepted a test notification: accepted for %q, page %s; want it noted for the user's object ID, and the page without the user among the rejected", f.reached, body)
 	}
 	told := f.provider.Activities()
@@ -87,9 +87,9 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// Teams takes a notification and does not confirm it. It may arrive, so the
 	// page does not say that the send failed, nor the banner that none is sent.
 	f.alerts.Set(web.TeamsFailed, true)
-	f.provider.Late, f.reached = true, ""
+	f.provider.Late = true
 	const doubtful = "Microsoft does not confirm Teams notifications. They may not arrive. Send a test notification on the Notifications page for details."
-	if code, body := post(test, session, nil); code != http.StatusGatewayTimeout || f.reached != "" || !f.alerts.Raised(web.TeamsFailed) || !strings.Contains(body, doubtful) ||
+	if code, body := post(test, session, nil); code != http.StatusGatewayTimeout || len(f.reached) != 1 || !f.alerts.Raised(web.TeamsFailed) || !strings.Contains(body, doubtful) ||
 		!strings.Contains(body, `role="alert">The test notification was sent, but Microsoft did not confirm it. Check Activity in Teams.`) {
 		t.Errorf("sending a test notification that Microsoft does not confirm: status %d, body %s; want 504, that Microsoft did not confirm it, and the alert's text %q", code, body, doubtful)
 	}
@@ -137,7 +137,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 
 	// The page counts users whose notification Teams rejected.
 	for missed, want := range map[int]string{1: "Rejected by Teams in the last seven days: 1 user.", 3: "Rejected by Teams in the last seven days: 3 users."} {
-		f.missed = missed
+		f.missed[store.ByTeams] = make([]string, missed)
 		if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, want) {
 			t.Errorf("with %d users rejected by Teams, the Notifications page does not contain %q", missed, want)
 		}
@@ -259,17 +259,20 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 		t.Errorf("with email and Teams enabled: pending Teams notifications for %q, pending email notifications for %q; want \"Ann One, Bob Two, Fay Six, Gus Seven\" and \"Fay Six, Hal Eight\"", teams, mail)
 	}
 
-	// A person whom Teams rejected in the last week is not promised it.
-	for _, c := range []struct{ guest, visiting, said string }{
-		{"Kay Eleven", "Alan Turing", "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in."},
-		{"Leo Twelve", "Grace Hopper", "Successfully registered the guest. Notification delivery is failing, so Grace Hopper may not be notified."},
+	// A person whom a channel rejected in the last week is not promised a
+	// message through it.
+	for _, c := range []struct{ way, guest, visiting, said string }{
+		{store.ByTeams, "Kay Eleven", "Alan Turing", "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in."},
+		{store.ByTeams, "Leo Twelve", "Grace Hopper", "Successfully registered the guest. Notification delivery is failing, so Grace Hopper may not be notified."},
+		{store.ByMail, "Mia Thirteen", "Alan Turing", "Successfully registered the guest. Alan Turing is notified in Teams now, and again when the guest checks in."},
+		{store.ByMail, "Ned Fourteen", "Mail Only", "Successfully registered the guest. Notification delivery is failing, so Mail Only may not be notified."},
 	} {
-		f.rejected = c.visiting
+		f.rejected[c.way] = c.visiting
 		if said := enter(c.guest, c.visiting); said != c.said {
-			t.Errorf("registering %s with the host %s, whom Teams rejected: the status message is %q", c.guest, c.visiting, said)
+			t.Errorf("registering %s with the host %s, whom the channel %s rejected: the status message is %q", c.guest, c.visiting, c.way, said)
 		}
+		delete(f.rejected, c.way)
 	}
-	f.rejected = ""
 
 	// While one channel fails, the other is still promised.
 	f.alerts.Set(web.TeamsFailed, true)

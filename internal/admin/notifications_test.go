@@ -30,6 +30,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
+	const refused = `<p class="notice">Addresses refused in the last seven days: `
+
 	// Off until configured: two methods offered, no test email.
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
@@ -38,8 +40,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 			t.Errorf("the Notifications page of a new installation does not contain %q", want)
 		}
 	}
-	if strings.Contains(page, "/admin/notifications/test") || strings.Contains(page, "A password is saved") {
-		t.Errorf("the Notifications page of a new installation offers a test email or reports a saved password: %s", page)
+	if strings.Contains(page, "/admin/notifications/test") || strings.Contains(page, "A password is saved") || strings.Contains(page, refused) {
+		t.Errorf("the Notifications page of a new installation offers a test email, or reports a saved password or refused addresses: %s", page)
 	}
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test email: email is disabled. Select a delivery method and save.`) {
 		t.Errorf("sending a test email while email is disabled: status %d, body %s; want 400 and the alert \"Email is disabled. Select a delivery method and save.\"", code, body)
@@ -90,9 +92,22 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"changed":"notifications"`) {
 		t.Errorf("the log lacks \"changed\":\"notifications\" after the SMTP settings were saved: %s", f.logs)
 	}
-	// A test email that is delivered clears the alert that delivery failed.
+	// The refused addresses are on the page, and only there: the banner sends
+	// the reader to it. A test email that is delivered clears the alert that
+	// delivery failed, and its recipient is no longer among them.
+	f.missed[store.ByMail] = []string{"lee@example.com", "sam@example.com"}
+	f.alerts.Set(web.MailRefused, true)
+	if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, refused+"lee@example.com, sam@example.com. Correct an address in the directory, or on the <a href=\"/admin/users\">Users</a>, ") ||
+		!strings.Contains(page, "Emails to one or more addresses were refused. See the Notifications page.") {
+		t.Errorf("with two refused addresses, the Notifications page lacks them or the banner: %s", page)
+	}
+	f.alerts.Set(web.MailRefused, false)
 	f.alerts.Set(web.MailFailed, true)
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
+	if !slices.Equal(f.reached, []string{store.ByMail + ": sam@example.com"}) || !strings.Contains(body, refused+"lee@example.com. ") {
+		t.Errorf("after a test email to one of them: noted as accepted for %q, page %s; want the page to list the other one", f.reached, body)
+	}
+	f.missed[store.ByMail] = nil
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully sent a test email to sam@example.com.`) || !strings.Contains(body, `name="to" value="sam@example.com"`) {
 		t.Fatalf("sending a test email through SMTP: status %d, body %s; want 200, the status \"Successfully sent a test email to sam@example.com.\" and the recipient in the form", code, body)
 	}
@@ -139,6 +154,9 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		}
 	}
 	server.Mute(false)
+	if len(f.reached) != 1 {
+		t.Errorf("test emails noted as accepted: %q, want only the one that the server confirmed", f.reached)
+	}
 	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test email: the SMTP server did not respond.`) {

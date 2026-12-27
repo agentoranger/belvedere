@@ -104,19 +104,19 @@ type Options struct {
 	// Log is the service log, which the Service Log page shows.
 	Log logfile.Log
 	// Told wakes the notifier after a save of the Notifications page, which
-	// also ends a channel's wait.
-	Told func()
+	// also ends a channel's wait and clears the list of refused addresses.
+	Told func(context.Context)
 	// Owed wakes the notifier for an expected guest's message. It must not
 	// end a wait: a server that asked to be called later is not called early.
 	Owed func()
 	// Teams reports whether notifications are sent in Teams. Missed returns
-	// the number of people for whom Teams rejected a notification in the
-	// last week, and Rejected whether a person is one of them. Reached is
-	// told for whom Teams accepted a test, by the name Teams knows them by.
+	// the recipients that a channel, store.ByMail or store.ByTeams, rejected in
+	// the last week, and Rejected whether a person is one of them. Reached is
+	// told for whom a channel accepted a test, by the name it knows them by.
 	Teams     func() bool
-	Missed    func(context.Context) int
-	Rejected  func(context.Context, store.Person) bool
-	Reached   func(ctx context.Context, person string)
+	Missed    func(ctx context.Context, way string) []string
+	Rejected  func(ctx context.Context, way string, person store.Person) bool
+	Reached   func(ctx context.Context, way, to string)
 	Passwords auth.Passwords
 	Settings  *settings.Live
 	// System passes requests to the job that runs as root.
@@ -146,12 +146,12 @@ type Handler struct {
 	mail      *email.Service
 	audit     *audit.Service
 	log       logfile.Log
-	told      func()
+	told      func(context.Context)
 	owed      func()
 	teams     func() bool
-	missed    func(context.Context) int
-	rejected  func(context.Context, store.Person) bool
-	reached   func(ctx context.Context, person string)
+	missed    func(ctx context.Context, way string) []string
+	rejected  func(ctx context.Context, way string, person store.Person) bool
+	reached   func(ctx context.Context, way, to string)
 	passwords auth.Passwords
 	// faulty names the directories whose last sync failed, as the alert
 	// text names them.
@@ -507,6 +507,7 @@ var alertWords = map[string]string{
 	web.DefaultPassword:           "An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.",
 	web.M365CertificateExpiring:   "The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.",
 	web.MailFailed:                "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
+	web.MailRefused:               "Emails to one or more addresses were refused. See the Notifications page.",
 	web.TeamsFailed:               "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
 	web.SyslogFailed:              "The syslog server has not accepted messages for five minutes. See the Auditing page.",
 	web.SyslogCertificateExpiring: "The syslog client certificate expires soon. Replace it on the Auditing page.",
