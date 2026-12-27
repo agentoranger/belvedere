@@ -243,18 +243,24 @@ func (s *Store) SetUpFirstUser(ctx context.Context, subject, password, digest st
 		if !stands() {
 			return ErrNotFound
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, created_at)
-			VALUES ('local', ?, 'Administrator', 'administrator', ?, ?)
-			ON CONFLICT (source, subject) DO UPDATE SET role = 'administrator', disabled = 0,
-				password = excluded.password, must_change = 0, totp_key = NULL, totp_step = 0`,
-			subject, password, formatTime(now))
-		if err != nil {
+		if err := putFirstUser(ctx, tx, subject, password, now); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM admin_session WHERE user_id =
 			(SELECT id FROM user WHERE source = 'local' AND subject = ?)`, subject)
 		return err
 	})
+}
+
+// putFirstUser makes the first account, new or not, an enabled Administrator
+// with the password its user chose and no second factor.
+func putFirstUser(ctx context.Context, tx *sql.Tx, subject, password string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, created_at)
+		VALUES ('local', ?, 'Administrator', 'administrator', ?, ?)
+		ON CONFLICT (source, subject) DO UPDATE SET role = 'administrator', disabled = 0,
+			password = excluded.password, must_change = 0, totp_key = NULL, totp_step = 0`,
+		subject, password, formatTime(now))
+	return err
 }
 
 // SeeSourceUser records a sign-in through Entra ID or the directory,

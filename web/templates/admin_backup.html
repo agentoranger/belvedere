@@ -121,8 +121,8 @@
 <p class="note">Replaces the database with an empty one, to clear test data.</p>
 <ul>
   <li>All visits, Agreements, and kiosks are deleted.</li>
-  <li>All users are removed.</li>
-  <li>The local account <code>admin</code> then requires a setup code.</li>
+  <li>All users are removed, except the local account <code>admin</code>.</li>
+  <li>That account gets the new password entered below.</li>
   <li>Sites, settings, and theme are kept.</li>
   <li>The current database is retained for seven days, or until the next reset.</li>
   <li>The new visit log's first event references the old one.</li>
@@ -132,6 +132,8 @@
 </ul>
 <form method="post" action="/admin/backup/reset" class="stack">
   <label><span>Type <code>{{.Host}}</code> to confirm</span> <input name="confirm" required pattern="{{.HostPattern}}" autocomplete="off" spellcheck="false"></label>
+  <input type="hidden" name="username" value="admin" autocomplete="username">
+  {{template "new-password" .MinPass}}
   <button class="primary danger">{{icon "delete"}}<span>Reset database</span></button>
 </form>
 </section>

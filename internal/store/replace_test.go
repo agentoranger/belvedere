@@ -278,7 +278,7 @@ func TestRestore(t *testing.T) {
 	if err := stage(t, f.Store, path); !errors.Is(err, ErrPending) {
 		t.Errorf("staging a second restore: error %v, want ErrPending", err)
 	}
-	if err := f.StageReset(ctx, admin, ""); !errors.Is(err, ErrPending) {
+	if err := f.StageReset(ctx, "admin", "hash-new", admin, "", t0); !errors.Is(err, ErrPending) {
 		t.Errorf("staging a reset while a restore is pending: error %v, want ErrPending", err)
 	}
 	f.Close()
@@ -411,7 +411,7 @@ func TestReset(t *testing.T) {
 	if report, err := f.Verify(ctx, &Head{Seq: old.Seq, Hash: strings.Repeat("ab", 32)}); err != nil || report.OK() {
 		t.Fatalf("Verify against a head the chain lacks: %+v, error %v; want a problem", report, err)
 	}
-	if err := f.StageReset(ctx, admin, ""); err != nil {
+	if err := f.StageReset(ctx, "admin", "hash-new", admin, "", t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := stage(t, f.Store, snapshot(t, f.Store)); !errors.Is(err, ErrPending) {
@@ -444,6 +444,10 @@ func TestReset(t *testing.T) {
 	}
 	if list, err := s.Visits(ctx, Filter{}); err != nil || len(list) != 0 {
 		t.Errorf("visits after the reset: %v, error %v, want none", list, err)
+	}
+
+	if list, err := s.Users(ctx, "", 10); err != nil || len(list) != 1 || list[0].Source != SourceLocal || list[0].Subject != "admin" || !list[0].Administrator() || list[0].MustChange || list[0].Password != "hash-new" {
+		t.Errorf("users after the reset: %+v, error %v, want only the first account, an Administrator with the password given", list, err)
 	}
 
 	// The installation's configuration is not test data, so it is kept.
@@ -484,7 +488,7 @@ func TestUsedSetupCodeStaysUsedInAReplacingDatabase(t *testing.T) {
 	// A reset copies the settings when it is staged; the next start comes
 	// after another code was used.
 	for _, late := range []string{"", "code-late"} {
-		if err := s.StageReset(ctx, admin, ""); err != nil {
+		if err := s.StageReset(ctx, "admin", "hash-new", admin, "", t0); err != nil {
 			t.Fatal(err)
 		}
 		used := "code-2"
@@ -539,7 +543,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin, ""); err != nil {
+		if err := f.StageReset(ctx, "admin", "hash-new", admin, "", t0); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
@@ -575,7 +579,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 	t.Run("after the rename, before the pending note was removed", func(t *testing.T) {
 		f := setup(t)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin, ""); err != nil {
+		if err := f.StageReset(ctx, "admin", "hash-new", admin, "", t0); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
@@ -651,7 +655,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin, ""); err != nil {
+		if err := f.StageReset(ctx, "admin", "hash-new", admin, "", t0); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()

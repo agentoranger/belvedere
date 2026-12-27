@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
+	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
@@ -564,7 +565,7 @@ func TestRestoreFromFile(t *testing.T) {
 	if w := f.upload(session, host, snapshot); w.Code != http.StatusConflict || f.restarts != 1 {
 		t.Errorf("second restore before the restart: status %d, %d restarts, want 409 and 1 restart", w.Code, f.restarts)
 	}
-	if w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}}); w.Code != http.StatusConflict || f.restarts != 1 {
+	if w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}, "new": {chosen}, "again": {chosen}}); w.Code != http.StatusConflict || f.restarts != 1 {
 		t.Errorf("reset while a restore is pending: status %d, %d restarts, want 409 and 1 restart", w.Code, f.restarts)
 	}
 
@@ -637,22 +638,30 @@ func TestReset(t *testing.T) {
 	}
 
 	for _, confirm := range []string{"", "yes", "visitor.example.org"} {
-		w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {confirm}})
+		w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {confirm}, "new": {chosen}, "again": {chosen}})
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to reset the database: the confirmation does not match. Type visitor.example.com to confirm.") {
 			t.Errorf("reset confirmed with %q: status %d, want 400 with \"Failed to reset the database: the confirmation does not match. Type visitor.example.com to confirm.\"; body %s", confirm, w.Code, w.Body)
+		}
+	}
+	for problem, form := range map[string]url.Values{
+		"The new passwords do not match.":              {"confirm": {host}, "new": {chosen}, "again": {chosen + "!"}},
+		"The password must be at least 12 characters.": {"confirm": {host}},
+	} {
+		if w := f.request("POST", "/admin/backup/reset", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">`+problem) {
+			t.Errorf("reset with a password that is refused: status %d, want 400 with %q; body %s", w.Code, problem, w.Body)
 		}
 	}
 	if left := f.staged(); len(left) != 0 || f.restarts != 0 {
 		t.Fatalf("after the rejected resets: staged files %v, %d restarts, want no staged files and 0 restarts", left, f.restarts)
 	}
 
-	w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}})
-	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "All accounts were removed. The local account admin requires a setup code: run visitor system setup as root on the server.") || f.restarts != 1 ||
+	w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}, "new": {chosen}, "again": {chosen}})
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "All accounts were removed. Sign in as admin with the new password.") || f.restarts != 1 ||
 		!strings.Contains(w.Body.String(), "retained for seven days, or until the next reset.") || !strings.Contains(w.Body.String(), `<a class="button" href="/admin/login">Sign in</a>`) {
 		t.Fatalf("reset: status %d, %d restarts, want 202 with how to sign in again, how long the previous database is retained, and 1 restart; body %s", w.Code, f.restarts, w.Body)
 	}
-	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"reset"`) {
-		t.Errorf("the log does not record the staged reset with the Administrator's name: %s", f.logs)
+	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"reset"`) || strings.Contains(f.logs.String(), chosen) {
+		t.Errorf("the log must record the staged reset with the Administrator's name, and not the password: %s", f.logs)
 	}
 	// The record is unchanged until the restart.
 	if head, _ := f.store.Head(ctx); head != old {
@@ -679,6 +688,10 @@ func TestReset(t *testing.T) {
 	query(t, f.path, "SELECT replaced_head FROM event", &head)
 	if events != 1 || kind != "reset" || head != old.Hash {
 		t.Errorf("after the reset: %d events, the first with type %s and replaced_head %s, want 1 event with type reset and the old chain head", events, kind, head)
+	}
+	// One account, with the password from the form, which needs no change.
+	if list, err := s.Users(ctx, "", 10); err != nil || len(list) != 1 || list[0].Source != store.SourceLocal || list[0].Subject != auth.DefaultUser || !list[0].Administrator() || list[0].MustChange || !passwords.Check(list[0].Password, chosen) {
+		t.Errorf("users after the reset: %+v, error %v, want only the first account, an Administrator with the password chosen", list, err)
 	}
 	// No visits, no NDA text, no enrolled kiosks.
 	if _, err := s.CurrentNDA(ctx); !errors.Is(err, store.ErrNotFound) {

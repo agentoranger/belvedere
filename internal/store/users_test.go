@@ -185,7 +185,7 @@ func TestChangeNeedsItsSession(t *testing.T) {
 		"the user's own password": s.SetUserPassword(ctx, first.ID, "hash-late", false, session),
 		"an assigned password":    s.SetUserPassword(ctx, first.ID, "hash-late", true, session),
 		"a second factor":         s.SetUserTOTP(ctx, first.ID, []byte("a key"), 1, session),
-		"a reset":                 s.StageReset(ctx, admin, session),
+		"a reset":                 s.StageReset(ctx, "admin", "hash-new", admin, session, t0),
 		"a restore":               s.StageRestore(ctx, file, admin, session),
 	} {
 		if !errors.Is(late, ErrEnded) {

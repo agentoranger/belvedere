@@ -84,7 +84,7 @@ type Store interface {
 	Verify(ctx context.Context, recorded *store.Head) (store.Report, error)
 
 	StageRestore(ctx context.Context, upload io.Reader, by, session string) error
-	StageReset(ctx context.Context, by, session string) error
+	StageReset(ctx context.Context, subject, password, by, session string, now time.Time) error
 
 	Database(ctx context.Context) (store.Facts, error)
 	Tuning() (open, next store.Tuning)

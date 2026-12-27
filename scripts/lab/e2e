@@ -1212,8 +1212,6 @@ story_restore() {
 
   step 'a reset to a new installation'
   play reset
-  coded
-  play emptied
   in_kiosk 'test -f /var/lib/visitor/before-reset.db' || fail 'the safety copy before-reset.db does not exist'
 
   step "the reset is undone by hand, with the commands of the operator's guide"

@@ -347,16 +347,17 @@ func play(scene, kiosk string, args []string) {
 		say("a setup code on a kiosk in use signed the first account in and ended its earlier session, and the record is as it was")
 	case "reset":
 		admin.signIn()
-		p := admin.post("/admin/backup/reset", url.Values{"confirm": {"not-the-name"}})
+		labs := state("admin-password")
+		form := url.Values{"confirm": {"not-the-name"}, "new": {labs}, "again": {labs}}
+		p := admin.post("/admin/backup/reset", form)
 		want(p.StatusCode != http.StatusAccepted, "a reset confirmed with the wrong host name returned 202 Accepted")
-		admin.post("/admin/backup/reset", url.Values{"confirm": {kioskHost}}).returned("reset confirmed with the kiosk's host name", http.StatusAccepted)
-		admin.until(time.Minute, "an empty record, without an agreement", func(h health) bool { return !h.agreement() && slices.Contains(h.Alerts, "default_password") })
-		say("after the reset the kiosk has an empty record, and the first account waits for a setup code")
-	case "emptied":
+		form.Set("confirm", kioskHost)
+		admin.post("/admin/backup/reset", form).returned("reset confirmed with the kiosk's host name", http.StatusAccepted)
+		admin.until(time.Minute, "an empty record, without an agreement", func(h health) bool { return !h.agreement() })
 		admin.signIn()
 		seq, _ := head(admin.verify().body)
 		want(seq == 1, "after the reset the chain head is at sequence number %d, want 1 (only the reset event)", seq)
-		say("after the reset the record contains one event, and the service restarted without intervention")
+		say("after the reset the record contains one event, and the first account signed in with the password from the reset's form")
 	default:
 		fail("unknown scene %s", scene)
 	}

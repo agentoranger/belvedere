@@ -283,7 +283,7 @@ func TestChangeInASessionThatRecoveryEnded(t *testing.T) {
 			return "/admin/account", url.Values{"action": {"factor-on"}, "key": {auth.KeyText(key)}, "code": {auth.Code(key, f.now)}, "current": {chosen}}
 		},
 		"a reset": func(*fixture, store.User, store.User) (string, url.Values) {
-			return "/admin/backup/reset", url.Values{"confirm": {host}}
+			return "/admin/backup/reset", url.Values{"confirm": {host}, "new": {late}, "again": {late}}
 		},
 		"a restore": func(*fixture, store.User, store.User) (string, url.Values) { return restorePath, nil },
 	} {

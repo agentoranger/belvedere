@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -58,8 +59,10 @@ type backupPage struct {
 	// it as a pattern the browser validates the field against.
 	Host        string
 	HostPattern string
-	// Limit is the largest snapshot a restore takes.
-	Limit string
+	// Limit is the largest snapshot a restore takes, MinPass the shortest
+	// password a reset takes for the first account.
+	Limit   string
+	MinPass int
 }
 
 var destinationWords = map[string]string{
@@ -71,6 +74,7 @@ var destinationWords = map[string]string{
 func (h *Handler) backupData(r *http.Request) backupPage {
 	page := backupPage{
 		Limit:       megabytes(maxUpload),
+		MinPass:     auth.MinPassword,
 		Settings:    h.backup.Settings(),
 		Zone:        h.settings.Get().Zone().String(),
 		HasPassword: h.backup.HasPassword(),
@@ -193,13 +197,23 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	}
 }
 
-// reset stages an empty database, to clear test data before going live.
+// reset stages an empty database, to clear test data before going live. It
+// takes the password of the one account that the new database has.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
 		h.reject(w, r, user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
-	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, web.Cookie(r, sessionCookie)))
+	password, problem := newPassword(r)
+	if problem != "" {
+		h.reject(w, r, user, h.backupData(r), problem)
+		return
+	}
+	stored, err := h.passwords.Hash(password)
+	if err == nil {
+		err = h.store.StageReset(r.Context(), auth.DefaultUser, stored, user.Name, web.Cookie(r, sessionCookie), h.now())
+	}
+	h.replaced(w, r, user, "reset", err)
 }
 
 // replaced answers a restore or reset and, once it is staged, restarts the
@@ -223,7 +237,7 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 		text := "The service is restarting with the new database. The previous database is retained for seven days, or until the next " + kind + ". "
 		accounts := "Users and passwords are those of the snapshot. Sign in again."
 		if kind == "reset" {
-			accounts = "All accounts were removed. The local account admin requires a setup code: run visitor system setup as root on the server."
+			accounts = "All accounts were removed. Sign in as admin with the new password."
 		}
 		h.say(w, r, store.User{}, http.StatusAccepted, "Replacing Database", message{Text: text + accounts, Link: "/admin/login", LinkText: "Sign in"})
 		h.restart()

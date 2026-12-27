@@ -176,8 +176,9 @@ func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by, session 
 }
 
 // StageReset stages an empty database for the next start: no visits, NDA
-// texts, kiosks or accounts but the first. Sites and settings carry over.
-func (s *Store) StageReset(ctx context.Context, by, session string) error {
+// texts or kiosks, and no account but the first, with the password given
+// here. Sites and settings carry over.
+func (s *Store) StageReset(ctx context.Context, subject, password, by, session string, now time.Time) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
 	if err := s.notPending(); err != nil {
@@ -188,7 +189,9 @@ func (s *Store) StageReset(ctx context.Context, by, session string) error {
 	}
 	empty, err := openFile(ctx, s.sibling(pendingFile), false)
 	if err == nil {
-		err = errors.Join(s.carrySettings(ctx, empty), empty.Close())
+		err = errors.Join(s.carrySettings(ctx, empty), empty.tx(ctx, func(tx *sql.Tx) error {
+			return putFirstUser(ctx, tx, subject, password, now)
+		}), empty.Close())
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("make the empty database: %w", err), removeDatabase(s.dir, pendingFile))
