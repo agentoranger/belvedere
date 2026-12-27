@@ -215,11 +215,9 @@ func play(scene, kiosk string, args []string) {
 		say("the status route reports version %s, alerts %v", h.Version, h.Alerts)
 	case "setup":
 		// The first sign-in after the update from the previous release: a
-		// wrong password is refused, and so is the one that everyone knows
-		// once it was changed.
+		// wrong password is refused.
 		admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {"not the password"}}).shows("sign-in as the first account with a wrong password", http.StatusUnauthorized)
 		admin.signIn()
-		admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {knownPassword}}).shows("sign-in with the password of an earlier release after it was changed", http.StatusUnauthorized)
 		p := admin.get("/admin/account")
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page does not show the QR code and the key for setting up a second factor:\n%s", p.body)
 		admin.until(time.Minute, "no default_password alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })

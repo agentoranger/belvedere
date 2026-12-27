@@ -461,9 +461,8 @@ updated_kiosk() {
   in_kiosk 'su -s /bin/sh visitor -c "cat /var/log/visitor/visitor.log-????????"' | grep -q '"msg":' ||
     fail 'the service cannot read the log that the previous release rotated'
   # default_password stays until the first account has a password of its own.
-  # The one that v0.33.0 gave it outlasts the update; since then it has none.
   play health v0.1.0 default_password
-  [ "$previous" = v0.33.0 ] || coded
+  coded
   play setup
   # Otherwise a scheduled run could build a release before the story asks.
   play updates-off

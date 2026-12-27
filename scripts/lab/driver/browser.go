@@ -301,9 +301,8 @@ func (b *browser) until(patience time.Duration, what string, wanted func(health)
 	return h
 }
 
-// The first account that the service creates on a new installation, and the
-// password that v0.33.0 and earlier gave it.
-const firstAccount, knownPassword = "admin", "password"
+// The first account that the service creates on a new installation.
+const firstAccount = "admin"
 
 // signIn signs the browser in as the first account, or reuses the session
 // an earlier scene saved: sign-ins are limited to five per name in ten
@@ -327,26 +326,12 @@ func (b *browser) signIn() {
 
 // signInAnew signs in with the name and the lab's admin password. If the
 // account does not have that password yet, the browser first does what a user
-// must do: it sets it, with the setup code that the run has issued, or, if
-// there is none, in place of the password that an earlier release gave.
+// must do: it sets it, with the setup code that the run has issued.
 func (b *browser) signInAnew() {
-	form := func(password string) url.Values {
-		return url.Values{"name": {firstAccount}, "password": {password}}
-	}
-	labs := state("admin-password")
-	p := b.stay().post("/admin/login", form(labs))
+	p := b.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {state("admin-password")}})
 	want(p.StatusCode == http.StatusSeeOther || p.StatusCode == http.StatusUnauthorized, "sign-in as the first account with the lab's admin password: status %d, want 303 or 401; body: %s", p.StatusCode, p.body)
-	if _, err := os.Stat(filepath.Join(lab, "state", "setup-"+b.kiosk)); p.StatusCode == http.StatusUnauthorized && err == nil {
+	if p.StatusCode == http.StatusUnauthorized {
 		b.claim()
-	} else if p.StatusCode == http.StatusUnauthorized {
-		b.stay().post("/admin/login", form(knownPassword)).returned("sign-in as the first account with the password that an earlier release gave it", http.StatusSeeOther)
-		for _, path := range []string{"/admin/visits", "/admin/backup", "/admin/users"} {
-			p = b.stay().get(path)
-			want(p.StatusCode == http.StatusSeeOther && p.Header.Get("Location") == "/admin/account",
-				"GET %s while the account still has the password of an earlier release: status %d, Location %q, want 303 to /admin/account", path, p.StatusCode, p.Header.Get("Location"))
-		}
-		b.post("/admin/account", url.Values{"action": {"password"}, "current": {knownPassword}, "new": {labs}, "again": {labs}}).shows("changing the password of an earlier release on the account page", http.StatusOK)
-		say("the first account signed in with the password that an earlier release gave it, and was required to set a new one")
 	}
 	p = b.get("/admin/visits")
 	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/visits", "GET /admin/visits after the sign-in ended at %s with status %d, want /admin/visits with 200; body: %s", p.Request.URL, p.StatusCode, p.body)
