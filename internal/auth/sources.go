@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -151,8 +152,8 @@ type Sources struct {
 	redirect func() string
 	now      func() time.Time
 
-	// saving serializes Save: concurrent saves would share a temporary file
-	// and could leave memory and disk from different saves.
+	// saving serializes the saves: concurrent ones would share a temporary
+	// file and could leave memory and disk from different saves.
 	saving sync.Mutex
 
 	// second is true while the secondary server responded last.
@@ -283,6 +284,33 @@ func (s *Sources) Save(settings Settings, password string) error {
 			return fmt.Errorf("sign-in sources: remove the password: %w", err)
 		}
 	}
+	return s.store(settings)
+}
+
+// ForgetSite deletes the suggestion groups stored for a site's code, when the
+// site is removed and before one is added. Settings rejected at startup stay
+// in their file, unchanged, until an Administrator saves them.
+func (s *Sources) ForgetSite(code string) error {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	settings := s.Settings()
+	if s.Fault() != nil || settings.OIDC.Suggest[code]+settings.LDAP.Suggest[code] == "" {
+		return nil
+	}
+	settings.OIDC.Suggest, settings.LDAP.Suggest = without(settings.OIDC.Suggest, code), without(settings.LDAP.Suggest, code)
+	return s.store(settings)
+}
+
+// without returns a copy of the groups without a site's. The maps in force are
+// read without a lock, so they never change.
+func without(groups map[string]string, code string) map[string]string {
+	groups = maps.Clone(groups)
+	delete(groups, code)
+	return groups
+}
+
+// store writes the settings and puts them in force. The caller holds saving.
+func (s *Sources) store(settings Settings) error {
 	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
 		return fmt.Errorf("sign-in sources: store the settings: %w", err)
 	}

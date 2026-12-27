@@ -141,6 +141,75 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	}
 }
 
+// Both groups of a removed site go, in the file too, and nothing else changes:
+// not what a sign-in or a synchronization read before, which no lock protects.
+func TestForgetSiteDeletesTheGroupsOfThatSiteAlone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := sourcesIn(t, dir, false)
+	const staff, others = "CN=Staff,DC=example,DC=com", "CN=Others,DC=example,DC=com"
+	saved := Settings{
+		RequireFactor: true,
+		OIDC:          OIDC{AdminGroup: entraAdmins, Suggest: map[string]string{"NYC": entraHosts, "STL": entraAdmins, "LAX": entraHosts}},
+		LDAP:          LDAP{Host: "dc1.example.com", Suggest: map[string]string{"NYC": staff, "STL": others, "PIT": others}},
+	}
+	if err := s.Save(saved, dirSecret); err != nil {
+		t.Fatal(err)
+	}
+	before := s.Settings()
+	// The last two have a group in one source only.
+	for _, code := range []string{"STL", "LAX", "PIT"} {
+		if err := s.ForgetSite(code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := before
+	want.OIDC.Suggest, want.LDAP.Suggest = map[string]string{"NYC": entraHosts}, map[string]string{"NYC": staff}
+	again := sourcesIn(t, dir, false)
+	for when, got := range map[string]*Sources{"at once": s, "at the next startup": again} {
+		if !reflect.DeepEqual(got.Settings(), want) || !got.HasPassword() || got.Fault() != nil {
+			t.Errorf("the settings after three of four sites were removed, %s: %+v, a stored password %v, fault %v; want %+v, the password and no fault", when, got.Settings(), got.HasPassword(), got.Fault(), want)
+		}
+	}
+	if len(before.OIDC.Suggest) != 3 || len(before.LDAP.Suggest) != 3 {
+		t.Errorf("the settings that were read before the removals now hold %v and %v, want them unchanged", before.OIDC.Suggest, before.LDAP.Suggest)
+	}
+
+	// Where the file cannot be written, a site without a group is no matter,
+	// and one with a group keeps it.
+	if err := os.Mkdir(filepath.Join(dir, "auth", "settings.json.new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetSite("STL"); err != nil {
+		t.Errorf("a removed site without a group, while nothing can be written: error %v, want none", err)
+	}
+	if err := s.ForgetSite("NYC"); err == nil || !reflect.DeepEqual(s.Settings(), want) {
+		t.Errorf("a removed site with groups, while nothing can be written: error %v, settings %+v; want an error and the settings unchanged", err, s.Settings())
+	}
+}
+
+// The Administrator still has to see and save what the file holds.
+func TestForgetSiteLeavesRejectedSettingsInTheirFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "auth", "settings.json")
+	rejected := `{"oidc":{"on":true,"admin_group":"Kiosk Admins","suggest":{"STL":"` + entraHosts + `"}}}`
+	if err := os.WriteFile(file, []byte(rejected), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := sourcesIn(t, dir, true)
+	if s.Fault() == nil {
+		t.Fatal("the stored settings loaded, want them rejected")
+	}
+	err := s.ForgetSite("STL")
+	if now, unread := os.ReadFile(file); err != nil || unread != nil || string(now) != rejected || s.Fault() == nil {
+		t.Errorf("a site removed while the stored settings are rejected: error %v, file %q (error %v), fault %v; want no error, the file unchanged and still a fault", err, now, unread, s.Fault())
+	}
+}
+
 func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 	t.Parallel()
 	// The last file is complete for Active Directory, with the password

@@ -119,6 +119,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The service does not read whether an Entra ID account is disabled.** That needs `User.Read.All`; a disabled account cannot sign in at Microsoft and leaves the Users page when removed from its group.
 - **A group that does not exist is skipped, and every other group is read.** Owner decision (2026-12-17). Taken for an outage, a deleted or moved group would stop every later group at every sync; taken for an empty group, a moved Hosts group would silently remove every prepared Host with their sites.
 - **A site whose two groups together exceed the limit keeps its previous names.** A list cut at the thousandth name would leave people out without warning.
+- **A site's name-suggestion groups are deleted with the site, and a site that is added starts without any.** Owner decision (2026-12-27). A group left in the settings would come into force, selected by nobody, for a site added later under the same code.
 - **A site's people are stored as people, but a tablet receives only their names.** A name alone cannot receive a message or be told apart from another with the same name.
 - **The person visited has no role.** A third role would mean an account, a sign-in and a page for someone who wants to know one thing: that their guest has arrived.
 - **Turning on the second factor requires the password.** With a code alone, anyone at a session left open could enroll their own phone and lock the owner out.

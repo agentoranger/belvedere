@@ -268,7 +268,7 @@ An Administrator sets these on the staff pages. Each is stored in the database, 
 
 | Setting | Page | Meaning |
 | --- | --- | --- |
-| Sites | Sites | Each site's code (used by the record, never changes), name, and time zone (when its day begins and ends). Backups run on the first site's clock. A site with a registered tablet cannot be removed; a removed site's visits are kept. |
+| Sites | Sites | Each site's code (used by the record, never changes), name, and time zone (when its day begins and ends). Backups run on the first site's clock. A site with a registered tablet cannot be removed. A removed site's visits are kept, and its name-suggestion groups on the Authentication page are deleted; a site that is added starts without any. Sign-in settings that were rejected at startup keep theirs until that page is saved. |
 | Organization | Settings | The name on the Welcome screen and the staff pages. |
 | Public address | Settings | The HTTPS origin staff and tablets use. Sign in with Microsoft is offered only once it is set. |
 | Retention period | Settings | Days a visitor's details are kept: two years on a new installation. While unset, nothing is purged and Administrator pages say so. |

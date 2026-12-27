@@ -80,7 +80,12 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 	}
 	problem, refused := "Site "+code+" already exists. Edit it in the list.", adding && known
 	var err error
-	if !refused {
+	if adding && !known {
+		// A site of that code that an earlier release removed, or that went with
+		// a restore, left its groups.
+		err = h.sources.ForgetSite(code)
+	}
+	if err == nil && !refused {
 		err = h.settings.SaveSite(r.Context(), code, name, zone, desk)
 		problem, refused = problemOf(err)
 	}
@@ -113,6 +118,10 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code := r.PathValue("code")
 	err := h.settings.RemoveSite(r.Context(), code, h.now())
+	if err == nil {
+		changed(r, "site "+code+" removed")
+		err = h.sources.ForgetSite(code)
+	}
 	switch problem, refused := problemOf(err); {
 	case refused:
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
@@ -121,7 +130,6 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	case err != nil:
 		h.fail(w, r, user, err)
 	default:
-		changed(r, "site "+code+" removed")
 		h.showSites(w, r, user, http.StatusOK, "Successfully removed site "+code+". Its visits remain in the visit log.", nil)
 	}
 }

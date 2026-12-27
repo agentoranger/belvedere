@@ -88,6 +88,13 @@ func TestSites(t *testing.T) {
 		t.Errorf("sites after the rejected forms: %d, want 3", n)
 	}
 
+	// Neither a rejected add nor an edit touches a site's suggestion groups.
+	groups := f.sources.Settings()
+	groups.OIDC.Suggest = map[string]string{"NYC": hostGroup, "STL": hostGroup}
+	groups.LDAP.Suggest = map[string]string{"STL": "CN=Staff,DC=example,DC=com"}
+	if err := f.sources.Save(groups, ""); err != nil {
+		t.Fatal(err)
+	}
 	// The add form never changes an existing site: its code is rejected.
 	code, body = post("/admin/sites", url.Values{"add": {"1"}, "code": {"nyc"}, "name": {"Typed Twice"}, "zone": {"America/Denver"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Site NYC already exists. Edit it in the list.`) || !strings.Contains(body, `value="Typed Twice"`) {
@@ -105,8 +112,12 @@ func TestSites(t *testing.T) {
 	if first := f.settings.Get().Sites[0]; first.Code != "NYC" || first.Name != "New York" || first.Zone.String() != "America/Detroit" {
 		t.Errorf("the first site after the edit: %+v; want NYC with the name \"New York\" and the zone America/Detroit", first)
 	}
+	if now := f.sources.Settings(); now.OIDC.Suggest["NYC"] != hostGroup {
+		t.Errorf("suggestion groups after NYC was typed as a new site and edited: %v, want its own unchanged", now.OIDC.Suggest)
+	}
 
-	// Only a site without a kiosk can be removed; its Hosts lose it.
+	// Only a site without a kiosk can be removed; its Hosts lose it, and its
+	// suggestion groups are deleted.
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
 	if code != http.StatusConflict || !strings.Contains(body, "Failed to remove site NYC: it has a registered kiosk.") {
@@ -125,6 +136,9 @@ func TestSites(t *testing.T) {
 	if user, err := f.store.User(t.Context(), there.ID); err != nil || user.Allows("STL") {
 		t.Errorf("the Host of the removed site: %+v, error %v; want no assignment to STL", user, err)
 	}
+	if now := f.sources.Settings(); len(now.OIDC.Suggest) != 1 || now.OIDC.Suggest["NYC"] != hostGroup || len(now.LDAP.Suggest) != 0 {
+		t.Errorf("suggestion groups after STL was removed: Entra ID %v, Active Directory %v; want only that of NYC", now.OIDC.Suggest, now.LDAP.Suggest)
+	}
 	if code, _ := post("/admin/sites/STL/remove", nil); code != http.StatusNotFound {
 		t.Errorf("removing a site that was already removed: status %d, want 404", code)
 	}
@@ -132,6 +146,42 @@ func TestSites(t *testing.T) {
 	code, body = post("/admin/sites", url.Values{"code": {"STL"}, "name": {"St. Louis"}, "zone": {"America/Chicago"}})
 	if _, ok := f.settings.Get().Site("STL"); code != http.StatusNotFound || !strings.Contains(body, `role="alert">Failed to save site STL: it was not found.`) || ok {
 		t.Errorf("saving the row of a removed site: status %d, the site exists again = %v, body %s; want 404, \"Failed to save site STL: it was not found.\" and no site STL", code, ok, body)
+	}
+	// Added again under the code, it has no group until one is entered.
+	if code, body := post("/admin/sites", url.Values{"add": {"1"}, "code": {"STL"}, "zone": {"America/Chicago"}}); code != http.StatusOK {
+		t.Fatalf("adding the removed site again: status %d, body %s; want 200", code, body)
+	}
+	page = f.request("GET", "/admin/sources", session, nil).Body.String()
+	for _, field := range []string{`name="oidc_suggest_STL" value=""`, `name="ldap_suggest_STL" value=""`, `name="oidc_suggest_NYC" value="` + hostGroup + `"`} {
+		if !strings.Contains(page, field) {
+			t.Errorf("the Authentication page after the removed site was added again does not contain %s", field)
+		}
+	}
+	// A deletion that cannot be stored is reported, and the site is gone.
+	groups = f.sources.Settings()
+	groups.OIDC.Suggest = map[string]string{"STL": hostGroup}
+	if err := f.sources.Save(groups, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.dir, "auth", "settings.json.new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, _ = post("/admin/sites/STL/remove", nil)
+	if _, ok := f.settings.Get().Site("STL"); code != http.StatusInternalServerError || ok || strings.Count(f.logs.String(), `"changed":"site STL removed"`) != 2 {
+		t.Errorf("removing a site whose groups cannot be deleted: status %d, the site exists %v, log %s; want 500, no site and its removal in the log", code, ok, f.logs)
+	}
+	// A new site never starts with the group that an earlier one left.
+	again := url.Values{"add": {"1"}, "code": {"stl"}, "zone": {"America/Chicago"}}
+	code, _ = post("/admin/sites", again)
+	if _, ok := f.settings.Get().Site("STL"); code != http.StatusInternalServerError || ok {
+		t.Errorf("adding a site while the group left under its code cannot be deleted: status %d, the site exists %v; want 500 and no site", code, ok)
+	}
+	if err := os.Remove(filepath.Join(f.dir, "auth", "settings.json.new")); err != nil {
+		t.Fatal(err)
+	}
+	code, _ = post("/admin/sites", again)
+	if _, ok := f.settings.Get().Site("STL"); code != http.StatusOK || !ok || len(f.sources.Settings().OIDC.Suggest) != 0 {
+		t.Errorf("adding the site after that: status %d, the site exists %v, groups %v; want 200, the site and no group", code, ok, f.sources.Settings().OIDC.Suggest)
 	}
 }
 
