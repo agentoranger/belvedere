@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -107,10 +108,10 @@ func command(words []string, root bool) (string, bool) {
 }
 
 // longer holds the lines of more than one word, with the least and the most
-// words that may follow. "system watch" is the root job's second process, and
-// the update run uses the others.
+// words that may follow. "system setup" is for a person, "system watch" is the
+// root job's second process, and the update run uses the others.
 var longer = map[string][2]int{
-	"system watch": {0, 0}, "system verify": {0, 1}, "system module": {1, 1},
+	"system setup": {0, 0}, "system watch": {0, 0}, "system verify": {0, 1}, "system module": {1, 1},
 	"caddy release": {0, 1}, "caddy unchanged": {0, 1}, "caddy newest": {1, 1}, "caddy compatible": {1, 1}, "caddy own": {1, 1},
 }
 
@@ -128,6 +129,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `usage: visitor                          the service, as its own user and never as root
        visitor version                  the build
        visitor system                   the root job, which cron starts each minute
+       visitor system setup             a code that sets the password of the account admin
        visitor system verify            why the web server does not serve its settings, or nothing
        visitor system verify PROGRAM    whether that build of Caddy fits them
        visitor system module GOROOT     the validated FIPS module that this Go has
@@ -672,40 +674,30 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 	}
 }
 
-// resetFile, created in the data directory by an operator with root, makes
-// the next startup reset the first account to its fresh-install state.
+// resetFile is how an operator asked v0.33.0 and earlier for the first
+// account's default password.
 const resetFile = "reset-admin"
 
-// firstUser makes sure that someone can sign in: a database with no user
-// gets the first account with the default password, which the first sign-in
-// must change. It also handles resetFile.
+// firstUser makes sure that there is a first account: a database with no user
+// gets it with a password that nobody knows, until a setup code replaces it.
 func firstUser(ctx context.Context, logger *slog.Logger, root *os.Root, db *store.Store, passwords auth.Passwords) error {
-	_, err := root.Lstat(resetFile)
-	reset := err == nil
+	// Left there, it would open the account once an earlier release starts.
+	if root.Remove(resetFile) == nil {
+		logger.Warn(`the recovery file was removed and has no effect: to set the first account's password, run "visitor system setup" as root`,
+			slog.String("file", resetFile))
+	}
 	some, err := db.HasUsers(ctx)
-	if err != nil || !reset && some {
+	if err != nil || some {
 		return err
 	}
 	// Hashing is slow by design, so only this path pays for it.
-	password, err := passwords.Hash(auth.DefaultPassword)
+	password, err := passwords.Hash(rand.Text())
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if reset {
-		if err := db.ResetFirstUser(ctx, auth.DefaultUser, password, now); err != nil {
-			return fmt.Errorf("reset the first account: %w", err)
-		}
-		if err := root.Remove(resetFile); err != nil {
-			return fmt.Errorf("reset the first account: %w", err)
-		}
-		logger.Warn("the first account was reset to its default password, as the recovery file requested",
-			slog.String("account", auth.DefaultUser), slog.String("file", resetFile))
-		return nil
-	}
-	made, err := db.EnsureFirstUser(ctx, auth.DefaultUser, password, now)
+	made, err := db.EnsureFirstUser(ctx, auth.DefaultUser, password, time.Now())
 	if made {
-		logger.Warn("the database had no user: the first account was created with the default password",
+		logger.Warn(`the database had no user: the first account was created, and "visitor system setup", run as root, issues the code that sets its password`,
 			slog.String("account", auth.DefaultUser))
 	}
 	return err

@@ -1630,6 +1630,13 @@ code.key {
     padding: 3rem clamp(1.3rem, 6.4vw, 2.5rem);
   }
 
+  /* A link that is a line of its own is a target for a finger. */
+  & .note > a:only-child {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 48px;
+  }
+
   /* The picture includes the logo. */
   & picture {
     display: none;

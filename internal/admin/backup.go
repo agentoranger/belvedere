@@ -189,7 +189,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	case !h.confirmed(r, form.fields["confirm"]):
 		h.reject(w, r, user, h.backupData(r), "Failed to restore the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 	default:
-		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name))
+		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, web.Cookie(r, sessionCookie)))
 	}
 }
 
@@ -199,7 +199,7 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User)
 		h.reject(w, r, user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
-	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name))
+	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, web.Cookie(r, sessionCookie)))
 }
 
 // replaced answers a restore or reset and, once it is staged, restarts the
@@ -220,14 +220,12 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 		h.fail(w, r, user, err)
 	default:
 		web.Note(r.Context(), slog.String("staged", kind))
-		again := "Users and passwords are those of the snapshot. Sign in again."
+		text := "The service is restarting with the new database. The previous database is retained for seven days, or until the next " + kind + ". "
+		accounts := "Users and passwords are those of the snapshot. Sign in again."
 		if kind == "reset" {
-			again = "All accounts were removed. Sign in as admin with the password \"password\", then set a new password."
+			accounts = "All accounts were removed. The local account admin requires a setup code: run visitor system setup as root on the server."
 		}
-		h.say(w, r, store.User{}, http.StatusAccepted, "Replacing Database", message{
-			Text: "The service is restarting with the new database. The previous database is retained for seven days, or until the next " + kind + ". " + again,
-			Link: "/admin/login", LinkText: "Sign in",
-		})
+		h.say(w, r, store.User{}, http.StatusAccepted, "Replacing Database", message{Text: text + accounts, Link: "/admin/login", LinkText: "Sign in"})
 		h.restart()
 	}
 }

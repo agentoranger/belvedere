@@ -392,9 +392,9 @@ func TestFloodOfNamesLeavesOtherNamesTheirSignIn(t *testing.T) {
 func TestAccountPageRateLimitsPasswordChecks(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	hash, _ := passwords.Hash(auth.DefaultPassword)
+	hash, _ := passwords.Hash("password")
 	if made, err := f.store.EnsureFirstUser(t.Context(), auth.DefaultUser, hash, f.now); err != nil || !made {
-		t.Fatalf("EnsureFirstUser for the default account: created %v, error %v; want created true and no error", made, err)
+		t.Fatalf("EnsureFirstUser: created %v, error %v; want created true and no error", made, err)
 	}
 	session := map[string]string{"__Host-admin": cookie(f.post("admin", "password", ""), "__Host-admin").Value}
 	change := func(current, password string) (int, string) {
@@ -441,7 +441,7 @@ func TestAccountPageRateLimitsCodeChecks(t *testing.T) {
 		}
 	}
 	key := []byte("12345678901234567890")
-	if err := f.store.SetUserTOTP(ctx, user.ID, key, 0); err != nil {
+	if err := f.store.SetUserTOTP(ctx, user.ID, key, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	// A code is accepted one time step either way, so none of the three is
@@ -469,16 +469,16 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// The first account, as on a fresh install.
-	hash, _ := passwords.Hash(auth.DefaultPassword)
+	// The first account, as v0.33.0 and earlier made it.
+	hash, _ := passwords.Hash("password")
 	if made, err := f.store.EnsureFirstUser(ctx, auth.DefaultUser, hash, f.now); err != nil || !made {
-		t.Fatalf("EnsureFirstUser for the default account: created %v, error %v; want created true and no error", made, err)
+		t.Fatalf("EnsureFirstUser: created %v, error %v; want created true and no error", made, err)
 	}
 	f.alerts.Set(web.DefaultPassword, true)
 
 	w := f.post("admin", "password", "")
 	if w.Code != http.StatusSeeOther || cookie(w, "__Host-admin") == nil {
-		t.Fatalf("sign-in with the default password: status %d, want 303 and a session cookie; body %s", w.Code, w.Body)
+		t.Fatalf("sign-in with the temporary password: status %d, want 303 and a session cookie; body %s", w.Code, w.Body)
 	}
 	session := map[string]string{"__Host-admin": cookie(w, "__Host-admin").Value}
 	if page := f.request("GET", "/admin/visits", session, nil); page.Code != http.StatusSeeOther || page.Header().Get("Location") != "/admin/account" {
@@ -541,7 +541,7 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 		t.Errorf("GET /admin/account with the account's other session after the password change: status %d, want 303 to /admin/login", w.Code)
 	}
 	if w := f.post("admin", "password", ""); w.Code != http.StatusUnauthorized {
-		t.Errorf("sign-in with the default password after the password change: status %d, want 401", w.Code)
+		t.Errorf("sign-in with the temporary password after the password change: status %d, want 401", w.Code)
 	}
 	if code, body := change(chosen, chosen, chosen); code != http.StatusBadRequest || !strings.Contains(body, "The new password must differ from the current one") {
 		t.Errorf("changing the password to the current password: status %d, want 400 with \"The new password must differ from the current one\"", code)
@@ -1112,7 +1112,7 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	here := f.local("here", store.RoleHost, "NYC")
 	f.local("nowhere", store.RoleHost)
-	if err := f.store.SetUserTOTP(t.Context(), here.ID, auth.NewKey(), 0); err != nil {
+	if err := f.store.SetUserTOTP(t.Context(), here.ID, auth.NewKey(), 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	page := f.request("GET", "/admin/users", session, nil).Body.String()

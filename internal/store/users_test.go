@@ -2,13 +2,15 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestFirstUserCreatedOnceAndReset(t *testing.T) {
+func TestFirstUserCreatedOnceAndSetUpWithACode(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
@@ -37,28 +39,194 @@ func TestFirstUserCreatedOnceAndReset(t *testing.T) {
 	if err := s.SetUserPassword(ctx, first.ID, "hash-own", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetUserTOTP(ctx, first.ID, []byte("a key"), 10); err != nil {
+	if err := s.SetUserTOTP(ctx, first.ID, []byte("a key"), 10, ""); err != nil {
 		t.Fatal(err)
 	}
 	if given, _ := s.GivenPasswords(ctx); given {
 		t.Error("GivenPasswords is true after the first user chose a password")
 	}
+	if first, err = s.User(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
 	session, err := s.CreateSession(ctx, through(first), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Another Administrator may have locked it out since.
+	if _, err := s.CreateLocalUser(ctx, "second", "Second", RoleAdministrator, "", "hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(s.SetUserRole(ctx, first.ID, RoleHost), s.SetUserDisabled(ctx, first.ID, true)); err != nil {
+		t.Fatal(err)
+	}
 
-	// The operator's recovery path: the account is reset to its state after
-	// a fresh install, and its sessions are signed out.
-	if err := s.ResetFirstUser(ctx, "admin", "hash-default", t0); err != nil {
+	// The operator's recovery path: a setup code opens the account again with
+	// a new password, and its sessions are signed out.
+	if err := s.SetUpFirstUser(ctx, "admin", "hash-new", "code-1", standing, t0); err != nil {
 		t.Fatal(err)
 	}
 	back, err := s.UserBySubject(ctx, SourceLocal, "admin")
-	if err != nil || back.ID != first.ID || back.Password != "hash-default" || !back.MustChange || back.TOTPKey != nil || back.TOTPStep != 0 {
-		t.Errorf("first user after ResetFirstUser: %+v, error %v, want the same id, password hash-default that must be changed and no second factor", back, err)
+	if err != nil || back.ID != first.ID || back.Password != "hash-new" || back.MustChange || back.TOTPKey != nil || back.TOTPStep != 0 ||
+		!back.Administrator() || back.Disabled {
+		t.Errorf("first user after SetUpFirstUser: %+v, error %v, want the same id, an enabled Administrator with password hash-new that need not be changed and no second factor", back, err)
 	}
 	if _, err := s.Session(ctx, session, t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("session created before ResetFirstUser: error %v, want ErrNotFound", err)
+		t.Errorf("session created before SetUpFirstUser: error %v, want ErrNotFound", err)
+	}
+}
+
+func standing() bool { return true }
+
+// The first account may be gone, as after a restore of a snapshot from
+// another installation.
+func TestSetupCodeMakesTheFirstAccountIfThereIsNone(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	if err := s.SetUpFirstUser(ctx, "admin", "hash", "code", standing, t0); err != nil {
+		t.Fatal(err)
+	}
+	made, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil || !made.Administrator() || made.Disabled || made.MustChange || made.Password != "hash" || made.Name != "Administrator" {
+		t.Errorf("the account that a setup code made: %+v, error %v, want an enabled Administrator of that name with the password chosen", made, err)
+	}
+}
+
+func TestSetupCodeWorksOnce(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	for _, try := range []struct {
+		why, password, code string
+		stands              bool
+		want                error
+		leaves              string
+	}{
+		{"a code that root's file does not confirm", "hash-1", "code-1", false, ErrNotFound, "hash"},
+		// The refusal has not used the code up.
+		{"the same code, confirmed", "hash-2", "code-1", true, nil, "hash-2"},
+		{"a used code", "hash-3", "code-1", true, ErrNotFound, "hash-2"},
+		{"a newer code", "hash-4", "code-2", true, nil, "hash-4"},
+		// Root's file confirms only the newest code, so this one is refused
+		// although the store remembers only the code used last.
+		{"the first code after the newer one", "hash-5", "code-1", false, ErrNotFound, "hash-4"},
+	} {
+		if err := s.SetUpFirstUser(ctx, "admin", try.password, try.code, func() bool { return try.stands }, t0); !errors.Is(err, try.want) {
+			t.Errorf("SetUpFirstUser with %s: error %v, want %v", try.why, err, try.want)
+		}
+		if first, err := s.UserBySubject(ctx, SourceLocal, "admin"); err != nil || first.Password != try.leaves {
+			t.Errorf("the first account after %s: %+v, error %v, want password %s", try.why, first, err, try.leaves)
+		}
+	}
+}
+
+// Two people may enter the same code at the same time: one of them gets the
+// account.
+func TestOneOfSeveralAttemptsWithASetupCodeSucceeds(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	const attempts = 8
+	results := make(chan string, attempts)
+	for n := range attempts {
+		go func() {
+			password := fmt.Sprintf("hash-%d", n)
+			switch err := s.SetUpFirstUser(t.Context(), "admin", password, "code", standing, t0); {
+			case err == nil:
+				results <- password
+			case errors.Is(err, ErrNotFound):
+				results <- ""
+			default:
+				results <- err.Error()
+			}
+		}()
+	}
+	var won []string
+	for range attempts {
+		if result := <-results; result != "" {
+			won = append(won, result)
+		}
+	}
+	first, err := s.UserBySubject(t.Context(), SourceLocal, "admin")
+	if err != nil || len(won) != 1 || first.Password != won[0] {
+		t.Errorf("%d attempts at once with one setup code: successes %q, account %+v, error %v; want one success and its password", attempts, won, first, err)
+	}
+}
+
+// Hashing a password or taking an upload lasts a while, in which a setup code
+// may have ended the session: the late change must not undo the recovery.
+func TestChangeNeedsItsSession(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	if err := s.SetUpFirstUser(ctx, "admin", "hash", "code-1", standing, t0); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.CreateSession(ctx, through(first), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, s)
+	if err := s.SetUpFirstUser(ctx, "admin", "hash-set-up", "code-2", standing, t0); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for what, late := range map[string]error{
+		"the user's own password": s.SetUserPassword(ctx, first.ID, "hash-late", false, session),
+		"an assigned password":    s.SetUserPassword(ctx, first.ID, "hash-late", true, session),
+		"a second factor":         s.SetUserTOTP(ctx, first.ID, []byte("a key"), 1, session),
+		"a reset":                 s.StageReset(ctx, admin, session),
+		"a restore":               s.StageRestore(ctx, file, admin, session),
+	} {
+		if !errors.Is(late, ErrEnded) {
+			t.Errorf("%s in a session that a setup code ended: error %v, want ErrEnded", what, late)
+		}
+	}
+	if now, err := s.User(ctx, first.ID); err != nil || now.Password != "hash-set-up" || now.MustChange || now.TOTPKey != nil {
+		t.Errorf("the account after the late changes: %+v, error %v, want the password of the setup and no second factor", now, err)
+	}
+	s.Close()
+	if replaced, err := ApplyPending(ctx, s.path, t0); replaced != nil || err != nil {
+		t.Errorf("ApplyPending after the late restore and reset: %+v, error %v, want nothing staged", replaced, err)
+	}
+}
+
+// Checking a password takes a while as well: a sign-in that began with the
+// old one must not outlive the change.
+func TestSessionNeedsThePasswordThatWasChecked(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	id, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "", "hash-old", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := s.User(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserPassword(ctx, id, "hash-new", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if session, err := s.CreateSession(ctx, through(checked), t0); !errors.Is(err, ErrNotFound) || session != "" {
+		t.Errorf("CreateSession for a password that was changed since it was checked: session %q, error %v, want none and ErrNotFound", session, err)
+	}
+	now, err := s.User(ctx, id)
+	if err != nil || !now.SeenAt.IsZero() {
+		t.Errorf("the user after the refused sign-in: %+v, error %v, want no time of a sign-in", now, err)
+	}
+	if _, err := s.CreateSession(ctx, through(now), t0); err != nil {
+		t.Errorf("CreateSession for the password now in force: %v", err)
 	}
 }
 
@@ -272,7 +440,7 @@ func TestUseTOTPStepAcceptsOnlyLaterSteps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserBySubject for the first user: %v", err)
 	}
-	if err := s.SetUserTOTP(ctx, admin.ID, []byte("key"), 100); err != nil {
+	if err := s.SetUserTOTP(ctx, admin.ID, []byte("key"), 100, ""); err != nil {
 		t.Fatal(err)
 	}
 	for step, want := range map[int64]bool{100: false, 99: false, 101: true} {
@@ -283,7 +451,7 @@ func TestUseTOTPStepAcceptsOnlyLaterSteps(t *testing.T) {
 	if used, _ := s.UseTOTPStep(ctx, admin.ID, 101); used {
 		t.Error("UseTOTPStep accepted step 101 a second time")
 	}
-	if err := s.SetUserTOTP(ctx, admin.ID+1, []byte("key"), 100); !errors.Is(err, ErrNotFound) {
+	if err := s.SetUserTOTP(ctx, admin.ID+1, []byte("key"), 100, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetUserTOTP for a user id that does not exist: error %v, want ErrNotFound", err)
 	}
 }

@@ -214,11 +214,12 @@ func play(scene, kiosk string, args []string) {
 		})
 		say("the status route reports version %s, alerts %v", h.Version, h.Alerts)
 	case "setup":
-		// The first sign-in of a new installation: a wrong password is
-		// refused, and so is the default password once it was changed.
+		// The first sign-in after the update from the previous release: a
+		// wrong password is refused, and so is the one that everyone knows
+		// once it was changed.
 		admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {"not the password"}}).shows("sign-in as the first account with a wrong password", http.StatusUnauthorized)
 		admin.signIn()
-		admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {defaultPassword}}).shows("sign-in with the default password after it was changed", http.StatusUnauthorized)
+		admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {knownPassword}}).shows("sign-in with the password of an earlier release after it was changed", http.StatusUnauthorized)
 		p := admin.get("/admin/account")
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page does not show the QR code and the key for setting up a second factor:\n%s", p.body)
 		admin.until(time.Minute, "no default_password alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })
@@ -332,12 +333,26 @@ func play(scene, kiosk string, args []string) {
 		p := admin.get("/admin/visits/" + state("visit"))
 		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, guest), "the page of the first kiosk's visit after the reset was undone by hand: want status 200 and the guest's name in the body")
 		say("the safety copy of the reset, put in place with the operator's guide's commands, brought back the record and the first kiosk's visit")
+	case "recovered":
+		// Root has issued a setup code on a kiosk in use: until it is used
+		// nothing changes, and then the earlier session ends.
+		admin.signIn()
+		newBrowser(kiosk, true).claim()
+		p := admin.stay().get("/admin/visits")
+		want(p.StatusCode == http.StatusSeeOther, "GET /admin/visits with a session from before the setup code was used: status %d, want 303 (the session has ended)", p.StatusCode)
+		admin = newBrowser(kiosk, true)
+		admin.signIn()
+		p = admin.get("/admin/visits/" + state("visit"))
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, guest), "the page of the first kiosk's visit after the recovery of the first account: want status 200 and the guest's name in the body")
+		say("a setup code on a kiosk in use signed the first account in and ended its earlier session, and the record is as it was")
 	case "reset":
 		admin.signIn()
 		p := admin.post("/admin/backup/reset", url.Values{"confirm": {"not-the-name"}})
 		want(p.StatusCode != http.StatusAccepted, "a reset confirmed with the wrong host name returned 202 Accepted")
 		admin.post("/admin/backup/reset", url.Values{"confirm": {kioskHost}}).returned("reset confirmed with the kiosk's host name", http.StatusAccepted)
-		admin.until(time.Minute, "an empty record, without an agreement", func(h health) bool { return !h.agreement() })
+		admin.until(time.Minute, "an empty record, without an agreement", func(h health) bool { return !h.agreement() && slices.Contains(h.Alerts, "default_password") })
+		say("after the reset the kiosk has an empty record, and the first account waits for a setup code")
+	case "emptied":
 		admin.signIn()
 		seq, _ := head(admin.verify().body)
 		want(seq == 1, "after the reset the chain head is at sequence number %d, want 1 (only the reset event)", seq)
@@ -801,8 +816,8 @@ func delivered(admin *browser, kiosk string) {
 // restore uploads the snapshot from the backup target to a newly built
 // kiosk, and checks that the first kiosk's record is in it.
 func restore(admin *browser, kiosk, file string) {
-	// A kiosk that nobody has signed in to yet answers, and reports the
-	// default password of its first account, so its status is "degraded".
+	// A kiosk that nobody has signed in to yet answers, and reports that its
+	// first account has no password of its own, so its status is "degraded".
 	h := admin.until(time.Minute, "the status of a new installation (\"degraded\", with the alert default_password)", func(h health) bool {
 		return h.Status == "degraded" && slices.Contains(h.Alerts, "default_password")
 	})

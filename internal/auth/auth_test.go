@@ -82,7 +82,7 @@ func TestAcceptable(t *testing.T) {
 	for password, ok := range map[string]bool{
 		"twelve chars":            true,
 		"short":                   false,
-		DefaultPassword:           false,
+		"eleven char":             false,
 		strings.Repeat("x", 128):  true,
 		strings.Repeat("x", 129):  false,
 		"élève de douze":          true,

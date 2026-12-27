@@ -123,6 +123,16 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	return "", nil
 }
 
+// newPassword returns the password that a form asks for twice, and what is
+// wrong with it, if anything.
+func newPassword(r *http.Request) (password, problem string) {
+	password = r.PostFormValue("new")
+	if password != r.PostFormValue("again") {
+		return password, "The new passwords do not match."
+	}
+	return password, auth.Acceptable(password)
+}
+
 // changeAccount handles the Account page's three forms: the password, and
 // enabling or disabling the second factor.
 func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -140,13 +150,10 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	allowed := func() bool { return h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()) }
 	switch {
 	case action == "password" && user.Source == store.SourceLocal:
-		password := r.PostFormValue("new")
+		var password string
 		// Validate first, so that a mistake does not use up an attempt.
-		switch weak := auth.Acceptable(password); {
-		case password != r.PostFormValue("again"):
-			problem = "The new passwords do not match."
-		case weak != "":
-			problem = weak
+		switch password, problem = newPassword(r); {
+		case problem != "":
 		case password == r.PostFormValue("current"):
 			problem = "The new password must differ from the current one."
 		case !allowed():
@@ -176,7 +183,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
 			problem = "Incorrect verification code. Enter the code currently displayed in the app."
 		} else {
-			err = h.store.SetUserTOTP(ctx, user.ID, key, step)
+			err = h.store.SetUserTOTP(ctx, user.ID, key, step, web.Cookie(r, sessionCookie))
 			done = "Successfully enabled two-factor authentication. A verification code is required at each sign-in."
 		}
 	case action == "factor-off" && len(user.TOTPKey) != 0 && !allowed():
@@ -189,7 +196,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		case !ok:
 			problem = "Incorrect verification code."
 		default:
-			err = h.store.SetUserTOTP(ctx, user.ID, nil, 0)
+			err = h.store.SetUserTOTP(ctx, user.ID, nil, 0, web.Cookie(r, sessionCookie))
 			done = "Successfully disabled two-factor authentication."
 		}
 	default:

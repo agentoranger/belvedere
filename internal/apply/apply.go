@@ -258,9 +258,9 @@ func limit(span, patience time.Duration) time.Duration {
 }
 
 // Main is the root job: `visitor system`, as cron starts it, and
-// `visitor system watch`, the process that takes the minute. The other words
-// after `visitor system` are the update run's questions. args are the
-// process's own, and the result is its exit code.
+// `visitor system watch`, the process that takes the minute. `visitor system
+// setup` is for a person, and the other words are the update run's questions.
+// args are the process's own, and the result is its exit code.
 func Main(args []string) int {
 	// Cron gives its jobs a short PATH that does not include the web server
 	// or the service manager.
@@ -281,6 +281,24 @@ func Main(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// setUp puts a new setup code in force, in place of every earlier one, and
+// returns the text for the console, which alone ever shows the code. No
+// account changes until the code is used.
+func setUp(p Paths, now time.Time) (string, error) {
+	code, file, err := system.NewSetup(now)
+	if err == nil {
+		err = put(filepath.Join(p.Answers, system.SetupFile), file, 0o644, "")
+	}
+	if err != nil {
+		return "", fmt.Errorf("no setup code was issued: %w", err)
+	}
+	return fmt.Sprintf(`Setup code: %s
+
+Open /admin/setup at this server's address, and enter the code within %d minutes,
+with a new password for the account admin. The code works once, and no earlier
+one works any more. Until it is used, no account changes.`, code, system.SetupLife/time.Minute), nil
 }
 
 // job is one start of the root job. The process cron starts hands the minute

@@ -95,6 +95,9 @@ type fixture struct {
 	reached    []string
 	// restarts counts requested service restarts.
 	restarts int
+	// ticks, if set, is called whenever a page reads the clock, so that a test
+	// can act in the middle of a request.
+	ticks func()
 	// settings: two sites, the base URL and a retention of one year.
 	settings *settings.Live
 	// system is the hand-over to root's per-minute job; a test writes that
@@ -214,7 +217,12 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 		Icon:      frontend.Icon,
 		Restart:   func() { f.restarts++ },
 		Alerts:    f.alerts,
-		Now:       func() time.Time { return f.now },
+		Now: func() time.Time {
+			if f.ticks != nil {
+				f.ticks()
+			}
+			return f.now
+		},
 		Version:   version,
 		Templates: frontend.Templates,
 	})
@@ -661,6 +669,8 @@ var adminRoutes = []struct {
 }{
 	{"GET", "/admin/login", "/admin/login", anyone},
 	{"POST", "/admin/login", "/admin/login", anyone},
+	{"GET", "/admin/setup", "/admin/setup", anyone},
+	{"POST", "/admin/setup", "/admin/setup", anyone},
 	{"GET", "/admin/login/oidc", "/admin/login/oidc", anyone},
 	{"GET", "/admin/callback", "/admin/callback", anyone},
 	{"POST", "/admin/logout", "/admin/logout", anyone},

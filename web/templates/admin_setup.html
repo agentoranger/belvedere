@@ -1,0 +1,13 @@
+{{define "content"}}
+<p class="lead">Sets the password of the local account admin.</p>
+<p class="note">Also disables its two-factor authentication.</p>
+<p class="note">Run <code>visitor system setup</code> as root on the server.</p>
+<form method="post" action="/admin/setup" class="stack">
+  <input type="hidden" name="username" value="admin" autocomplete="username">
+  <label>Setup code <input name="code" value="{{.Code}}" required maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="code-hint" autofocus></label>
+  <p class="note" id="code-hint">Works once, for {{.Minutes}} minutes.</p>
+  {{template "new-password" .MinPass}}
+  <button class="primary">{{icon "key"}}<span>Set password</span></button>
+</form>
+<p class="note"><a href="/admin/login">Back to sign-in</a></p>
+{{end}}

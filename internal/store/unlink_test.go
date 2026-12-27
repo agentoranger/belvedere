@@ -82,7 +82,7 @@ func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	if err != nil || pat.Source != SourceOIDC || !slices.Equal(sources(pat), []string{SourceLDAP, SourceOIDC}) {
 		t.Fatalf("the sign-in while the directory's account has no security identifier: %+v, error %v, want one row with both accounts, created with the Entra ID account", pat, err)
 	}
-	if err := errors.Join(s.SetUserSites(ctx, pat.ID, []string{"NYC"}), s.SetUserTOTP(ctx, pat.ID, []byte("key"), 7)); err != nil {
+	if err := errors.Join(s.SetUserSites(ctx, pat.ID, []string{"NYC"}), s.SetUserTOTP(ctx, pat.ID, []byte("key"), 7, "")); err != nil {
 		t.Fatal(err)
 	}
 	withPassword, withEntra := sessionOf(t, s, pat, SourceLDAP), sessionOf(t, s, pat, SourceOIDC)

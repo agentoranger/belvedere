@@ -137,7 +137,7 @@ func TestSameSIDJoinsTwoUserRows(t *testing.T) {
 	// The directory's row has a session and a second factor; the Entra ID
 	// row is disabled.
 	if err := errors.Join(s.SetUserSites(ctx, fromDirectory.ID, []string{"NYC"}), s.SetUserSites(ctx, fromEntra.ID, []string{"SFO"}),
-		s.SetUserTOTP(ctx, fromDirectory.ID, []byte("a key"), 7)); err != nil {
+		s.SetUserTOTP(ctx, fromDirectory.ID, []byte("a key"), 7, "")); err != nil {
 		t.Fatal(err)
 	}
 	session, err := s.CreateSession(ctx, through(fromDirectory), t0)

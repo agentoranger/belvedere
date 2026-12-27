@@ -17,10 +17,14 @@ import (
 // has its rules here: which cryptographic module to build with, whether a
 // build would serve what is in force, and whether the web server does.
 
-// question answers one of the update run's questions, and returns the text to
-// print or, as an error, why the answer is no.
+// question answers one of the update run's questions, or a person's request
+// for a setup code. It returns the text to print or, as an error, why the
+// answer is no.
 func question(ctx context.Context, p Paths, tools toolset, words []string, now time.Time) (string, error) {
-	if words[0] == "module" {
+	switch words[0] {
+	case "setup":
+		return setUp(p, now)
+	case "module":
 		return moduleIn(words[1], system.Validated)
 	}
 	problem := ""

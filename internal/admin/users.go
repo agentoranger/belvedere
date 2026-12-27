@@ -313,7 +313,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 			done = "Successfully set the password of " + target.Name + ". The password must be changed at the next sign-in."
 		}
 	case "factor-off":
-		err = h.store.SetUserTOTP(ctx, id, nil, 0)
+		err = h.store.SetUserTOTP(ctx, id, nil, 0, web.Cookie(r, sessionCookie))
 		done = "Successfully reset two-factor authentication for " + target.Name + "."
 	case "disable", "enable":
 		if action == "disable" && id == user.ID {

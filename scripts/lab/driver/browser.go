@@ -28,9 +28,9 @@ import (
 // tablet, which returns the redirect response itself.
 type browser struct {
 	client *http.Client
-	// session names the state file that stores the browser's session
-	// cookie for its kiosk.
-	session string
+	// kiosk is the kiosk's address, which is in the names of the state files
+	// with the session cookie and with the setup code.
+	kiosk string
 }
 
 // trust returns a pool that holds only the lab's CA certificate.
@@ -80,7 +80,7 @@ func newBrowser(kiosk string, follow bool) *browser {
 	if !follow {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
-	return &browser{client: client, session: "session-" + kiosk}
+	return &browser{client: client, kiosk: kiosk}
 }
 
 // acceptAlso keeps the browser working under the lab's name once the kiosk
@@ -301,8 +301,9 @@ func (b *browser) until(patience time.Duration, what string, wanted func(health)
 	return h
 }
 
-// The first account that the service creates on a new installation.
-const firstAccount, defaultPassword = "admin", "password"
+// The first account that the service creates on a new installation, and the
+// password that v0.33.0 and earlier gave it.
+const firstAccount, knownPassword = "admin", "password"
 
 // signIn signs the browser in as the first account, or reuses the session
 // an earlier scene saved: sign-ins are limited to five per name in ten
@@ -310,7 +311,7 @@ const firstAccount, defaultPassword = "admin", "password"
 // the run plays several kiosks at once.
 func (b *browser) signIn() {
 	at := &url.URL{Scheme: "https", Host: kioskHost, Path: "/"}
-	if kept, err := os.ReadFile(filepath.Join(lab, "state", b.session)); err == nil {
+	if kept, err := os.ReadFile(filepath.Join(lab, "state", "session-"+b.kiosk)); err == nil {
 		b.client.Jar.SetCookies(at, []*http.Cookie{{Name: "__Host-admin", Value: string(kept), Path: "/", Secure: true}})
 		if p := b.stay().get("/admin/visits"); p.StatusCode == http.StatusOK {
 			return
@@ -319,14 +320,15 @@ func (b *browser) signIn() {
 	b.signInAnew()
 	for _, cookie := range b.client.Jar.Cookies(at) {
 		if cookie.Name == "__Host-admin" {
-			keep(b.session, cookie.Value)
+			keep("session-"+b.kiosk, cookie.Value)
 		}
 	}
 }
 
-// signInAnew signs in with the name and password. If the account still has
-// the default password, the browser does what a user must do before any
-// other page opens: it sets a new password, the lab's admin password.
+// signInAnew signs in with the name and the lab's admin password. If the
+// account does not have that password yet, the browser first does what a user
+// must do: it sets it, with the setup code that the run has issued, or, if
+// there is none, in place of the password that an earlier release gave.
 func (b *browser) signInAnew() {
 	form := func(password string) url.Values {
 		return url.Values{"name": {firstAccount}, "password": {password}}
@@ -334,18 +336,34 @@ func (b *browser) signInAnew() {
 	labs := state("admin-password")
 	p := b.stay().post("/admin/login", form(labs))
 	want(p.StatusCode == http.StatusSeeOther || p.StatusCode == http.StatusUnauthorized, "sign-in as the first account with the lab's admin password: status %d, want 303 or 401; body: %s", p.StatusCode, p.body)
-	if p.StatusCode == http.StatusUnauthorized {
-		b.stay().post("/admin/login", form(defaultPassword)).returned("sign-in as the first account with the default password", http.StatusSeeOther)
+	if _, err := os.Stat(filepath.Join(lab, "state", "setup-"+b.kiosk)); p.StatusCode == http.StatusUnauthorized && err == nil {
+		b.claim()
+	} else if p.StatusCode == http.StatusUnauthorized {
+		b.stay().post("/admin/login", form(knownPassword)).returned("sign-in as the first account with the password that an earlier release gave it", http.StatusSeeOther)
 		for _, path := range []string{"/admin/visits", "/admin/backup", "/admin/users"} {
 			p = b.stay().get(path)
 			want(p.StatusCode == http.StatusSeeOther && p.Header.Get("Location") == "/admin/account",
-				"GET %s while the account still has the default password: status %d, Location %q, want 303 to /admin/account", path, p.StatusCode, p.Header.Get("Location"))
+				"GET %s while the account still has the password of an earlier release: status %d, Location %q, want 303 to /admin/account", path, p.StatusCode, p.Header.Get("Location"))
 		}
-		b.post("/admin/account", url.Values{"action": {"password"}, "current": {defaultPassword}, "new": {labs}, "again": {labs}}).shows("changing the default password on the account page", http.StatusOK)
-		say("the first account signed in with the default password and was required to set a new one")
+		b.post("/admin/account", url.Values{"action": {"password"}, "current": {knownPassword}, "new": {labs}, "again": {labs}}).shows("changing the password of an earlier release on the account page", http.StatusOK)
+		say("the first account signed in with the password that an earlier release gave it, and was required to set a new one")
 	}
 	p = b.get("/admin/visits")
 	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/visits", "GET /admin/visits after the sign-in ended at %s with status %d, want /admin/visits with 200; body: %s", p.Request.URL, p.StatusCode, p.body)
+}
+
+// claim sets the first account's password, the lab's admin password, with the
+// setup code that the run has issued on this kiosk, which signs the browser
+// in. The code works once; it is kept as the one used, for the search of the
+// logs.
+func (b *browser) claim() {
+	issued, labs := "setup-"+b.kiosk, state("admin-password")
+	code := state(issued)
+	form := url.Values{"code": {strings.TrimSpace(code)}, "new": {labs}, "again": {labs}}
+	b.stay().post("/admin/setup", form).returned("the setup page with the code that root issued", http.StatusSeeOther)
+	newBrowser(b.kiosk, true).post("/admin/setup", form).shows("the setup page with a code that was used", http.StatusUnauthorized, "incorrect, expired, or already used")
+	must(os.Rename(filepath.Join(lab, "state", issued), filepath.Join(lab, "state", "used-"+b.kiosk)))
+	say("the first account got its password with a setup code, which works no second time")
 }
 
 // signInWithMicrosoft signs a browser in through the identity provider and

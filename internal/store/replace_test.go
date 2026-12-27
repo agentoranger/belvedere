@@ -93,7 +93,7 @@ func stage(t *testing.T, s *Store, path string) error {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	return s.StageRestore(t.Context(), file, admin)
+	return s.StageRestore(t.Context(), file, admin, "")
 }
 
 // restore returns the database after a restore of the snapshot at path.
@@ -278,7 +278,7 @@ func TestRestore(t *testing.T) {
 	if err := stage(t, f.Store, path); !errors.Is(err, ErrPending) {
 		t.Errorf("staging a second restore: error %v, want ErrPending", err)
 	}
-	if err := f.StageReset(ctx, admin); !errors.Is(err, ErrPending) {
+	if err := f.StageReset(ctx, admin, ""); !errors.Is(err, ErrPending) {
 		t.Errorf("staging a reset while a restore is pending: error %v, want ErrPending", err)
 	}
 	f.Close()
@@ -411,7 +411,7 @@ func TestReset(t *testing.T) {
 	if report, err := f.Verify(ctx, &Head{Seq: old.Seq, Hash: strings.Repeat("ab", 32)}); err != nil || report.OK() {
 		t.Fatalf("Verify against a head the chain lacks: %+v, error %v; want a problem", report, err)
 	}
-	if err := f.StageReset(ctx, admin); err != nil {
+	if err := f.StageReset(ctx, admin, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := stage(t, f.Store, snapshot(t, f.Store)); !errors.Is(err, ErrPending) {
@@ -463,6 +463,56 @@ func TestReset(t *testing.T) {
 	}
 }
 
+// A setup code works once, also if the database that noted its use is
+// replaced within the code's time.
+func TestUsedSetupCodeStaysUsedInAReplacingDatabase(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := open(t)
+	before := snapshot(t, s)
+	use := func(s *Store, code string) error { return s.SetUpFirstUser(ctx, "admin", "hash", code, standing, t0) }
+	if err := use(s, "code-1"); err != nil {
+		t.Fatal(err)
+	}
+	s = restore(t, s, before, t0)
+	if err := use(s, "code-1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a code that was used before a restore: error %v, want ErrNotFound", err)
+	}
+	if err := use(s, "code-2"); err != nil {
+		t.Errorf("a new code after the restore: %v", err)
+	}
+	// A reset copies the settings when it is staged; the next start comes
+	// after another code was used.
+	for _, late := range []string{"", "code-late"} {
+		if err := s.StageReset(ctx, admin, ""); err != nil {
+			t.Fatal(err)
+		}
+		used := "code-2"
+		if late != "" {
+			used = late
+			if err := use(s, late); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.Close()
+		if _, err := ApplyPending(ctx, s.path, t0); err != nil {
+			t.Fatal(err)
+		}
+		s = reopen(t, s.path)
+		if err := use(s, used); !errors.Is(err, ErrNotFound) {
+			t.Errorf("the code %s, used before the reset was in place: error %v, want ErrNotFound", used, err)
+		}
+	}
+	// A snapshot's own note stays where the installation has used no code.
+	other := open(t)
+	if err := use(other, "code-3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := use(restore(t, open(t), snapshot(t, other), t0), "code-3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a code that the snapshot notes as used: error %v, want ErrNotFound", err)
+	}
+}
+
 // A start interrupted at any point is completed by the next, with exactly
 // one replacement event.
 func TestApplyPendingAfterInterruptedStart(t *testing.T) {
@@ -489,7 +539,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin); err != nil {
+		if err := f.StageReset(ctx, admin, ""); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
@@ -525,7 +575,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 	t.Run("after the rename, before the pending note was removed", func(t *testing.T) {
 		f := setup(t)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin); err != nil {
+		if err := f.StageReset(ctx, admin, ""); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
@@ -601,7 +651,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
-		if err := f.StageReset(ctx, admin); err != nil {
+		if err := f.StageReset(ctx, admin, ""); err != nil {
 			t.Fatal(err)
 		}
 		f.Close()

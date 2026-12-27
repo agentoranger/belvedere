@@ -37,6 +37,9 @@ const (
 // way in when every other source fails.
 var ErrLastAdministrator = errors.New("the last local Administrator cannot be disabled, demoted or removed")
 
+// ErrEnded refuses a change requested in a session that has ended since.
+var ErrEnded = errors.New("the session has ended")
+
 // ErrTaken refuses a local account name already in use.
 var ErrTaken = errors.New("that name is taken")
 
@@ -199,8 +202,8 @@ func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, mail, 
 	return id, nil
 }
 
-// HasUsers reports whether there is any user, so a start can skip hashing
-// the first password, which is slow by design.
+// HasUsers reports whether there is any user, so a start can skip hashing a
+// password for the first one, which is slow by design.
 func (s *Store) HasUsers(ctx context.Context) (bool, error) {
 	var some bool
 	if err := s.read.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user)`).Scan(&some); err != nil {
@@ -221,15 +224,29 @@ func (s *Store) EnsureFirstUser(ctx context.Context, subject, password string, n
 	return n == 1, nil
 }
 
-// ResetFirstUser restores the first account as on a fresh install (enabled
-// Administrator, given password to change, no second factor) and ends its
-// sessions: the recovery path for root on the container.
-func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, now time.Time) error {
+// setupUsed is the setting that holds the digest of the setup code used last.
+const setupUsed = "setup_used"
+
+// SetUpFirstUser exchanges a setup code, given as its digest, for the first
+// account: an enabled Administrator with the password its user chose, no
+// second factor and no session. A code that was used already, or that stands
+// no longer confirms, is ErrNotFound and changes nothing. Both are asked in
+// the transaction, so of several attempts one succeeds, and none that began
+// before a newer code was used takes effect after it.
+func (s *Store) SetUpFirstUser(ctx context.Context, subject, password, digest string, stands func() bool, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
-			VALUES ('local', ?, 'Administrator', 'administrator', ?, 1, ?)
+		err := changedOne(tx.ExecContext(ctx, `INSERT INTO setting (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value`, setupUsed, digest))
+		if err != nil {
+			return err
+		}
+		if !stands() {
+			return ErrNotFound
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, created_at)
+			VALUES ('local', ?, 'Administrator', 'administrator', ?, ?)
 			ON CONFLICT (source, subject) DO UPDATE SET role = 'administrator', disabled = 0,
-				password = excluded.password, must_change = 1, totp_key = NULL, totp_step = 0`,
+				password = excluded.password, must_change = 0, totp_key = NULL, totp_step = 0`,
 			subject, password, formatTime(now))
 		if err != nil {
 			return err
@@ -305,24 +322,48 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 	})
 }
 
+// acting is ErrEnded unless the session in which a change was requested still
+// exists. Hashing a password or taking an upload lasts a while, in which a
+// setup code may have ended it, and what the recovery set must stay. No
+// session, "", stands for the program itself.
+func acting(ctx context.Context, tx *sql.Tx, session string) error {
+	if session == "" {
+		return nil
+	}
+	var exists bool
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM admin_session WHERE id_hash = ?)", hashSecret(session)).Scan(&exists)
+	if err == nil && !exists {
+		return ErrEnded
+	}
+	return err
+}
+
 // SetUserPassword stores a local account's password; given marks one an
-// Administrator assigned, to be changed. Every other session ends.
-func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error {
+// Administrator assigned, to be changed. Every session of the account ends,
+// except the acting one.
+func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, given bool, session string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		err := changedOne(tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?",
-			password, given, id))
+		if err := acting(ctx, tx, session); err != nil {
+			return err
+		}
+		err := changedOne(tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?", password, given, id))
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND id_hash <> ?", id, hashSecret(keepSession))
+		_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND id_hash <> ?", id, hashSecret(session))
 		return err
 	})
 }
 
 // SetUserTOTP turns the second factor on, with a key and the confirming
-// code's step, or off with a nil key.
-func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error {
-	return changedOne(s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
+// code's step, or off with a nil key, in the acting session.
+func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int64, session string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := acting(ctx, tx, session); err != nil {
+			return err
+		}
+		return changedOne(tx.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
+	})
 }
 
 // UseTOTPStep records an accepted code's step unless that step or a later
@@ -374,7 +415,8 @@ const (
 // a person may have a different role in each directory, and signing in
 // through the other (or a wrongly joined row) must not change what this
 // session may do. Every sign-in sets Via; a session without one is never
-// found.
+// found. A local account must still have the password that was checked, or
+// the error is ErrNotFound: a new one has ended every session but its own.
 func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (string, error) {
 	id := rand.Text() + rand.Text()
 	role := user.Role
@@ -386,8 +428,8 @@ func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (st
 			VALUES (?, ?, ?, ?, ?, ?, ?)`, hashSecret(id), user.Name, user.ID, user.Via, role, formatTime(now), formatTime(now)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE user SET seen_at = ? WHERE id = ?", formatTime(now), user.ID)
-		return err
+		return changedOne(tx.ExecContext(ctx, "UPDATE user SET seen_at = ? WHERE id = ? AND (? <> 'local' OR password = ?)",
+			formatTime(now), user.ID, user.Via, user.Password))
 	})
 	if err != nil {
 		return "", fmt.Errorf("create session: %w", err)

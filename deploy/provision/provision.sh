@@ -305,6 +305,9 @@ fi
 # The update run fetches, builds, starts and checks the newest release and
 # the web server. The first run uses the copy beside this script: no release
 # exists yet.
+# Only a completed provisioning enables the service, below: a repeated first
+# one still names the next step.
+[ -e /etc/runlevels/default/visitor ] || new=1
 update=$releases/current/visitor-update
 if [ ! -x "$update" ]; then
   update=$here/../update/visitor-update
@@ -339,3 +342,5 @@ else
   echo "provision: done, with the $changes changes above"
 fi
 sed 's/^/provision: /' /var/lib/visitor-update/status
+# Not the code itself, which would expire unseen in this output.
+[ -z "${new:-}" ] || echo 'provision: next, set the Administrator password: visitor system setup'

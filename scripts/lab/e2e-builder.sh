@@ -241,7 +241,7 @@ prepare)
     git tag --annotate --message v0.3.0 v0.3.0 && git push --quiet origin v0.3.0 &&
     git checkout --quiet main && git branch --quiet -D side"
 
-  # The password the first account chooses in place of the default.
+  # The password that the first account gets.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/admin-password"
   # The directory's people share one; the kiosk's reader account has its own.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/directory-password"

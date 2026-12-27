@@ -58,6 +58,7 @@ var pages = []page{
 	{name: "log", title: "Service Log", path: "/admin/log", icon: "history", group: "System"},
 	{name: "account", title: "Account"},
 	{name: "login", title: "Staff Sign-in"},
+	{name: "setup", title: "Set Password"},
 	{name: "message"},
 }
 
@@ -88,6 +89,7 @@ func (databasePage) template() string      { return "database" }
 func (logPage) template() string           { return "log" }
 func (accountPage) template() string       { return "account" }
 func (loginPage) template() string         { return "login" }
+func (setupPage) template() string         { return "setup" }
 func (message) template() string           { return "message" }
 
 type navGroup struct {

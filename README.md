@@ -40,17 +40,22 @@ git clone https://github.com/agentoranger/belvedere.git /root/belvedere
 sh /root/belvedere/deploy/provision/provision.sh && rm -rf /root/belvedere
 ```
 
-The script installs the packages, builds the latest release and its web server, Caddy, and starts them. It takes about five minutes on two cores, mostly for the web server, and ends by printing the result of the first update run. Running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
+The script installs the packages, builds the latest release and its web server, Caddy, and starts them. It takes about five minutes on two cores, mostly for the web server, and ends by printing the result of the first update run and the next step. Running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
 
-**3. Sign in** at `https://<the container's name or address>/admin/` with the username `admin` and the password `password`. The browser shows a certificate warning once, because the container uses a self-generated certificate. Then, in order:
+**3. Set the Administrator password.** In the container, run as root:
 
-1. Change the password. No other page is available until it is changed.
-2. On the **Account** page, enable two-factor authentication.
-3. **Sites**: add each site with its time zone. **Settings**: enter the organization name and the public address, and review how long guest details (two years) and logs (90 days) are kept.
-4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority. After the import, select Confirm on the page when it asks, within three minutes: otherwise the previous certificate is restored.
-5. **Agreements**: publish the Agreement that guests accept.
-6. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.
-7. **Backups**: scheduled backups are disabled until a schedule is set, and backups stay on the server until an SSH or SMB destination is configured. A notice on every Administrator page names whichever is missing.
+```sh
+visitor system setup
+```
+
+It prints a setup code, which works once, for 10 minutes. Open `https://<the container's name or address>/admin/setup`, and enter the code and a new password for the account `admin`. The browser shows a certificate warning once, because the container uses a self-generated certificate. If the code has expired, run the command again; on the Proxmox host it is `pct exec <id> -- /usr/local/bin/visitor system setup`. Then, in order:
+
+1. On the **Account** page, enable two-factor authentication.
+2. **Sites**: add each site with its time zone. **Settings**: enter the organization name and the public address, and review how long guest details (two years) and logs (90 days) are kept.
+3. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority. After the import, select Confirm on the page when it asks, within three minutes: otherwise the previous certificate is restored.
+4. **Agreements**: publish the Agreement that guests accept.
+5. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.
+6. **Backups**: scheduled backups are disabled until a schedule is set, and backups stay on the server until an SSH or SMB destination is configured. A notice on every Administrator page names whichever is missing.
 
 The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.md](deploy/README.md) is the operator reference: the files that configure an installation before the first sign-in, the location of every file, and recovery from a failed release, a lost Administrator sign-in and a kiosk rebuild.
 

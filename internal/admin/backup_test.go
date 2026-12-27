@@ -647,9 +647,9 @@ func TestReset(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}})
-	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "All accounts were removed") || f.restarts != 1 ||
-		!strings.Contains(w.Body.String(), "retained for seven days, or until the next reset.") {
-		t.Fatalf("reset: status %d, %d restarts, want 202 with \"All accounts were removed\", how long the previous database is retained, and 1 restart; body %s", w.Code, f.restarts, w.Body)
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "All accounts were removed. The local account admin requires a setup code: run visitor system setup as root on the server.") || f.restarts != 1 ||
+		!strings.Contains(w.Body.String(), "retained for seven days, or until the next reset.") || !strings.Contains(w.Body.String(), `<a class="button" href="/admin/login">Sign in</a>`) {
+		t.Fatalf("reset: status %d, %d restarts, want 202 with how to sign in again, how long the previous database is retained, and 1 restart; body %s", w.Code, f.restarts, w.Body)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"reset"`) {
 		t.Errorf("the log does not record the staged reset with the Administrator's name: %s", f.logs)

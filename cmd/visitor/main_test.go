@@ -86,6 +86,7 @@ func TestCommandLine(t *testing.T) {
 		{"", false, ""}, {"", true, refused},
 		{"version", false, "version"}, {"version", true, "version"},
 		{"system", false, "system"}, {"system", true, "system"}, {"system watch", true, "system"},
+		{"system setup", true, "system"}, {"system setup now", true, refused}, {"setup", true, refused},
 		{"acme", false, "acme"}, {"acme", true, refused},
 		{"serve", false, refused}, {"system now", true, refused}, {"acme now", false, refused}, {"version extra", false, refused},
 		{"watch system", true, refused}, {"system watch again", true, refused},
@@ -241,7 +242,7 @@ func TestRun(t *testing.T) {
 		return 0, ""
 	}
 
-	// A fresh install's one account has the default password.
+	// A fresh install's one account waits for a setup code.
 	var status web.Status
 	var code int
 	for range 100 {
@@ -259,13 +260,37 @@ func TestRun(t *testing.T) {
 	if code != 200 || status.Status != "degraded" || status.Version != "v1.2.3-abc1234" || status.NDA != "" || len(status.Alerts) != 1 || status.Alerts[0] != web.DefaultPassword {
 		t.Errorf("GET /healthz: status %d, body %+v; want 200, the status \"degraded\", the version v1.2.3-abc1234, no NDA digest and the default password alert as the only alert", code, status)
 	}
-	signIn, err := client.PostForm("http://visitor/admin/login", url.Values{"name": {auth.DefaultUser}, "password": {auth.DefaultPassword}})
+	setup, file, err := system.NewSetup(time.Now())
+	if err == nil {
+		err = os.MkdirAll(p.answers, 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(p.answers, system.SetupFile), file, 0o644)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	signIn.Body.Close()
-	if signIn.StatusCode != http.StatusSeeOther || len(signIn.Cookies()) != 1 || signIn.Cookies()[0].Name != "__Host-admin" {
-		t.Errorf("POST /admin/login as the default account: status %d, cookies %v; want 303 and the cookie __Host-admin alone", signIn.StatusCode, signIn.Cookies())
+	const chosen = "a password of its own"
+	for _, step := range []struct {
+		path string
+		form url.Values
+		want int
+	}{
+		{"/admin/login", url.Values{"name": {auth.DefaultUser}, "password": {"password"}}, http.StatusUnauthorized},
+		{"/admin/setup", url.Values{"code": {setup}, "new": {chosen}, "again": {chosen}}, http.StatusSeeOther},
+		{"/admin/login", url.Values{"name": {auth.DefaultUser}, "password": {chosen}}, http.StatusSeeOther},
+	} {
+		answer, err := client.PostForm("http://visitor"+step.path, step.form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		if answer.StatusCode != step.want || step.want == http.StatusSeeOther && (len(answer.Cookies()) != 1 || answer.Cookies()[0].Name != "__Host-admin") {
+			t.Errorf("POST %s with %v: status %d, cookies %v; want %d, and with a 303 the cookie __Host-admin alone", step.path, step.form, answer.StatusCode, answer.Cookies(), step.want)
+		}
+	}
+	if _, body := get("/healthz"); strings.Contains(body, web.DefaultPassword) {
+		t.Errorf("GET /healthz once the password is set: %s, want no alert about it", body)
 	}
 	if code, body := get("/"); code != 200 || !strings.Contains(body, "Enroll this tablet") {
 		t.Errorf("GET / from a device that is not enrolled: status %d, body %s; want 200 and the text \"Enroll this tablet\"", code, body)
@@ -295,7 +320,7 @@ func TestRun(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the service did not shut down within 10 seconds")
 	}
-	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created with the default password`,
+	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created`,
 		`"level":"ERROR","msg":"an alert was raised","alert":"default_password"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log does not contain %s: %s", want, logs)
@@ -303,7 +328,7 @@ func TestRun(t *testing.T) {
 	}
 	// Neither work that found nothing to do nor an unneeded fallback is
 	// logged.
-	for _, unwanted := range []string{"the published NDA texts were added to the chain", "visits closed at midnight", "expected guests removed after their date", "visitor details purged",
+	for _, unwanted := range []string{setup, chosen, "the recovery file was removed", "the published NDA texts were added to the chain", "visits closed at midnight", "expected guests removed after their date", "visitor details purged",
 		"the stored database tuning could not be loaded", "stored time zone could not be loaded", "a stored logo or background was not loaded"} {
 		if strings.Contains(logs.String(), unwanted) {
 			t.Errorf("the log of a fresh install contains %q: %s", unwanted, logs)
@@ -498,7 +523,7 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StageReset(ctx, "admin@example.com"); err != nil {
+	if err := db.StageReset(ctx, "admin@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -579,7 +604,7 @@ func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StageReset(ctx, "admin@example.com"); err != nil {
+	if err := db.StageReset(ctx, "admin@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -736,7 +761,6 @@ func TestRunStopsWhenAPartCannotStart(t *testing.T) {
 		{"audit", taken("audit"), "audit: "},
 		{"backup", taken("backup"), "backup: "},
 		{"system", taken(system.Folder), system.Folder + ": "},
-		{"reset", full(resetFile), "reset the first account: "},
 		{"no socket folder", func(_ *testing.T, p *wiring) { p.socket = filepath.Join(p.data, "missing", "visitor.sock") }, "socket: "},
 		{"socket", full("visitor.sock"), "socket: "},
 	} {
@@ -823,7 +847,7 @@ func TestRunResumesOutagesUnlessReplaced(t *testing.T) {
 	if db, err = store.Open(ctx, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(db.StageReset(ctx, "admin@example.com"), db.Close()); err != nil {
+	if err := errors.Join(db.StageReset(ctx, "admin@example.com", ""), db.Close()); err != nil {
 		t.Fatal(err)
 	}
 	if logs := served(t, p, nil); !strings.Contains(logs, `"msg":"the database was replaced"`) {
@@ -903,7 +927,7 @@ func TestRunReportsFailedReplacements(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com"), db.Close()); err != nil {
+		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com", ""), db.Close()); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte(strings.Repeat("not a database ", 300)), 0o600); err != nil {
@@ -949,7 +973,7 @@ func TestFollowStartsAgainAfterAPanic(t *testing.T) {
 	}
 }
 
-func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
+func TestFirstUserIsCreatedOnceAndThenLeftAlone(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -978,16 +1002,17 @@ func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 		return user
 	}
 
+	// Nobody knows its password, and the alert says that none is set.
 	first := start()
-	if !first.Administrator() || !first.MustChange || !passwords.Check(first.Password, auth.DefaultPassword) {
-		t.Fatalf("the default account after the first startup: %+v; want an Administrator with the default password who must change it", first)
+	if given, err := db.GivenPasswords(ctx); err != nil || !given || !first.Administrator() || first.Disabled ||
+		passwords.Check(first.Password, "") || passwords.Check(first.Password, "password") || strings.Contains(logs.String(), first.Password) {
+		t.Fatalf("the first account after the first startup: %+v, a password given %v, error %v, log %s; want an enabled Administrator whose password is reported as not set, is not a known one and is not in the log", first, given, err, logs)
 	}
-	// The reset below must remove this password and second factor.
 	own, _ := passwords.Hash("a password of its own")
 	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetUserTOTP(ctx, first.ID, []byte("a key"), 1); err != nil {
+	if err := db.SetUserTOTP(ctx, first.ID, []byte("a key"), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	if again := start(); again.Password != own || again.MustChange {
@@ -997,24 +1022,25 @@ func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 		t.Errorf("the log does not contain \"the first account was created\" exactly once: %s", logs)
 	}
 
+	// An operator who still knows the old recovery learns the new one, and
+	// the account stays as it is.
 	if err := os.WriteFile(filepath.Join(dir, resetFile), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	back := start()
-	if back.ID != first.ID || !back.MustChange || back.Disabled || back.TOTPKey != nil || !passwords.Check(back.Password, auth.DefaultPassword) {
-		t.Errorf("the account after a startup with the reset file: %+v; want the same ID, the default password, a required password change, not disabled and no TOTP key", back)
+	if again := start(); again.Password != own || again.MustChange || again.TOTPKey == nil {
+		t.Errorf("the account after a startup with the recovery file: %+v, want it unchanged", again)
 	}
-	if _, err := os.Stat(filepath.Join(dir, resetFile)); !os.IsNotExist(err) {
-		t.Errorf("the reset file was not deleted: os.Stat returned %v", err)
+	if _, err := os.Stat(filepath.Join(dir, resetFile)); !os.IsNotExist(err) || strings.Count(logs.String(), "visitor system setup") != 2 {
+		t.Errorf("the recovery file after a startup: os.Stat returned %v, log %s; want it deleted, with a line that names the command", err, logs)
 	}
-	if !strings.Contains(logs.String(), "reset to its default password") {
-		t.Errorf("the log does not contain \"reset to its default password\": %s", logs)
-	}
-	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
+	// An account that still has the first password of an earlier release
+	// keeps it, with the change that is due.
+	known, _ := passwords.Hash("password")
+	if err := db.SetUserPassword(ctx, first.ID, known, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if again := start(); again.Password != own {
-		t.Error("the account was reset a second time, at a startup without the reset file")
+	if again := start(); again.Password != known || !again.MustChange {
+		t.Errorf("an account with the first password of an earlier release after a startup: %+v, want it unchanged", again)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)

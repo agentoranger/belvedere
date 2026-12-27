@@ -261,8 +261,9 @@ func TestSignInUnderANewSubjectMovesNothingWhenTheRowCannotBeChanged(t *testing.
 	}
 }
 
-// A reset that reports success has signed everyone out.
-func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
+// A setup that reports success has signed everyone out, and one that fails
+// has not used the code up.
+func TestSetUpFirstUserChangesNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
 	ctx := t.Context()
@@ -276,20 +277,26 @@ func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
 	if err := s.SetUserPassword(ctx, first.ID, "hash-own", false, ""); err != nil {
 		t.Fatal(err)
 	}
+	if first, err = s.User(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
 	session, err := s.CreateSession(ctx, through(first), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	faults.Fail("(SELECT id FROM user WHERE source = 'local' AND subject = ?)", 0, errBroken)
-	if err := s.ResetFirstUser(ctx, "admin", "hash-default", t0); !errors.Is(err, errBroken) {
-		t.Errorf("ResetFirstUser while the sessions cannot be ended: error %v, want the error of the failed statement", err)
+	if err := s.SetUpFirstUser(ctx, "admin", "hash-new", "code", standing, t0); !errors.Is(err, errBroken) {
+		t.Errorf("SetUpFirstUser while the sessions cannot be ended: error %v, want the error of the failed statement", err)
 	}
 	still, err := s.UserBySubject(ctx, SourceLocal, "admin")
-	if err != nil || still.Password != "hash-own" || still.MustChange {
-		t.Errorf("the first account after the failed reset: %+v, error %v, want its own password, which it need not change", still, err)
+	if err != nil || still.Password != "hash-own" {
+		t.Errorf("the first account after the failed setup: %+v, error %v, want its own password", still, err)
 	}
 	if _, err := s.Session(ctx, session, t0); err != nil {
-		t.Errorf("the session after the failed reset: error %v, want it kept", err)
+		t.Errorf("the session after the failed setup: error %v, want it kept", err)
+	}
+	if err := s.SetUpFirstUser(ctx, "admin", "hash-new", "code", standing, t0); err != nil {
+		t.Errorf("SetUpFirstUser with the same code after the failure: %v, want it to work", err)
 	}
 }
 
@@ -731,6 +738,22 @@ func TestVerifyKeepsTheHeadWhenTheBrowserLeaves(t *testing.T) {
 	}
 }
 
+// A session that cannot be looked up has not ended: the page must not tell a
+// user whose session is alive to sign in again.
+func TestSessionThatCannotBeLookedUpHasNotEnded(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	id, err := s.CreateLocalUser(ctx, "pat", "Pat Host", RoleHost, "", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults.Fail("SELECT EXISTS (SELECT 1 FROM admin_session", 0, errBroken)
+	if err := s.SetUserPassword(ctx, id, "hash-new", false, "a session"); !errors.Is(err, errBroken) || errors.Is(err, ErrEnded) {
+		t.Errorf("SetUserPassword whose session cannot be looked up: error %v, want that error and not ErrEnded", err)
+	}
+}
+
 // database/sql lets RowsAffected fail. No operation may take that for "no
 // row changed" and report a wrong code or nothing found.
 func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
@@ -759,7 +782,7 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 			return f.SetUserPassword(ctx, pat.ID, "hash", true, "")
 		}},
 		"SetUserTOTP": {"UPDATE user SET totp_key = ?", func(ctx context.Context, f fixture, pat User, code string) error {
-			return f.SetUserTOTP(ctx, pat.ID, []byte("key"), 1)
+			return f.SetUserTOTP(ctx, pat.ID, []byte("key"), 1, "")
 		}},
 		"UseTOTPStep": {"UPDATE user SET totp_step = ? WHERE id = ? AND totp_step < ?", func(ctx context.Context, f fixture, pat User, code string) error {
 			valid, err := f.UseTOTPStep(ctx, pat.ID, 7)

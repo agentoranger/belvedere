@@ -17,7 +17,7 @@ The container settings and the setup commands are on the main page. The containe
 
 The script's steps are described in "Operations" in the design. Its last step is the first update run, which builds and starts the latest release of the repository the clone came from, and then the web server, Caddy; until that is built, Alpine's Caddy serves. The script then prints the result. If the kiosk does not answer after it, the script prints the end of `/var/log/visitor-update.log` and stops: resolve the cause and run the script again. If a part of that run failed and the kiosk answers all the same, as when only the web server could not be built, the script says so and goes on, and the next update run tries again. A second run changes nothing.
 
-Until the initial password is changed, `/healthz` reports that the default password is in use.
+Until the password of the account `admin` is set with a setup code ("Recover Administrator access" below has the same command), nobody can sign in, and `/healthz` reports `default_password`.
 
 ### Seed files
 
@@ -66,7 +66,7 @@ The schedule is read in the container's time zone, shown beside the start time o
 | `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key and the module proxy's address (`goproxy`) if they were provided, the web server configuration once it has been changed on a page (`web/`), and the credentials and settings for certificates from Let's Encrypt, which root writes (`acme/`) |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` (`caddy_opts`) and in the chosen FIPS 140-3 mode (`caddy_fips`, `on` or `off`). Other lines stay. |
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The folder to preserve, besides the service log. |
-| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, what is newer than the installed components and what the last package upgrade replaced (`modules`, `modules.caddy` and `packages`, for the Updates page), the lists of failed builds (`failed` for the service, `failed.caddy` for the web server), the files `pending` and `pending.caddy` while a build is being verified, and the root job's responses to the pages |
+| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, what is newer than the installed components and what the last package upgrade replaced (`modules`, `modules.caddy` and `packages`, for the Updates page), the lists of failed builds (`failed` for the service, `failed.caddy` for the web server), the files `pending` and `pending.caddy` while a build is being verified, the digest of the last setup code (`setup.json`), and the root job's responses to the pages |
 | `/var/lib/visitor-build/` | The home of the build user `visitor-build`. `modules/` holds the packed Go modules of the builds above, from which they are built again without network, and in `fetched/` what a download brought before it failed. The folder of a running build, `work/`, takes up to 2 GB. |
 | `/var/lib/visitor-acme/` | The home of the user `visitor-acme`, only where certificates from Let's Encrypt were turned on: the ACME account, the certificates of tests (`staging/`) and orders (`production/`), and the last run's result |
 | `/var/log/` | `visitor/visitor.log`: the service log in JSON lines, written by the supervisor and not writable by the service. `visitor-update.log`: the output of every update run. Both are rotated daily after 02:00 to a file named for that day, such as `visitor.log-20261225`, which therefore holds mostly the lines of the day before and is compressed a day later. `caddy/caddy.log`: Caddy's own log, which holds no request, not even one that failed or was cut off |
@@ -178,11 +178,12 @@ With `--now`, the run builds both again in the same way, and then also upgrades 
 Local accounts can always sign in, whatever the settings on the Authentication page and whether or not Entra ID or Active Directory respond. If the password or the two-factor authentication of the last local Administrator is lost, run as root in the container:
 
 ```sh
-touch /var/lib/visitor/reset-admin
-rc-service visitor restart
+visitor system setup
 ```
 
-At startup, the service restores the `admin` account to its initial state (enabled, an Administrator, the password `password`, no two-factor authentication), deletes the file, and records the reset in the log. Sign in and change the password at once: until then, `/healthz` reports `default_password`.
+It prints a setup code, which works once, for 10 minutes, and ends every earlier one. Open `https://<the kiosk's address>/admin/setup`, and enter the code and a new password. The account `admin` is then an enabled Administrator without two-factor authentication, and its earlier sessions have ended. Other accounts do not change, and nothing changes until the code is used. The command needs no restart; only the service must be running when the code is entered.
+
+v0.33.0 and earlier, as after a rollback or while automatic updates are disabled, do not have this command. There, `touch /var/lib/visitor/reset-admin && rc-service visitor restart` gives `admin` the password `password`: change it at once.
 
 ## Renew the certificate
 
@@ -306,7 +307,7 @@ Two safeguards prevent most lockouts. The Web Server page accepts a hostname res
 
 The service opens `/var/lib/visitor/visitor.db` at every start. If it cannot open or read the file, the start ends with the line `the service stopped` and the error in `/var/log/visitor/visitor.log`, and the supervisor starts the service again two seconds later. No page is served meanwhile, so Restore on the Backups page cannot be reached.
 
-Replace the database with the newest snapshot, as in "Put a database file in place by hand" below. The snapshots are in `/var/lib/visitor/snapshots/`, one file per weekday; the backup destination holds the same files. Visits after the snapshot are lost. Every other file in `/var/lib/visitor/` stays as it is, so no page needs to be configured again. Without a snapshot, end the procedure after its `mv` command and start the service: it creates an empty database with the initial account, as on a new installation. Keep the moved files in that case: they are the only copy of the visit log.
+Replace the database with the newest snapshot, as in "Put a database file in place by hand" below. The snapshots are in `/var/lib/visitor/snapshots/`, one file per weekday; the backup destination holds the same files. Visits after the snapshot are lost. Every other file in `/var/lib/visitor/` stays as it is, so no page needs to be configured again. Without a snapshot, end the procedure after its `mv` command and start the service: it creates an empty database with the account `admin`, whose password is then set with a setup code, as on a new installation. Keep the moved files in that case: they are the only copy of the visit log.
 
 ### Put a database file in place by hand
 
@@ -330,7 +331,7 @@ The service starts with the file as it is. Unlike Restore on the Backups page, t
 
 The container is disposable. The data it holds that exists nowhere else is in `/var/lib/visitor/`, and the service log in `/var/log/visitor/`, unless a syslog server has it. A backup contains neither the service log nor the settings listed below.
 
-**From a backup.** Set up a new container as above, with the same hostname. Sign in with the new installation's initial account, change its password, and open Backups. Under Restore, select the latest `visitor-<weekday>.db` from the backup destination as the snapshot file and select Restore database. The service restarts with the restored database: the visits up to the snapshot, the sites and settings, and the user accounts with their passwords, two-factor authentication and sites. The tablets remain enrolled, and verification on the Visit Log Integrity page succeeds. Visits after the snapshot are lost. Sign in again with a restored account.
+**From a backup.** Set up a new container as above, with the same hostname. Set the password of the account `admin` with a setup code, as on every new installation, and open Backups. Under Restore, select the latest `visitor-<weekday>.db` from the backup destination as the snapshot file and select Restore database. The service restarts with the restored database: the visits up to the snapshot, the sites and settings, and the user accounts with their passwords, two-factor authentication and sites. The tablets remain enrolled, and verification on the Visit Log Integrity page succeeds. Visits after the snapshot are lost. Sign in again with a restored account.
 
 Restore accepts a file of at most 64 MB. Put a larger snapshot in place by hand: copy it into the new container (on the Proxmox host, `pct push <id> <file> /root/<file>`) and follow "Put a database file in place by hand" above, instead of the sign-in and the upload.
 

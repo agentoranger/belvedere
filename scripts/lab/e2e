@@ -120,7 +120,7 @@ cleanup() {
       fi
     done
     say "  The first account is admin. Its password is printed by"
-    say "  sh scripts/lab/run 'cat /srv/e2e/state/admin-password'  or is still the default if the run ended early"
+    say "  sh scripts/lab/run 'cat /srv/e2e/state/admin-password'  or, if the run ended early, is set with a setup code"
   fi
   if [ -n "$builder" ]; then
     lab_ssh "$builder" 'sh /src/scripts/lab/e2e-builder.sh stop' || true
@@ -257,6 +257,16 @@ provision() {
   in_kiosk 'sh /root/deploy/provision/provision.sh'
 }
 
+# coded: has the operator's guide's command issue a setup code in the story's
+# kiosk. The driver's next sign-in there uses it. It passes through no
+# argument and no log.
+coded() {
+  guide '## Recover Administrator access'
+  in_kiosk 'sh -s' <"$commands" | sed -n 's/^Setup code: //p' |
+    lab_ssh "$builder" "umask 077 && cat >/srv/e2e/state/setup-$kiosk && test -s /srv/e2e/state/setup-$kiosk" ||
+    fail "the guide's command did not print a setup code"
+}
+
 # root_answers: waits for the first result of root's per-minute job; until
 # then nothing processes a staff page's requests.
 root_answers() {
@@ -385,12 +395,14 @@ EOF
   done
   in_kiosk "su -s /bin/sh visitor-build -c 'ls /var/lib/visitor' 2>/dev/null" &&
     fail 'the build user can read the data directory'
-  # Both guests' names, and the three passwords the run signed in with.
+  # Both guests' names, the three passwords the run signed in with, and the
+  # setup code the kiosk had last, if any.
   typed=$(lab_ssh "$builder" "cd /srv/e2e/state && for word in admin-password directory-password reader-password; do printf ' -e %s' \"\$(cat \$word)\"; done")
   case $typed in
   ' -e '?*' -e '?*' -e '?*) ;;
   *) fail "the run's three passwords cannot be read from the builder" ;;
   esac
+  typed=$typed$(lab_ssh "$builder" "cd /srv/e2e/state && { [ ! -e used-$kiosk ] || printf ' -e %s' \"\$(cat used-$kiosk)\"; }")
   # A log that cannot be read must not pass for one that holds nothing.
   held=$(
     in_kiosk "set -e
@@ -403,7 +415,7 @@ EOF
       done
       rm /root/log"
   ) || fail 'the logs cannot be searched for what they must not hold'
-  [ -z "$held" ] || fail "a log file contains a guest's name or email address, or a password: $held"
+  [ -z "$held" ] || fail "a log file contains a guest's name or email address, a password or a setup code: $held"
   in_kiosk 'su -s /bin/sh visitor -c "echo x >>/var/log/visitor/visitor.log || mv /var/log/visitor/visitor.log /var/log/visitor/moved" 2>/dev/null' &&
     fail 'the service user can write to the service log or move it away'
   in_kiosk "su -s /bin/sh visitor -c 'cat /etc/alpine-release' >/dev/null 2>&1" ||
@@ -448,8 +460,10 @@ updated_kiosk() {
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || fail 'the previous release, v0.0.1, was not kept beside the working tree'
   in_kiosk 'su -s /bin/sh visitor -c "cat /var/log/visitor/visitor.log-????????"' | grep -q '"msg":' ||
     fail 'the service cannot read the log that the previous release rotated'
-  # default_password stays until the one account replaces the default.
+  # default_password stays until the first account has a password of its own.
+  # The one that v0.33.0 gave it outlasts the update; since then it has none.
   play health v0.1.0 default_password
+  [ "$previous" = v0.33.0 ] || coded
   play setup
   # Otherwise a scheduled run could build a release before the story asks.
   play updates-off
@@ -828,6 +842,7 @@ story_day() {
   # The repository with a deploy key, as of a private one.
   kiosk_up long
   provision
+  coded
   # So that no run begins during a scene. This is also the first sign-in (the
   # updates story tests its refusals).
   play updates-off
@@ -970,6 +985,7 @@ story_web() {
   step 'provision the kiosk for the web server pages'
   kiosk_up long "$still"
   provision
+  coded
   play updates-off
   root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
 
@@ -1160,6 +1176,7 @@ story_restore() {
 
   step 'the kiosk is restored from the snapshot at the backup target'
   after day saved
+  coded
   play restore /srv/e2e/state/restore.db
   in_kiosk 'test -f /var/lib/visitor/before-restore.db' || fail 'the safety copy before-restore.db does not exist'
   in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || fail "the service log does not contain 'the database was replaced'"
@@ -1195,6 +1212,8 @@ story_restore() {
 
   step 'a reset to a new installation'
   play reset
+  coded
+  play emptied
   in_kiosk 'test -f /var/lib/visitor/before-reset.db' || fail 'the safety copy before-reset.db does not exist'
 
   step "the reset is undone by hand, with the commands of the operator's guide"
@@ -1204,6 +1223,10 @@ story_restore() {
   in_kiosk 'ls /root/replaced-*/visitor.db >/dev/null' || fail 'the procedure did not move the replaced database aside'
   play replaced
   in_kiosk 'rm -r /root/replaced-*'
+
+  step 'a setup code on a kiosk in use recovers the first account'
+  coded
+  play recovered
 
   step 'back on the newer processor, an update check offers both programs built again for it'
   in_kiosk "umount /proc/cpuinfo && rm /root/cpuinfo && sed -i '/cpuinfo/d' /etc/inittab"
@@ -1241,6 +1264,11 @@ EOF
   in_kiosk "apk update --quiet && apk add --quiet git && git clone --quiet $still /root/belvedere &&
     sh /root/belvedere/deploy/provision/provision.sh"
   measure provision_seconds "$(($(date +%s) - started))"
+  # The first account has no password until root issues a setup code. The
+  # provisioning, whose output is in this story's log, leaves that to the
+  # operator.
+  tail -n 1 "$run/bare.log" | grep -q 'visitor system setup$' || fail 'the provisioning does not end with the command for the Administrator password'
+  ! grep -q 'Setup code' "$run/bare.log" || fail 'the provisioning printed a setup code'
   in_kiosk 'pkill -f /root/sampl[e]'
   measure provision_memory "$(most 1)"
   measure provision_disk "$(most 2)"
@@ -1268,6 +1296,10 @@ EOF
   serves 'v2[0-9.]*' || fail "after an upgrade of Alpine's package the web server is not the kiosk's own build"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'action="/admin/login"' ||
     fail 'the bare kiosk does not serve the sign-in page at its IP address'
+  in_kiosk 'test ! -e /var/lib/visitor-update/setup.json' || fail 'a setup code is in force that nobody asked for'
+  [ "$(lab_ssh "$builder" "curl --silent --insecure --max-time 5 --output /dev/null --write-out '%{http_code}' \
+    --data 'name=admin&password=password' https://$kiosk/admin/login")" = 401 ] ||
+    fail 'the bare kiosk does not refuse the password that earlier releases gave the first account'
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
     fail "the bare kiosk's self-signed certificate does not list its IP address"
   root_answers || fail 'the root job wrote no result on the bare kiosk in 90 seconds'

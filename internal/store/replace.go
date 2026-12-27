@@ -128,9 +128,15 @@ func (s *Store) ExpireSafetyCopies(now time.Time) error {
 }
 
 // stage writes the note, last and atomically: a staged file without its
-// note was never accepted.
-func (s *Store) stage(kind visit.EventType, by string) error {
-	return atomicfile.WriteJSON(s.dir, pendingNote, pending{Kind: kind, By: by})
+// note was never accepted. The acting session is asked for here, so that no
+// recovery comes between the two.
+func (s *Store) stage(ctx context.Context, kind visit.EventType, by, session string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := acting(ctx, tx, session); err != nil {
+			return err
+		}
+		return atomicfile.WriteJSON(s.dir, pendingNote, pending{Kind: kind, By: by})
+	})
 }
 
 func (s *Store) notPending() error {
@@ -141,8 +147,9 @@ func (s *Store) notPending() error {
 }
 
 // StageRestore checks an uploaded database and stages it for the next
-// start. A file that fails a check is deleted and the error is a Refused.
-func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string) error {
+// start, in the name and the session of an Administrator. A file that fails
+// a check is deleted and the error is a Refused.
+func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by, session string) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
 	if err := s.notPending(); err != nil {
@@ -165,12 +172,12 @@ func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string) e
 	if err := s.dir.Rename(uploadFile, pendingFile); err != nil {
 		return err
 	}
-	return s.stage(visit.Restore, by)
+	return s.stage(ctx, visit.Restore, by, session)
 }
 
 // StageReset stages an empty database for the next start: no visits, NDA
 // texts, kiosks or accounts but the first. Sites and settings carry over.
-func (s *Store) StageReset(ctx context.Context, by string) error {
+func (s *Store) StageReset(ctx context.Context, by, session string) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
 	if err := s.notPending(); err != nil {
@@ -186,7 +193,7 @@ func (s *Store) StageReset(ctx context.Context, by string) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("make the empty database: %w", err), removeDatabase(s.dir, pendingFile))
 	}
-	return s.stage(visit.Reset, by)
+	return s.stage(ctx, visit.Reset, by, session)
 }
 
 // check runs every test a restore requires on an uploaded file, opened
@@ -507,11 +514,16 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 	}
 	result := &Replacement{Kind: staged.Kind, By: staged.By}
 
-	// A restore changes the record, not which tablets are enrolled.
+	// A restore changes the record, not which tablets are enrolled. Neither
+	// kind forgets that a setup code was used, even one used after a reset
+	// had copied the settings.
 	var tablets []tablet
+	var used string
 	old, err := openFile(ctx, path, false)
 	if err == nil {
-		result.Replaced, err = old.Head(ctx)
+		if result.Replaced, err = old.Head(ctx); err == nil {
+			used, err = old.Kept(ctx, setupUsed)
+		}
 		if err == nil && staged.Kind == visit.Restore {
 			tablets, err = old.tablets(ctx)
 		}
@@ -564,6 +576,9 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 		err = fresh.revokeTablets(ctx, now)
 	} else {
 		err = fresh.keepTablets(ctx, tablets)
+	}
+	if err == nil && used != "" {
+		err = fresh.Keep(ctx, setupUsed, used)
 	}
 	if err == nil {
 		result.Head, err = fresh.markReplaced(ctx, staged.Kind, result.Replaced.Hash, now)

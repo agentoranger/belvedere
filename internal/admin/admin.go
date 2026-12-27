@@ -50,12 +50,13 @@ type Store interface {
 	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, moved store.Moved, err error)
 	SetUserRole(ctx context.Context, id int64, role string) error
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
-	SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error
-	SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error
+	SetUserPassword(ctx context.Context, id int64, password string, given bool, session string) error
+	SetUserTOTP(ctx context.Context, id int64, key []byte, step int64, session string) error
 	UseTOTPStep(ctx context.Context, id, step int64) (bool, error)
 	SetUserSites(ctx context.Context, id int64, sites []string) error
 	SetUserMail(ctx context.Context, id int64, mail string) error
 	GivenPasswords(ctx context.Context) (bool, error)
+	SetUpFirstUser(ctx context.Context, subject, password, digest string, stands func() bool, now time.Time) error
 	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined, unlinked int, err error)
 	SetSitePeople(ctx context.Context, site string, people []store.Person) error
 	FindPeople(ctx context.Context, site, find string, most int) ([]store.Person, error)
@@ -82,8 +83,8 @@ type Store interface {
 	Head(ctx context.Context) (store.Head, error)
 	Verify(ctx context.Context, recorded *store.Head) (store.Report, error)
 
-	StageRestore(ctx context.Context, upload io.Reader, by string) error
-	StageReset(ctx context.Context, by string) error
+	StageRestore(ctx context.Context, upload io.Reader, by, session string) error
+	StageReset(ctx context.Context, by, session string) error
 
 	Database(ctx context.Context) (store.Facts, error)
 	Tuning() (open, next store.Tuning)
@@ -269,6 +270,8 @@ func (h *Handler) routes() []route {
 	return []route{
 		{pattern: "GET /admin/login", open: h.loginPage},
 		{pattern: "POST /admin/login", open: h.signIn},
+		{pattern: "GET /admin/setup", open: h.setupPage},
+		{pattern: "POST /admin/setup", open: h.setUp},
 		{pattern: "GET /admin/login/oidc", open: h.login},
 		{pattern: "GET /admin/callback", open: h.callback},
 		{pattern: "POST /admin/logout", open: h.logout},
@@ -401,8 +404,7 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 		}
 		switch {
 		case errors.Is(err, store.ErrNotFound) && r.Method == http.MethodPost:
-			h.respond(w, r, store.User{}, http.StatusUnauthorized, loginPage{Microsoft: h.microsoft()},
-				"Failed to complete the action: the session has ended. Sign in and try again.")
+			h.ended(w, r)
 		case errors.Is(err, store.ErrNotFound):
 			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 		case err != nil:
@@ -427,6 +429,12 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 			run(w, r, user)
 		}
 	}
+}
+
+// ended answers an action whose session has ended.
+func (h *Handler) ended(w http.ResponseWriter, r *http.Request) {
+	h.respond(w, r, store.User{}, http.StatusUnauthorized, loginPage{Microsoft: h.microsoft()},
+		"Failed to complete the action: the session has ended. Sign in and try again.")
 }
 
 // refreshes reports whether a page's script asks for a page: the same one
@@ -504,7 +512,7 @@ var alertWords = map[string]string{
 	web.UpdateFailed:              "The last update failed. See the Updates page.",
 	web.CertificateExpiring:       "The TLS certificate expires soon. Replace it on the TLS Certificate page.",
 	web.BackupFailed:              "The last backup failed. See the Backups page.",
-	web.DefaultPassword:           "An Administrator account has a temporary password, which must be changed at the next sign-in. See the Users page.",
+	web.DefaultPassword:           "The password of an Administrator account is temporary or not set. See the Users page.",
 	web.M365CertificateExpiring:   "The Microsoft 365 certificate expires within 30 days. Replace it on the Microsoft 365 page.",
 	web.MailFailed:                "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
 	web.MailRefused:               "Emails to one or more addresses were refused. See the Notifications page.",
@@ -670,6 +678,10 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 // layout with the user the request holds. Only a route with nobody signed
 // in passes no user, since the sign-in layout would look like a sign-out.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, user store.User, err error) {
+	if errors.Is(err, store.ErrEnded) {
+		h.ended(w, r)
+		return
+	}
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	h.say(w, r, user, http.StatusInternalServerError, "Error",
 		message{Text: "The request could not be completed. An Administrator can find the details in the service log.", Link: "/admin/", LinkText: "Back to Dashboard"})

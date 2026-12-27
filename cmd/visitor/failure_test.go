@@ -56,9 +56,9 @@ func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 	}
 }
 
-// A startup that cannot read the users or reset the first account stops
-// with the error and changes nothing; the reset file stays for next time.
-func TestFirstUserStopsWhenItCannotReadOrReset(t *testing.T) {
+// A startup that cannot read the users stops with the error and changes
+// nothing.
+func TestFirstUserStopsWhenItCannotReadTheUsers(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -68,8 +68,7 @@ func TestFirstUserStopsWhenItCannotReadOrReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	logs := &safeBuilder{}
-	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	logger := slog.New(slog.DiscardHandler)
 	passwords := auth.Passwords{Rounds: 1000}
 	broken := errors.New("disk I/O error")
 	written := faults.Count("WHERE NOT EXISTS (SELECT 1 FROM user)")
@@ -83,20 +82,6 @@ func TestFirstUserStopsWhenItCannotReadOrReset(t *testing.T) {
 	}
 	if err := firstUser(ctx, logger, root, db, passwords); err != nil || written() != 1 {
 		t.Errorf("firstUser with the first account in place: error %v, %d writes of the first account; want no error and still one write", err, written())
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, resetFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	faults.Fail("ON CONFLICT (source, subject) DO UPDATE SET role = 'administrator'", 0, broken)
-	if err := firstUser(ctx, logger, root, db, passwords); !errors.Is(err, broken) || !strings.HasPrefix(err.Error(), "reset the first account: ") {
-		t.Errorf("firstUser while the first account cannot be reset: error %v, want the error of the failed statement, as a failed reset", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, resetFile)); err != nil {
-		t.Errorf("the reset file after a reset that failed: os.Stat returned %v, want the file kept", err)
-	}
-	if strings.Contains(logs.String(), "reset to its default password") {
-		t.Errorf("the log of the failed reset says that the account was reset: %s", logs)
 	}
 }
 
@@ -116,7 +101,7 @@ func TestRunWithFailingDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com"), db.Close()); err != nil {
+		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com", ""), db.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}

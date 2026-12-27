@@ -107,11 +107,16 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if why != "" {
-		web.Note(ctx, slog.String("refused", why))
-		h.reply(w, r, store.User{}, http.StatusUnauthorized, page, "Incorrect username, password, or verification code.")
+		h.wrong(w, r, why, page)
 		return
 	}
 	h.begin(w, r, user)
+}
+
+// wrong answers a password sign-in that failed. Only the log says why.
+func (h *Handler) wrong(w http.ResponseWriter, r *http.Request, why string, page loginPage) {
+	web.Note(r.Context(), slog.String("refused", why))
+	h.reply(w, r, store.User{}, http.StatusUnauthorized, page, "Incorrect username, password, or verification code.")
 }
 
 // directory checks a name and a password against Active Directory and
@@ -164,6 +169,10 @@ func (h *Handler) secondFactor(r *http.Request, user store.User) (bool, error) {
 // begin creates the session for a successful sign-in through user.Via.
 func (h *Handler) begin(w http.ResponseWriter, r *http.Request, user store.User) {
 	session, err := h.store.CreateSession(r.Context(), user, h.now())
+	if errors.Is(err, store.ErrNotFound) {
+		h.wrong(w, r, "the password was changed during the sign-in", loginPage{Name: user.Subject, Microsoft: h.microsoft()})
+		return
+	}
 	if err != nil {
 		h.fail(w, r, store.User{}, err)
 		return

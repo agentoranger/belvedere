@@ -26,12 +26,8 @@ const (
 	MaxPassword = 128
 )
 
-// DefaultUser and DefaultPassword are the credentials of the first account
-// on a fresh install. The first sign-in with them must set a new password.
-const (
-	DefaultUser     = "admin"
-	DefaultPassword = "password"
-)
+// DefaultUser is the sign-in name of the first account.
+const DefaultUser = "admin"
 
 // fullRounds is the PBKDF2-HMAC-SHA256 iteration count for a new hash, the
 // count that OWASP recommends.
