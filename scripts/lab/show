@@ -72,13 +72,15 @@ in_kiosk 'sh /root/deploy/provision/provision.sh' >&2
 in_kiosk 'rm -rf /root/visitor-seed'
 
 # Ask as the person's browser will: from here, by host name, trusting the
-# lab CA.
+# lab CA, or this computer's own roots once a public CA's certificate was
+# installed on the TLS Certificate page.
 lab_ssh "$builder" 'cat /srv/show/pki/ca.pem' >"$LAB_STATE/show-ca.pem"
 tries=0
 answer=
 while [ "$tries" -lt 30 ]; do
   # The lab CA has no revocation list, which Git's curl on Windows checks.
-  if answer=$(curl --silent --max-time 10 --ssl-no-revoke --cacert "$LAB_STATE/show-ca.pem" "https://$name/healthz"); then
+  if answer=$(curl --silent --max-time 10 --ssl-no-revoke --cacert "$LAB_STATE/show-ca.pem" "https://$name/healthz") ||
+    answer=$(curl --silent --max-time 10 --ssl-no-revoke "https://$name/healthz"); then
     case $answer in
     *"\"version\":\"$tag-"*) break ;;
     esac
