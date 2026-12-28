@@ -3,12 +3,35 @@ package web
 import (
 	"encoding/json"
 	"io/fs"
+	"iter"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// templates yields each template that matches the pattern, with its text. A
+// pattern that matches fewer than 20 no longer finds the pages, and a test
+// over them would check nothing.
+func templates(t *testing.T, pattern string) iter.Seq2[string, []byte] {
+	t.Helper()
+	pages, err := fs.Glob(files, pattern)
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match %s: %v, error %v, want at least 20", pattern, pages, err)
+	}
+	return func(yield func(string, []byte) bool) {
+		for _, page := range pages {
+			text, err := files.ReadFile(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !yield(page, text) {
+				return
+			}
+		}
+	}
+}
 
 // Every icon in the library's manifest can be written into a page, and no
 // icon contains anything the content security policy would block.
@@ -51,16 +74,8 @@ func TestEveryManifestIconIsValid(t *testing.T) {
 // Every icon a template names exists, or its page would fail when opened.
 func TestTemplateIconsExist(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/*.html")
-	if err != nil || len(pages) == 0 {
-		t.Fatalf("files that match templates/*.html: %v, error %v, want at least one", pages, err)
-	}
 	named := regexp.MustCompile(`\{\{icon "([^"]+)"\}\}`)
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/*.html") {
 		for _, found := range named.FindAllStringSubmatch(string(text), -1) {
 			if _, err := Icon(found[1]); err != nil {
 				t.Errorf("%s names an icon that the library does not have: %v", page, err)
@@ -100,15 +115,7 @@ func TestTabletInputsSetTheirKeyboardAndKeepNothing(t *testing.T) {
 // Only the layout shows the result of an action, for every staff page.
 func TestOnlyLayoutShowsActionResult(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) == 0 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least one", pages, err)
-	}
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		layout := page == "templates/admin_layout.html"
 		for _, notice := range []string{`<p class="problem" role="alert">{{.Problem}}</p>`, `<p class="ok" role="status">{{.Done}}</p>`} {
 			if strings.Contains(string(text), notice) != layout {
@@ -205,17 +212,9 @@ func TestStylesheetsHaveNoVendorPrefixes(t *testing.T) {
 // password field says current-password or new-password (never filled in).
 func TestPasswordFieldsSayWhichPasswordTheyTake(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/*.html")
-	if err != nil || len(pages) == 0 {
-		t.Fatalf("files that match templates/*.html: %v, error %v, want at least one", pages, err)
-	}
 	field := regexp.MustCompile(`<input type="password"[^>]*>`)
 	found := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/*.html") {
 		for _, input := range field.FindAllString(string(text), -1) {
 			found++
 			if !strings.Contains(input, `autocomplete="current-password"`) && !strings.Contains(input, `autocomplete="new-password"`) {
@@ -232,20 +231,12 @@ func TestPasswordFieldsSayWhichPasswordTheyTake(t *testing.T) {
 // it is for. The pages named here configure nothing.
 func TestConfigurationPagesOpenWithOneLine(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	without := []string{"layout", "login", "message", "home", "visits", "record", "account"}
 	opening := regexp.MustCompile(`^\{\{define "content"\}\}\n<p class="lead">([^<\n]+)</p>\n`)
-	for _, page := range pages {
+	for page, text := range templates(t, "templates/admin_*.html") {
 		name := strings.TrimSuffix(strings.TrimPrefix(page, "templates/admin_"), ".html")
 		if slices.Contains(without, name) {
 			continue
-		}
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
 		}
 		lead := opening.FindSubmatch(text)
 		if lead == nil {
@@ -262,18 +253,10 @@ func TestConfigurationPagesOpenWithOneLine(t *testing.T) {
 // optional field says (optional), never a required one.
 func TestLabelsCarryNoLimit(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	label := regexp.MustCompile(`<label[^>]*>([^<]*)`)
 	limit := regexp.MustCompile(`(?i)minimum|maximum|at least|at most|if required|[0-9]\s*(-|to)\s*[0-9]|%`)
 	found := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		for _, match := range label.FindAllSubmatch(text, -1) {
 			found++
 			if name := strings.TrimSpace(string(match[1])); limit.MatchString(name) {
@@ -290,15 +273,7 @@ func TestLabelsCarryNoLimit(t *testing.T) {
 // container.
 func TestPagesCallTheServerTheServer(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/*.html: %v, error %v, want at least 20", pages, err)
-	}
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/*.html") {
 		if strings.Contains(strings.ToLower(string(text)), "container") {
 			t.Errorf("%s says \"container\", want \"server\", the one name the pages have for the computer", page)
 		}
@@ -310,16 +285,8 @@ func TestPagesCallTheServerTheServer(t *testing.T) {
 // the field has focus.
 func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/*.html: %v, error %v, want at least 20", pages, err)
-	}
 	conditional := regexp.MustCompile(`\{\{(if|with)[^}]*\}\}\s*placeholder="[^"]*"|placeholder="[^"]*\{\{[^"]*"`)
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/*.html") {
 		for _, found := range conditional.FindAllString(string(text), -1) {
 			t.Errorf("%s: the placeholder in %s depends on the page's data, want a fixed example and a note under the field instead", page, found)
 		}
@@ -330,17 +297,9 @@ func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
 // a paragraph per button.
 func TestButtonsAreExplainedInATableAndNotInParagraphs(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	button := regexp.MustCompile(`<span>([^<{]+)</span></(?:button|a)>`)
 	buttons := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		var explained []string
 		for _, match := range button.FindAllSubmatch(text, -1) {
 			buttons++
@@ -363,15 +322,7 @@ func TestButtonsAreExplainedInATableAndNotInParagraphs(t *testing.T) {
 // Add site. A card says only what it lacks, naming the link the same way.
 func TestCardsDoNotRepeatTheNoticeAboutMissingSites(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		for _, repeated := range []string{"No sites configured", ">Add a site</a>"} {
 			if strings.Contains(string(text), repeated) {
 				t.Errorf("%s contains %q, which the layout's notice already says, with the link Add site", page, repeated)
@@ -385,18 +336,10 @@ func TestCardsDoNotRepeatTheNoticeAboutMissingSites(t *testing.T) {
 // dialog's two.
 func TestButtonsOfACardHaveAnIcon(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	bare := regexp.MustCompile(`<button[^>]*>[^{<\s][^<]*</button>`)
-	for _, page := range pages {
+	for page, text := range templates(t, "templates/admin_*.html") {
 		if page == "templates/admin_layout.html" {
 			continue
-		}
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
 		}
 		for _, button := range bare.FindAllString(string(text), -1) {
 			if !strings.Contains(button, "aria-label=") && !strings.Contains(button, `name="mode"`) {
@@ -410,17 +353,9 @@ func TestButtonsOfACardHaveAnIcon(t *testing.T) {
 // filled in by the browser.
 func TestPortFieldsHaveTheSameAttributes(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	field := regexp.MustCompile(`<input name="[a-z_]*port"[^>]*>`)
 	found := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		for _, input := range field.FindAllString(string(text), -1) {
 			found++
 			for _, want := range []string{`inputmode="numeric"`, `maxlength="5"`, `autocomplete="off"`} {
@@ -440,18 +375,10 @@ func TestPortFieldsHaveTheSameAttributes(t *testing.T) {
 // No classless paragraph holds a button.
 func TestRowsOfButtonsAreBuiltOneWay(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	bar := regexp.MustCompile(`class="save [^"]*"|class="[^"]* save"`)
 	bare := regexp.MustCompile(`<p>\s*(<button|<a class="button")[^>]*>`)
 	fields := regexp.MustCompile(`(?s)<(form|div)[^>]* class="filters">.*?</(form|div)>`)
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		for _, found := range bar.FindAllString(string(text), -1) {
 			t.Errorf("%s: the Save bar has %s, want class=\"save\" alone, which is laid out as a row of buttons", page, found)
 		}
@@ -552,17 +479,9 @@ func TestStaffFieldsHaveAnEdge(t *testing.T) {
 // closes. A disclosure inside a card is not a card and has no heading.
 func TestACardThatOpensHasAHeading(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	summary := regexp.MustCompile(`<details class="card[^"]*">\s*(<summary>[^\n]*)`)
 	found := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		for _, match := range summary.FindAllStringSubmatch(string(text), -1) {
 			found++
 			if line := match[1]; !strings.HasPrefix(line, "<summary><h2>") {
@@ -579,17 +498,9 @@ func TestACardThatOpensHasAHeading(t *testing.T) {
 // question to a screen reader.
 func TestRadioButtonsAreInAFieldset(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	part := regexp.MustCompile(`<fieldset|</fieldset>|<input type="radio" name="([a-z_]+)"`)
 	found := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		open := 0
 		for _, match := range part.FindAllSubmatch(text, -1) {
 			switch {
@@ -625,15 +536,7 @@ func TestStaffLayoutStartsWithASkipLink(t *testing.T) {
 // An empty list says so in a note in its card, never a spanning table row.
 func TestAnEmptyListIsANoteAndNotATableRow(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		if strings.Contains(string(text), "colspan") {
 			t.Errorf("%s has a table cell with colspan, want a <p class=\"note\"> in place of an empty table", page)
 		}
@@ -644,17 +547,9 @@ func TestAnEmptyListIsANoteAndNotATableRow(t *testing.T) {
 // screen reader reads them together.
 func TestAHintIsNamedByItsField(t *testing.T) {
 	t.Parallel()
-	pages, err := fs.Glob(files, "templates/admin_*.html")
-	if err != nil || len(pages) < 20 {
-		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
-	}
 	note := regexp.MustCompile(`^\s*(?:\{\{if [^}]*\}\})?<p class="note"([^>]*)>([^<]*)`)
 	found := 0
-	for _, page := range pages {
-		text, err := files.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for page, text := range templates(t, "templates/admin_*.html") {
 		parts := strings.Split(string(text), "</label>")
 		for i, part := range parts[1:] {
 			match := note.FindStringSubmatch(part)
