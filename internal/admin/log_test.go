@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"io/fs"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,6 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/logfile"
-	frontend "github.com/agentoranger/belvedere/web"
 )
 
 // logLine is a line as the service's logger writes it. more holds further
@@ -291,20 +289,6 @@ func TestServiceLogLeavesOutPageRefreshes(t *testing.T) {
 		saved := f.request("GET", html.UnescapeString(link[1]), session, nil).Body.String()
 		if listed := len(messages(page)); listed != want || strings.Count(saved, "\n") != want {
 			t.Errorf("with the level %q, the page lists %d lines and its download has %d, want %d", level, listed, strings.Count(saved, "\n"), want)
-		}
-	}
-}
-
-// The pages marked as live are those whose template has a live element.
-func TestLivePagesAreThoseWithALiveElement(t *testing.T) {
-	t.Parallel()
-	for _, p := range pages {
-		text, err := fs.ReadFile(frontend.Templates, "admin_"+p.name+".html")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if has := strings.Contains(string(text), "data-live"); has != p.live {
-			t.Errorf("admin_%s.html has a live element: %v, and the page is marked as live: %v", p.name, has, p.live)
 		}
 	}
 }

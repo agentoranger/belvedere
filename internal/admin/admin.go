@@ -236,6 +236,7 @@ func New(o Options) (*Handler, error) {
 		if err != nil {
 			return nil, fmt.Errorf("admin templates: %w", err)
 		}
+		p.live = strings.Contains(parsed.Lookup("content").Tree.Root.String(), "data-live")
 		h.templates[p.name], h.info[p.name] = parsed, p
 	}
 	return h, nil
