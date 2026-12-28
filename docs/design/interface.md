@@ -70,13 +70,13 @@ Six more settings concern this container, not the record, so they are not stored
 | Setting | Page | Meaning |
 | --- | --- | --- |
 | Web server | Web Server | Values from fixed lists, those the installed Caddy lacks disabled, and those the selected post-quantum mode refuses disabled while it is selected. Defaults: TLS 1.3 only; post-quantum key exchange preferred (X25519 with ML-KEM-768, X25519, NIST P-256, NIST P-384); FIPS 140-3 mode off; HTTP/3 off; port 80 redirects to HTTPS; Caddy's own timeouts; Zstandard and gzip; every name answered. FIPS mode needs a Caddy built with a Go Cryptographic Module that has a FIPS 140-3 certificate; platform coverage stays the operator's attestation. |
-| Certificate | TLS Certificate | The served certificate, key and chain; or Let's Encrypt: hostname, contact, key type (ECDSA P-256, or RSA 3,072), accepted subscriber agreement, renewal on or paused. |
+| Certificate | TLS Certificate | The served certificate, key and chain; or Let's Encrypt: hostname, contact, key type (ECDSA P-256, or RSA 3,072), validation method, accepted subscriber agreement, renewal on or paused; for DNS-01 the DNS provider and a value for each of its variables, which no page shows again. |
 | Update schedule | Updates | Automatic or not, days, after which hour, maximum random delay (none, 15 or 30 minutes, 1 or 2 hours). Default: every day after 02:00, up to 30 minutes. |
 | Log retention period | Settings | Days the service log and the update run's log are kept: 90 on a new installation, two years on one first set up with a release that had no such setting. |
 | Database tuning | Database | A file next to the database, read when it is opened. |
 | Logo and background | Appearance | Files in `media/` of the data directory, not in a backup. |
 
-For the first four, the service writes a request into `system/` of the data directory and the root job applies it within seconds (or after an update run in progress), or rejects it with a reason (`web-server.md`). The backup settings, the sign-in sources, the Microsoft 365 registration, the email settings and the auditing settings are each a separate file in the data directory, because they hold secrets or name what this container connects to; no snapshot contains them (`web-server.md`).
+For the first four, the service writes a request into `system/` of the data directory and the root job applies it within seconds (or after an update run in progress), or rejects it with a reason (`web-server.md`). The backup settings, the sign-in sources, the Microsoft 365 registration, the email settings, the auditing settings and the DNS provider's credentials for Let's Encrypt are each a separate file in the data directory, because they hold secrets or name what this container connects to; no snapshot contains them (`web-server.md`).
 
 Only root writes the web server configuration, the certificate and its key, the update run schedule, and the repository the kiosk follows (with a deploy key if it is private). No page touches the repository or its key.
 
@@ -106,6 +106,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Logo | 1 MB; a PNG, an SVG or a GIF |
 | Background | A PNG or JPEG of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
 | Names the web server answers to | 16, each a host name or an IPv4 address |
+| A value of a DNS provider's variable | One line of 1 to 4,096 bytes, no control character, no space at either end; 16 KB for one provider's values together |
 | Visit id | A well-formed version 4 UUID |
 | Name, company, host | 1 to 100 characters (company may be empty) |
 | Email | Up to 254 characters, optional, syntax checked |

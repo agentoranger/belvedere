@@ -63,9 +63,9 @@ The schedule is read in the container's time zone, shown beside the start time o
 | `/usr/local/lib/visitor/current`, `/usr/local/lib/caddy/current` | Links to the running release and to the running web server. Only the update run changes them. |
 | `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into the release's `current`, created once during provisioning |
 | `/usr/local/bin/caddy`, `/etc/init.d/caddy` | Links into the web server's `current`, created with its first build. Until then Alpine's Caddy runs, `/usr/sbin/caddy`; its package is removed once two builds are there. |
-| `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key and the module proxy's address (`goproxy`) if they were provided, the web server configuration once it has been changed on a page (`web/`), and the credentials and settings for certificates from Let's Encrypt, which root writes (`acme/`) |
+| `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key and the module proxy's address (`goproxy`) if they were provided, the web server configuration once it has been changed on a page (`web/`), and for certificates from Let's Encrypt the settings that root writes and the DNS provider's credentials that the root job writes from the page's (`acme/`) |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` (`caddy_opts`) and in the chosen FIPS 140-3 mode (`caddy_fips`, `on` or `off`). Other lines stay. |
-| `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The folder to preserve, besides the service log. |
+| `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job and the credentials of the DNS provider for certificates from Let's Encrypt (`system/`), and the uploaded logo and background (`media/`). The folder to preserve, besides the service log. |
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, what is newer than the installed components and what the last package upgrade replaced (`modules`, `modules.caddy` and `packages`, for the Updates page), the lists of failed builds (`failed` for the service, `failed.caddy` for the web server), the files `pending` and `pending.caddy` while a build is being verified, the digest of the last setup code (`setup.json`), and the root job's responses to the pages |
 | `/var/lib/visitor-build/` | The home of the build user `visitor-build`. `modules/` holds the packed Go modules of the builds above, from which they are built again without network, and in `fetched/` what a download brought before it failed. The folder of a running build, `work/`, takes up to 2 GB. |
 | `/var/lib/visitor-acme/` | The home of the user `visitor-acme`, only where certificates from Let's Encrypt were turned on: the ACME account, the certificates of tests (`staging/`) and orders (`production/`), and the last run's result |
@@ -182,22 +182,24 @@ A kiosk whose hostname is in a public DNS domain can get its certificate from Le
 
 | Method | How the CA checks the name | Needs |
 | --- | --- | --- |
-| DNS (DNS-01), the default | A TXT record that the kiosk writes for each order, through a DNS provider | The provider's credentials, written by root. The kiosk makes outbound connections only. |
+| DNS (DNS-01), the default | A TXT record that the kiosk writes for each order, through a DNS provider | The provider's credentials, entered on the page. The kiosk makes outbound connections only. |
 | HTTP (HTTP-01) | A response the CA requests from the kiosk at port 80 | The hostname's address record pointing at the kiosk, and port 80 open on the Web Server page and reachable from the internet. |
 | Persistent DNS record (DNS-PERSIST-01), preview | One TXT record, published once, that names the kiosk's account with the CA | Nothing in the container. A draft standard: Let's Encrypt offers it in its staging environment only, so an order fails until it is offered in production. |
 
 TLS-ALPN-01 is not offered: Caddy holds port 443.
 
-**In the container**, as root, the files in `/etc/visitor/acme/`. Each is optional, and each method reads only its own:
+Let's Encrypt is set up on the TLS Certificate page alone, the DNS provider's credentials included: an Administrator needs no terminal.
+
+**The DNS provider's credentials** are entered by an Administrator, in a field for each variable that lego lists for the provider (`lego dnshelp --code <provider>`). The service keeps them in `/var/lib/visitor/system/acme-credentials.json`, readable by the service user alone. Within a minute the root job checks them against lego's list and writes them to `/etc/visitor/acme/<provider>.env`, readable by root and the group `visitor-acme` (mode 0640), from which lego gets them in its environment. No value appears again: not on a page, in a download, in the logs, in the request to the root job or in the job file the ACME user reads. The root job owns every `.env` file in `/etc/visitor/acme/`: it removes one that the choices on the page do not use, so a file written there by hand does not last. Two kinds of credentials cannot be entered: a variable that names a file (its name ends in `_FILE` or `_PATH`), and the provider `exec`, which runs a program.
+
+**In the container**, as root, two files in `/etc/visitor/acme/`, both optional and needed only for a CA other than Let's Encrypt or for other resolvers:
 
 | File | What it holds |
 | --- | --- |
-| `<provider>.env` | DNS-01: the credentials of the DNS provider chosen on the page, as lego names them, one `NAME=value` per line. The file is named after the provider's code, such as `cloudflare.env` or `dnsupdate.env`. |
-| `*.key` | A key file that a provider's variable names by its path, such as a TSIG key. |
 | `eab.key` | An external account binding, for a CA that demands one: `KID=` its key identifier and `HMAC=` its MAC key. Let's Encrypt does not. |
 | `acme.conf` | Settings for a CA other than Let's Encrypt, and the resolvers (below). |
 
-Write the secrets readable by root only (`chmod 600`). Within a minute the root job makes each `.env` and `.key` file readable by the group `visitor-acme` as well (mode 0640), and refuses a file that every user can read, or a link. A `.env` file may not set `PATH`, `HOME`, `LD_*` or `LEGO_*`. The page names a file that is missing or cannot be used and, for a provider, the variables it needs, as `lego dnshelp --code <provider>` lists them. No value of these files ever appears on the page, in the logs, or in the job file the ACME user reads: lego gets them in its environment.
+Write `eab.key` readable by root only (`chmod 600`). Within a minute the root job makes it readable by the group `visitor-acme` as well (mode 0640), and refuses a file that every user can read, or a link. The page names a file that cannot be used. No value of it ever appears on the page, in the logs, or in the job file the ACME user reads.
 
 | Setting in `acme.conf` | Meaning |
 | --- | --- |
@@ -206,7 +208,7 @@ Write the secrets readable by root only (`chmod 600`). Within a minute the root 
 
 ### DNS-01 through RFC 2136
 
-The page lists every DNS provider that lego supports, each with its own variables (see lego's documentation of the provider). Only `dnsupdate`, lego's RFC 2136 provider, is tested in the lab. It works with any name server that accepts updates signed with a TSIG key (BIND, Knot, PowerDNS, and providers that offer RFC 2136), and its key can be limited to TXT records in one small zone:
+The page lists every DNS provider that lego supports except `exec`, each with its own variables (see lego's documentation of the provider). Only `dnsupdate`, lego's RFC 2136 provider, is tested in the lab. It works with any name server that accepts updates signed with a TSIG key (BIND, Knot, PowerDNS, and providers that offer RFC 2136), and its key can be limited to TXT records in one small zone:
 
 1. Create a zone used only for validation, such as `acme.example.net`. Windows DNS signs updates only with GSS-TSIG, which this setup does not use: delegate the zone to one of the others.
 2. Create a TSIG key for the kiosk (`tsig-keygen -a hmac-sha256 kiosk-acme > tsig.key` with BIND's tools) and allow it to write TXT records in that zone and nothing else. In BIND:
@@ -221,19 +223,16 @@ The page lists every DNS provider that lego supports, each with its own variable
 
    Never give the kiosk a key that can write the organization's own zone.
 3. In the hostname's own zone, point the challenge name into the validation zone: `_acme-challenge.kiosk.example.net. CNAME kiosk.example.net.acme.example.net.` lego follows the CNAME and writes the record there.
-4. In the container:
+4. On the TLS Certificate page, with the provider `dnsupdate` saved, enter these four values (the last three are under Additional configuration, and are the three parts of `tsig.key`):
 
-   ```sh
-   mkdir -p /etc/visitor/acme
-   install -m 600 tsig.key /etc/visitor/acme/tsig.key
-   cat > /etc/visitor/acme/dnsupdate.env <<'EOF'
-   DNSUPDATE_NAMESERVER=ns1.example.net:53
-   DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key
-   EOF
-   chmod 600 /etc/visitor/acme/dnsupdate.env
-   ```
+   | Variable | Value |
+   | --- | --- |
+   | `DNSUPDATE_NAMESERVER` | The validation zone's primary name server, which takes the updates, such as `ns1.example.net:53` |
+   | `DNSUPDATE_TSIG_KEY` | The key's name: `kiosk-acme` |
+   | `DNSUPDATE_TSIG_ALGORITHM` | The key's `algorithm`: `hmac-sha256` |
+   | `DNSUPDATE_TSIG_SECRET` | The key's `secret`, without the quotation marks |
 
-   `DNSUPDATE_NAMESERVER` is the validation zone's primary name server, which takes the updates.
+   Enter all three parts of the key: the algorithm must be the one the key was generated with. `tsig.key` itself is not copied to the kiosk.
 
 ### HTTP-01
 
@@ -245,7 +244,11 @@ Save and test shows a TXT record on the page, at `_validation-persist.<hostname>
 
 ### On the TLS Certificate page
 
-Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, for `dnsupdate` that the challenge name holds no TXT record, and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. The order itself shows what the CA and the name server judge: the hostname's address record, the domain's CAA records, and whether the name server takes the update. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks as an imported one, without a confirmation. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
+Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed.
+
+For DNS-01, the page shows the fields of the saved provider's variables within a minute of that first Save and test, and says until then that the credentials are not configured. The fields are in lego's two groups: Credentials, and Additional configuration for the variables that lego calls optional. Enter the values and select Save and test again. Every field is a password field, and a value is never shown again: the page says only that one is saved. A field left blank keeps its value. To remove values, tick Replace the saved values: every saved value whose field is left blank is then removed. To change the provider, save it first and enter its credentials once its fields are shown; the first provider's values are replaced by the second's. A value is one line of at most 4,096 bytes.
+
+The next test checks the hostname, the credentials, for `dnsupdate` that the challenge name holds no TXT record, and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. The order itself shows what the CA and the name server judge: the hostname's address record, the domain's CAA records, and whether the name server takes the update. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks as an imported one, without a confirmation. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
 
 If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname or the domain. A record with `validationmethods` must name the method chosen.
 
@@ -253,7 +256,7 @@ If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname 
 | --- | --- |
 | Renew when due | Asks at once whether a renewal is due, and renews if it is. At most once in ten minutes. |
 | Pause renewal | Stops the daily renewal and keeps everything else. The certificate stays in force until it expires. |
-| Turn off | Clears the choices and removes the `lego` package. The certificate in force stays until another replaces it. The client's account and certificates stay in `/var/lib/visitor-acme/`. |
+| Turn off | Clears the choices, removes the saved credentials of the DNS provider and removes the `lego` package. The certificate in force stays until another replaces it. The client's account and certificates stay in `/var/lib/visitor-acme/`. |
 
 ### When it does not work
 
@@ -261,19 +264,21 @@ The page names the step of the last test or order that failed, and what the CA o
 
 | Finding | Next step |
 | --- | --- |
-| Not configured, or a credential file refused | Write the file the page names, readable by root only. |
+| Not configured | Enter the credentials of the DNS provider on the page and select Save and test. If no fields are shown a minute after the provider was saved, the page says why: lego lists no variables for that provider, or could not be asked. |
+| The saved credentials cannot be used | The root job checks them against lego's list and names the variable and the reason. Enter that value again. Saving any value also drops a saved one whose variable lego no longer lists. |
+| `eab.key` refused | Write the file readable by root only, not as a link. |
 | A line of `acme.conf` refused | Only the five settings are allowed, and for `TRUST` and `ROOTS` a file name, never a path. |
-| Credentials failed | A line of the file sets nothing, or sets a variable it may not; the page names the line. `dnsupdate.env` must set `DNSUPDATE_NAMESERVER`, and `eab.key` must set `KID` and `HMAC`. |
+| Credentials failed | A value is missing: `dnsupdate` needs `DNSUPDATE_NAMESERVER`. Or a line of `eab.key` sets nothing, which the page names, or the file lacks `KID` or `HMAC`. |
 | Challenge name failed | A TXT record that the kiosk did not write is at the challenge name, or at the name its CNAME record points to: another client may be validating the same name. Remove it, or point the challenge name at a name that nothing else uses. If the records could not be read, check `RESOLVERS` and the container's resolver. |
 | Certificate authority failed | The container cannot reach the CA over HTTPS, the agreement changed (accept it again), or the container's clock is more than five minutes off. |
-| The order fails after the checks passed | DNS-01: usually the provider refused the update (for RFC 2136, `REFUSED` or `NOTAUTH`: the key's name or secret differs from the name server's, its policy does not allow TXT in the zone, or `DNSUPDATE_NAMESERVER` names a server that does not hold the zone; without an answer, check the firewall for TCP and UDP 53), or the client waited a minute in vain for the record at the zone's name servers, which it reaches by their host names through the container's resolver. HTTP-01: the hostname has no A or AAAA record that points at the kiosk, or the CA could not reach port 80 there. DNS-PERSIST-01: the record is not published yet, or the CA does not offer the method. Every method: a CAA record of the domain allows other CAs and not this one, or not by the method chosen. |
+| The order fails after the checks passed | DNS-01: usually the provider refused the update (for RFC 2136, `REFUSED` or `NOTAUTH`: the key's name, algorithm or secret differs from the name server's, its policy does not allow TXT in the zone, or `DNSUPDATE_NAMESERVER` names a server that does not hold the zone; without an answer, check the firewall for TCP and UDP 53), or the client waited a minute in vain for the record at the zone's name servers, which it reaches by their host names through the container's resolver. HTTP-01: the hostname has no A or AAAA record that points at the kiosk, or the CA could not reach port 80 there. DNS-PERSIST-01: the record is not published yet, or the CA does not offer the method. Every method: a CAA record of the domain allows other CAs and not this one, or not by the method chosen. |
 | `acme_failed` | Orders have failed for a day, nothing could be ordered for a day while the client is turned on (the TLS Certificate page says what is missing), or a certificate from the CA failed the root job's checks and is retried every hour. The certificate in force is unchanged. |
 
 To see a run in full, as root: `cat /var/lib/visitor-acme/result.json`. lego's own folders are `/var/lib/visitor-acme/staging/` and `production/`. Neither holds a credential, and the page and the logs never show one.
 
 ### Restore onto another host
 
-A snapshot holds none of the Let's Encrypt settings. A copy of `/var/lib/visitor/` holds the choices made on the page, but not the files of `/etc/visitor/acme/` or the client's account. On the new container, write those files again as above. With the data directory copied from the old disk, open the TLS Certificate page and select Save and test: orders wait until the new container has tested the choices. From a snapshot, enter the choices again. The new container registers its own account with the CA, so DNS-PERSIST-01 needs its records published again; meanwhile the old container's certificate can be imported. Before the old container is discarded, turn it off there, or revoke its credentials with the DNS provider, so that two kiosks never renew the same name.
+A snapshot holds none of the Let's Encrypt settings. A copy of `/var/lib/visitor/` holds the choices made on the page and the DNS provider's credentials, but not `eab.key`, `acme.conf` or the client's account. If the old container had those two files, write them again on the new one as above. With the data directory copied from the old disk, open the TLS Certificate page and select Save and test: orders wait until the new container has tested the choices. From a snapshot, enter the choices and the credentials again. The new container registers its own account with the CA, so DNS-PERSIST-01 needs its records published again; meanwhile the old container's certificate can be imported. Before the old container is discarded, turn it off there, or revoke its credentials with the DNS provider, so that two kiosks never renew the same name.
 
 To stop using Let's Encrypt for good, select Turn off, remove the CNAME or the persistent records and the credentials from the DNS provider, and remove `/etc/visitor/acme/` and `/var/lib/visitor-acme/` from the container. The kiosk never revokes a certificate: if its key was exposed, revoke it with the CA's own tools.
 
@@ -321,7 +326,7 @@ A snapshot holds the database and nothing else. Configure the following again. N
 
 | Page | Configure again |
 | --- | --- |
-| TLS Certificate | The certificate: import it again, with its private key. If the key was generated on the page, for a CSR, no backup has it: generate another CSR and import the certificate issued for it. For Let's Encrypt, the files of `/etc/visitor/acme/` as root, then Save and test ("Restore onto another host" above). |
+| TLS Certificate | The certificate: import it again, with its private key. If the key was generated on the page, for a CSR, no backup has it: generate another CSR and import the certificate issued for it. For Let's Encrypt, the choices and the DNS provider's credentials on the page, and as root the files of `/etc/visitor/acme/` if the old container had any ("Restore onto another host" above). |
 | Appearance | The logo and the background: upload them again. |
 | Backups | The schedule and the destination. For SSH, install the new container's public key on the target. For SMB, enter the password. |
 | Microsoft 365 | Only if Entra ID, email through Microsoft 365, Teams notifications or the SharePoint visitor log was in use: the cloud and the two IDs, and a new certificate, uploaded to the app registration ("After a rebuild" in [docs/MICROSOFT365.md](../docs/MICROSOFT365.md)). |
