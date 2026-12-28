@@ -351,7 +351,7 @@ func TestCapabilitiesLimitTheChoices(t *testing.T) {
 	web := system.Defaults().Web
 	web.Groups = []string{"secp256r1mlkem768", "secp256r1"}
 	b.save(web)
-	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "Failed to apply the web server change: Caddy does not support the key exchange group NIST P-256 with ML-KEM-768." {
+	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "Failed to apply the web server change: Caddy does not support the key exchange group NIST P-256 + ML-KEM-768." {
 		t.Errorf("a group Caddy rejects ran %q and reported %q, want no program and the group named", ran, b.desk.Status().Problem)
 	}
 	web.FIPS = system.FIPSRequired

@@ -125,7 +125,7 @@ func TestBuildIsJudgedBeforeItIsInstalled(t *testing.T) {
 		t.Errorf("a build while FIPS mode is required: %q after %q, want it accepted with the configuration and the mode in force", got, ran)
 	}
 	b.reject = []string{"x25519mlkem768"}
-	if got := b.ask("verify", b.paths.Stock); !strings.Contains(got, "does not support the key exchange group X25519 with ML-KEM-768") {
+	if got := b.ask("verify", b.paths.Stock); !strings.Contains(got, "does not support the key exchange group X25519 + ML-KEM-768") {
 		t.Errorf("a build without a group in force: %q, want the group named", got)
 	}
 }

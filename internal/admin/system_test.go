@@ -1534,8 +1534,8 @@ func TestWebServerPolicyChoices(t *testing.T) {
 
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
-		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> NIST P-256 with ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
-		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 with ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span>`,
+		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
+		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 &#43; ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span>`,
 		`name="group" value="x25519" checked data-off="[name=pqc][value=require]"> X25519 (Curve25519) <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span><span class="refused fips">`,
 		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
 		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 module</dt><dd>Unavailable</dd>",
@@ -1561,7 +1561,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	for want, form := range map[string]url.Values{
 		"is Required, but a classical group is selected":                          with(url.Values{"pqc": {"require"}}),
 		"Post-quantum key exchange is Off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
-		"does not support the key exchange group NIST P-256 with ML-KEM-768":      with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
+		"does not support the key exchange group NIST P-256 &#43; ML-KEM-768":      with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
 		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
 		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
 		"Unknown post-quantum mode":                                               with(url.Values{"pqc": {"maybe"}}),

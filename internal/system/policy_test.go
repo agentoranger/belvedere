@@ -112,7 +112,7 @@ func TestResolveRefusesWhatTheWebServerCannotDo(t *testing.T) {
 		want string
 	}{
 		{"a hybrid the stock Caddy rejects", stock, func(w *Web) { w.Groups = []string{"secp256r1mlkem768", "secp256r1"} }, nil,
-			"does not support the key exchange group NIST P-256 with ML-KEM-768"},
+			"does not support the key exchange group NIST P-256 + ML-KEM-768"},
 		{"FIPS on the stock Caddy", stock, func(w *Web) { w.FIPS, w.Groups = FIPSRequired, []string{"secp256r1"} }, nil,
 			"FIPS mode is unavailable: Caddy has no validated FIPS module."},
 		{"FIPS with ChaCha20", validated, func(w *Web) {
@@ -127,7 +127,7 @@ func TestResolveRefusesWhatTheWebServerCannotDo(t *testing.T) {
 			func(w *Web) { w.TLS12, w.Suites = true, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"} }, nil,
 			"does not support the cipher suite TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"},
 		{"unknown capabilities, which are Caddy 2.11's", Capabilities{}, func(w *Web) { w.Groups = []string{"secp384r1mlkem1024"} }, nil,
-			"does not support the key exchange group NIST P-384 with ML-KEM-1024"},
+			"does not support the key exchange group NIST P-384 + ML-KEM-1024"},
 	} {
 		w := Defaults().Web
 		c.edit(&w)
