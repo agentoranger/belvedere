@@ -1077,13 +1077,15 @@ func updates(admin *browser, version string) {
 const acmeName = "kiosk.example.net"
 
 // letsEncrypt sets up Let's Encrypt on the TLS Certificate page against the
-// lab's Pebble and BIND; the CA demands root's external account binding.
-// Saving the provider makes the root job install the client and list the
-// provider's variables, whose values are then entered on the page: the name
-// server and the TSIG key that the run keeps from the target. No page shows
-// the key again. A first test stops at the unaccepted agreement, a second
-// orders and installs nothing, and turning it on makes the root job install
-// a certificate chained to the CA's root.
+// lab's Pebble and BIND; the CA demands root's external account binding. The
+// root job installed the client with the kiosk and listed its DNS providers,
+// so the page offers every provider before anything is saved, and the fields
+// of a chosen one without saving. One form then takes the hostname and the
+// provider's credentials: the name server and the TSIG key that the run
+// keeps from the target. No page shows the key again. The form's test stops
+// at the unaccepted agreement. Turning on with the agreement accepted does
+// the rest: a test that orders and installs nothing, and after it the order
+// of a certificate chained to the CA's root, which the root job installs.
 func letsEncrypt(admin *browser, kiosk, target string) {
 	want(target != "", "usage: driver play acme KIOSK TARGET")
 	// The key as tsig-keygen writes it: key "NAME" { algorithm A; secret "S"; };
@@ -1109,28 +1111,39 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 		},
 			func() string { return failure + ":\n" + p.body })
 	}
-	card(30*time.Second, "the TLS Certificate page did not open within 30 seconds", func() bool { return p.StatusCode == http.StatusOK })
-	want(!strings.Contains(p.body, `name="var.`), "the card offers the fields of a DNS provider before one is saved:\n%s", p.body)
-	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"}}
-	admin.post("/admin/certificate/acme", form).shows("saving the DNS provider of the Let's Encrypt settings", http.StatusOK)
-	const field = `name="var.DNSUPDATE_NAMESERVER"`
-	card(3*time.Minute, "the card did not show the fields of the DNS provider's variables within 3 minutes", func() bool {
-		return strings.Contains(p.body, field)
+	// Nothing is saved yet: the page lists the client's providers, which the
+	// root job wrote in the minute after it installed the client.
+	const unsaved, chosen = `name="name" value=""`, `<option value="dnsupdate" selected>`
+	card(3*time.Minute, "the card did not list the ACME client's DNS providers within 3 minutes", func() bool {
+		return p.StatusCode == http.StatusOK && strings.Contains(p.body, `<option value="cloudflare">`)
 	})
-	want(strings.Contains(p.body, "Enter the credentials of the DNS provider dnsupdate on the TLS Certificate page"),
-		"the card does not say that the credentials are to be entered:\n%s", p.body)
+	want(strings.Contains(p.body, unsaved) && strings.Contains(p.body, chosen) && strings.Contains(p.body, "<dt>Method</dt><dd>Manual</dd>"),
+		"the card of a kiosk without Let's Encrypt has a saved hostname, or does not open on the default DNS provider:\n%s", p.body)
 	// A variable that names a file is not offered: the key is entered as
 	// its name, algorithm and secret.
-	for _, variable := range []string{"DNSUPDATE_TSIG_KEY", "DNSUPDATE_TSIG_ALGORITHM", "DNSUPDATE_TSIG_SECRET"} {
+	for _, variable := range []string{"DNSUPDATE_NAMESERVER", "DNSUPDATE_TSIG_KEY", "DNSUPDATE_TSIG_ALGORITHM", "DNSUPDATE_TSIG_SECRET"} {
 		want(strings.Contains(p.body, `type="password" name="var.`+variable+`"`), "the card has no password field for the variable %s:\n%s", variable, p.body)
 	}
 	want(!strings.Contains(p.body, "DNSUPDATE_TSIG_FILE") && !strings.Contains(p.body, "A value is saved"),
 		"the card offers a variable that names a file, or marks a value as saved before one is entered:\n%s", p.body)
-	form.Set("var.DNSUPDATE_NAMESERVER", net.JoinHostPort(target, "53"))
-	form.Set("var.DNSUPDATE_TSIG_KEY", keyName)
-	form.Set("var.DNSUPDATE_TSIG_ALGORITHM", algorithm)
-	form.Set("var.DNSUPDATE_TSIG_SECRET", secret)
-	hidden("the answer to the entered credentials", admin.post("/admin/certificate/acme", form)).shows("entering the credentials of the DNS provider and testing", http.StatusOK)
+	want(!strings.Contains(p.body, `name="terms"`) && !strings.Contains(p.body, `name="do" value="on"`),
+		"the card offers the agreement or to turn on before a test asked the CA for its agreement:\n%s", p.body)
+
+	// Choosing another provider shows its fields and saves nothing, the
+	// hostname sent with it included.
+	shown := hidden("the answer to a chosen DNS provider", admin.post("/admin/certificate/acme", url.Values{"preview": {"provider"}, "name": {acmeName},
+		"method": {""}, "provider": {"cloudflare"}, "var.DNSUPDATE_TSIG_SECRET": {secret}})).shows("choosing another DNS provider", http.StatusOK)
+	want(strings.Contains(shown.body, `type="password" name="var.CF_DNS_API_TOKEN"`) && strings.Contains(shown.body, `<option value="cloudflare" selected>`) &&
+		strings.Contains(shown.body, `name="name" value="`+acmeName+`"`) && !strings.Contains(shown.body, `name="var.DNSUPDATE_`),
+		"the answer to a chosen DNS provider does not show its fields alone, beside the hostname as it was sent:\n%s", shown.body)
+	card(30*time.Second, "the TLS Certificate page did not open within 30 seconds", func() bool { return p.StatusCode == http.StatusOK })
+	want(strings.Contains(p.body, unsaved) && strings.Contains(p.body, chosen) && strings.Contains(p.body, "<dt>Method</dt><dd>Manual</dd>"),
+		"choosing a DNS provider saved the hostname or the provider:\n%s", p.body)
+
+	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"},
+		"var.DNSUPDATE_NAMESERVER": {net.JoinHostPort(target, "53")}, "var.DNSUPDATE_TSIG_KEY": {keyName},
+		"var.DNSUPDATE_TSIG_ALGORITHM": {algorithm}, "var.DNSUPDATE_TSIG_SECRET": {secret}}
+	hidden("the answer to the saved form", admin.post("/admin/certificate/acme", form)).shows("saving the Let's Encrypt settings with the credentials of the DNS provider and testing", http.StatusOK)
 	// The values are sent once: every later form leaves the fields blank,
 	// which keeps them.
 	for name := range form {
@@ -1145,22 +1158,25 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	for _, step := range []string{"Hostname", "Credentials", "Challenge name"} {
 		want(strings.Contains(p.body, "<span>"+step+": passed</span>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
 	}
-	// The client lists every provider it has, and root's binding is noted.
-	want(strings.Contains(p.body, "<option selected>dnsupdate</option>") && strings.Contains(p.body, "<option>cloudflare</option>") &&
+	// The saved provider stays the chosen one, and root's binding is noted.
+	want(strings.Contains(p.body, chosen) && strings.Contains(p.body, `<option value="cloudflare">`) &&
 		strings.Contains(p.body, "<dt>Account binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
 	want(strings.Contains(p.body, "<span>Certificate authority: ") && !strings.Contains(p.body, "<span>Certificate authority: passed</span>"), "the first test does not stop at the CA:\n%s", p.body)
+	want(strings.Contains(p.body, `<button class="primary" name="do" value="on">`), "the card does not offer to turn on once the CA named its agreement:\n%s", p.body)
+	// Turning on asks for the test that has not passed, and the order
+	// follows it without another step. The test's result is on the page a
+	// minute before the root job can have installed what the order got.
 	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
 	form.Set("terms", terms)
-	admin.post("/admin/certificate/acme", form).shows("testing again with the subscriber agreement accepted", http.StatusOK)
-	card(3*time.Minute, "the second test did not pass within 3 minutes", func() bool {
+	form.Set("do", "on")
+	admin.acceptAlso([]byte(state("pebble-root.pem")), acmeName)
+	admin.post("/admin/certificate/acme", form).shows("turning on certificates from Let's Encrypt with the subscriber agreement accepted", http.StatusOK)
+	card(3*time.Minute, "the test that turning on asked for did not pass within 3 minutes", func() bool {
 		return strings.Contains(p.body, "<span>Test order: passed</span>")
 	})
 	want(!strings.Contains(p.body, "<dt>Installed</dt>"),
 		"a test installed its certificate:\n%s", p.body)
-	form.Set("do", "on")
-	admin.acceptAlso([]byte(state("pebble-root.pem")), acmeName)
-	admin.post("/admin/certificate/acme", form).shows("turning on certificates from Let's Encrypt", http.StatusOK)
-	card(3*time.Minute, "the ordered certificate was not installed within 3 minutes", func() bool {
+	card(4*time.Minute, "the ordered certificate was not installed within 4 minutes of the test", func() bool {
 		return strings.Contains(p.body, "<dt>Installed</dt>")
 	})
 	want(strings.Contains(p.body, "<dt>Next attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
@@ -1175,7 +1191,7 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	leaf := conn.ConnectionState().PeerCertificates[0]
 	conn.Close()
 	want(slices.Equal(leaf.DNSNames, []string{acmeName}), "the served certificate names %v, want only %s", leaf.DNSNames, acmeName)
-	say("the credentials of the DNS provider were entered on the TLS Certificate page, which showed none of them again; a DNS-01 test against the lab's ACME CA, which demands an account binding, stopped at its agreement, passed once it was accepted and installed nothing; turned on, the root job ordered, checked and installed %s, served under that name and chained to the CA's root", acmeName)
+	say("the TLS Certificate page listed the ACME client's DNS providers before anything was saved and showed another one's fields without saving; the credentials of the DNS provider were entered with the hostname, and no page showed one of them again; a DNS-01 test against the lab's ACME CA, which demands an account binding, stopped at its agreement; turned on with the agreement accepted, a test passed and installed nothing, and the root job ordered, checked and installed %s, served under that name and chained to the CA's root", acmeName)
 }
 
 // letsEncryptHTTP tests HTTP-01 on a kiosk that letsEncrypt set up: the CA
@@ -1204,7 +1220,9 @@ func letsEncryptHTTP(admin *browser) {
 	},
 		func() string { return "the HTTP-01 test did not finish within 3 minutes:\n" + p.body })
 	want(strings.Contains(p.body, "<span>Test order: passed</span>"), "the HTTP-01 test did not pass:\n%s", p.body)
-	want(!strings.Contains(p.body, `name="var.`), "the card offers the fields of a DNS provider while HTTP-01 is chosen:\n%s", p.body)
+	// The fields of the DNS provider stay in the page, which a browser
+	// hides under HTTP-01, with the saved values for the way back.
+	want(strings.Count(p.body, "A value is saved. Leave blank to keep it.") == 4, "the card with HTTP-01 chosen does not mark the 4 saved values of the DNS provider:\n%s", p.body)
 
 	admin.post("/admin/certificate/acme", url.Values{"do": {"renew"}}).shows("asking for a renewal when due", http.StatusOK)
 	admin.post("/admin/certificate/acme", url.Values{"do": {"pause"}}).shows("pausing automatic renewal", http.StatusOK)

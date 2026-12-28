@@ -354,7 +354,8 @@ for program in visitor caddy; do
 done
 find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
 find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
-# The ACME client's user exists only on a kiosk that uses it.
+# The root job makes the ACME client's user in a kiosk's first minute, with
+# or without certificates from Let's Encrypt.
 find / -xdev -user visitor-acme ! -path /var/lib/visitor-acme ! -path '/var/lib/visitor-acme/*' 2>/dev/null |
   sed 's/^/the ACME user owns a file outside its home: /'
 # Whoever listens there during an order answers the CA in the client's place.
