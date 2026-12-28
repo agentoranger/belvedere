@@ -1080,8 +1080,8 @@ func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
 // The Let's Encrypt form while the ACME client is installed and runs its
 // first test. What is typed meanwhile stays, also when somebody else saves
 // the form, and the DNS providers with the fields of the chosen one, the
-// result, the agreement with the button that turns on, and what the client
-// lacks appear in it and around it. Another change is shown as soon as it is
+// progress and the result, the agreement, and what the client lacks appear
+// in it and around it. Another change is shown as soon as it is
 // made, not only after the test. A refused form beside it keeps what was
 // typed as well.
 func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
@@ -1105,15 +1105,15 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	}
 	open()
 	if waits := b.Do(`!!document.querySelector('#provider[data-live]') && !document.querySelector('.acme form [name^="var."], .acme form [name=preview], .acme form [name=terms]') &&
-		document.querySelector('#agreement button.primary').value === 'test' && document.querySelectorAll('#agreement button').length === 1`); waits != true {
-		t.Error("before the ACME client is installed, the part of the DNS provider is not followed, has a field or a preview, or the form offers more than a test")
+		document.querySelector('.acme form .actions button.primary').value === 'on' && document.querySelectorAll('.acme form .actions button').length === 2`); waits != true {
+		t.Error("before the ACME client is installed, the part of the DNS provider is not followed, has a field or a preview, or the form's buttons are not Get certificate and a test")
 	}
 	f.rootLists(cloudflareLists, updateLists)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
 	b.Wait("the ACME client to run, and its providers with the fields of the chosen one", `document.querySelector('#renewal dd').textContent === 'Running' && !document.querySelector('#answer[data-live]') &&
 		[...document.querySelectorAll('select[name=provider][data-now] option')].map((option) => option.value).join() === 'cloudflare,dnsupdate' && !document.querySelector('#provider[data-live]') &&
 		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' && window.kept === true &&
-		document.querySelector('#tested').textContent.includes('The steps of the test that was asked for are shown here when it ends.')`, patience)
+		document.querySelector('#progress .steps').textContent.startsWith('Test: running for ')`, patience)
 
 	if err := f.system.SaveWeb(system.Defaults().Web); err != nil {
 		t.Fatal(err)
@@ -1123,26 +1123,34 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
 	b.Wait("the certificate that is active now, while the ACME client runs", `!!document.querySelector('#renewal[data-live]') && document.querySelector('.served').textContent.includes('Self-signed')`, patience)
 
-	if err := f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "other@example.com"}); err != nil {
+	// When the run ends, the whole page is current: a certificate that the
+	// run brought shows as the active one without a reload.
+	brought, err := certs.SelfSigned([]string{"brought.example.com"}, f.now)
+	if err = errors.Join(err, f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "other@example.com"})); err != nil {
 		t.Fatal(err)
 	}
+	f.rootServes(brought)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "The credentials are missing.", Terms: "https://ca.example.net/terms.pdf",
 		Tested: &system.ACMERun{At: f.now, Serial: f.system.Request().Serial, Steps: []system.Step{{Name: "Order", Problem: "refused"}}}}})
 	b.Wait("the result of the test", `!document.querySelector('[data-live]') && window.kept === true && document.querySelector('.acme').textContent.includes('The credentials are missing.') &&
 		document.querySelector('.acme form .steps')?.textContent === 'Order: refused' && !!document.querySelector('.acme form input[name=terms]') &&
+		document.querySelector('.served').textContent.includes('brought.example.com') &&
 		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' &&
-		document.querySelector('#agreement button.primary').value === 'on' && document.querySelectorAll('#agreement button').length === 2`, patience)
+		document.querySelector('.acme form .actions button.primary').value === 'on' && document.querySelectorAll('.acme form .actions button').length === 2`, patience)
 	if contact, asks := b.Do(`document.querySelector('input[name=contact]').value`), b.Do(asksFirst); contact != "new@example.com" || asks != true {
 		t.Errorf("the contact address typed during the test is now %q, asked about before the page is left: %v; want new@example.com and true", contact, asks)
 	}
 
 	// An agreement that is shown is not exchanged under the reader's tick.
+	// reported is the record of the test that was asked for last, without
+	// which the page waits for that test.
+	reported := func() *system.ACMERun { return &system.ACMERun{At: f.now, Serial: f.system.Request().Serial} }
 	if err := f.system.TestACME(); err != nil {
 		t.Fatal(err)
 	}
 	open()
 	b.Click("input[name=terms]")
-	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: "https://ca.example.net/terms-2.pdf"}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: "https://ca.example.net/terms-2.pdf", Tested: reported()}})
 	b.Wait("the result of the next test", `!document.querySelector('[data-live]') && window.kept === true`, patience)
 	if ticked := b.Do(`document.querySelector('input[name=terms]:checked')?.value`); ticked != "https://ca.example.net/terms.pdf" {
 		t.Errorf("the agreement ticked before the CA named a newer one is now %v, want the one that was shown", ticked)
@@ -1164,7 +1172,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 		b.Do(typed(way+" textarea", "refused_name"))
 		b.Click(way + " form button")
 		b.Wait("the refusal", `document.querySelector('.problem[role]').textContent.includes('refused_name')`, patience)
-		f.rootStatus(system.Status{ACME: system.ACMEState{}})
+		f.rootStatus(system.Status{ACME: system.ACMEState{Tested: reported()}})
 		b.Wait("the end of the run", `!document.querySelector('[data-live]')`, patience)
 		if names, asks := b.Do(`document.querySelector('`+way+` textarea').value`), b.Do(asksFirst); names != "refused_name" || asks != true {
 			t.Errorf("after the run, the refused form %s holds %q, asked about before the page is left: %v; want refused_name and true", way, names, asks)

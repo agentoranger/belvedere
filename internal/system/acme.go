@@ -185,8 +185,11 @@ type ACMEState struct {
 	// Terms is the address of the subscriber agreement that the CA names,
 	// once a run has asked it.
 	Terms string `json:"terms,omitempty"`
-	// Running marks a test or an order that has not finished.
-	Running bool `json:"running,omitempty"`
+	// Running marks a test or an order that has not finished, and Started
+	// is when the last one was started: the page shows for how long it has
+	// run.
+	Running bool      `json:"running,omitempty"`
+	Started time.Time `json:"started,omitzero"`
 	// Next is when the root job next asks whether a renewal is due.
 	Next time.Time `json:"next,omitzero"`
 	// Tested is the last test, and Ordered the last production run.
@@ -355,6 +358,13 @@ func (c Credentials) File() []byte {
 // on reports whether any choice is set, which needs request format 1.
 func (a ACME) on() bool {
 	return a != ACME{}
+}
+
+// Unaccepted is what a run reports when it stops at a subscriber agreement
+// that is not the accepted one. Every first run stops there, so the page
+// tells this stop from a failure by its text.
+func Unaccepted(terms string) string {
+	return "The certificate authority's subscriber agreement is " + terms + ". Read it, and accept it on the TLS Certificate page."
 }
 
 // Agreement reports whether text can be the address of a CA's subscriber

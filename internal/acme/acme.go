@@ -208,7 +208,7 @@ func (j Job) run(ctx context.Context, t tools) Result {
 			return fmt.Sprintf("This container's clock differs from the certificate authority's by %s. Correct the host's clock.", skew.Round(time.Second))
 		}
 		if terms != "" && terms != j.Terms {
-			return "The certificate authority's subscriber agreement is " + terms + ". Read it, and accept it on the TLS Certificate page."
+			return system.Unaccepted(terms)
 		}
 		return ""
 	}}, check{map[string]string{ModeTest: "Test order", ModeOrder: "Order"}[j.Mode], func() string {

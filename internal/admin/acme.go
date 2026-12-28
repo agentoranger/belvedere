@@ -2,10 +2,12 @@ package admin
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -47,6 +49,17 @@ type acmeCard struct {
 	// Record is the DNS-PERSIST-01 record the last run asked to be
 	// published, while that run's problem stands.
 	Record string
+	// Get reports whether the form's main button asks for a certificate:
+	// until certificates are turned on, and while the agreement that the CA
+	// names is not the accepted one.
+	Get bool
+	// Lines are the progress of what was asked for last: the steps of the
+	// test, then the order and the install once certificates are turned on.
+	// Busy reports whether any of it is still to come by itself, so that
+	// the page follows it. Fresh marks a certificate installed within the
+	// hour, whose warning a browser can still show.
+	Lines       []acmeLine
+	Busy, Fresh bool
 	// Cataloged reports whether the root job has listed the client's
 	// providers, and Listed whether Code is one of them: Credentials and
 	// Optional are the fields of its variables, in the client's two groups.
@@ -67,6 +80,12 @@ type acmeCard struct {
 type acmeRun struct {
 	system.ACMERun
 	When string
+}
+
+// acmeLine is one line of the progress: what passed, what failed, what runs
+// or starts by itself (wait), and what comes after it (todo).
+type acmeLine struct {
+	State, Text string
 }
 
 // acmeVariable is the field of one variable of the DNS provider.
@@ -117,7 +136,76 @@ func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.In
 	if newest != nil {
 		card.Record = newest.Record
 	}
+	card.Get = !card.On || !card.Accepted
+	card.progress(h.now(), !state.Waiting())
 	return card
+}
+
+// progress lists what the root job did and does for the choices: the test
+// that was asked for, then, once certificates are turned on, the order that
+// follows a test that passed and the install that follows the order. The
+// client reports a run when it ends, so a run in progress is one line with
+// the time since its start. What keeps the client from running counts only
+// once the root job has answered the request: before, it is the report of
+// the choices before these.
+func (c *acmeCard) progress(now time.Time, answered bool) {
+	s := c.State
+	add := func(state, text string) { c.Lines = append(c.Lines, acmeLine{state, text}) }
+	running := func(what string) {
+		c.Busy = true
+		if !s.Running {
+			add("wait", what+": starting")
+			return
+		}
+		since := max(now.Sub(s.Started), 0).Round(time.Second)
+		add("wait", fmt.Sprintf("%s: running for %d:%02d", what, since/time.Minute, since%time.Minute/time.Second))
+	}
+	switch {
+	case c.Testing && answered && s.Ready != "" && !s.Running:
+		add("fail", "Test: "+s.Ready)
+	case c.Testing:
+		running("Test")
+	case c.Tested != nil:
+		for _, step := range c.Tested.Steps {
+			switch {
+			case step.Problem == "":
+				add("pass", step.Name+": passed")
+			case step.Problem == system.Unaccepted(s.Terms):
+				// Every first test stops here, which is no failure.
+				add("wait", "Subscriber agreement: accept it above, then select Get certificate.")
+			default:
+				add("fail", step.Name+": "+step.Problem)
+			}
+		}
+	}
+	if !c.On {
+		return
+	}
+	switch tested := !c.Testing && s.Tested.Passed(c.ACME); {
+	case !tested:
+		add("todo", "Order: after a test that passes")
+	case s.Running:
+		running("Order")
+	case s.Ordered != nil && s.Ordered.Problem != "":
+		add("fail", "Order: "+s.Ordered.Problem)
+	case s.Ordered.Passed(c.ACME):
+		add("pass", "Order: passed, "+c.Ordered.When)
+	case c.Paused:
+		add("todo", "Order: renewal is paused")
+	case s.Ready != "":
+		add("todo", "Order: after the ACME client is ready")
+	default:
+		running("Order")
+	}
+	switch {
+	case c.Source:
+		add("pass", "Install: in force since "+c.Installed)
+		c.Fresh = now.Sub(s.Installed) < time.Hour
+	case s.Uninstalled != "":
+		add("fail", "Install: "+s.Uninstalled)
+	default:
+		add("todo", "Install: when an order brings a certificate")
+	}
 }
 
 // fill puts these choices into the form, with the fields of their DNS
@@ -184,9 +272,11 @@ func (h *Handler) saveCredentials(r *http.Request, a system.ACME) (bool, error) 
 // saveACME takes the card's buttons. A test orders from the CA's staging
 // environment and installs nothing; the root job orders production
 // certificates only once a test of the same choices passed, and asks
-// whether a renewal is due at most every ten minutes. Turning on saves the
-// form as a test does and asks for the test that is still missing, so that
-// the order follows without another step. Turning off forgets the choices
+// whether a renewal is due at most every ten minutes. Get certificate turns
+// certificates on: it saves the form as a test does and asks for the test
+// that is still missing, so that the order follows without another step. A
+// test of the same choices that has not reported is not asked for again.
+// Turning off forgets the choices
 // and leaves the certificate. Choosing another DNS provider is a preview: it
 // shows that provider's fields and saves nothing.
 func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -215,7 +305,7 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		h.reply(w, r, user, http.StatusOK, page, "Successfully listed the fields of "+page.ACME.named+" without saving the settings.")
 		return
 	}
-	do, test := r.PostFormValue("do"), false
+	do, test, unnamed, repeated := r.PostFormValue("do"), false, false, false
 	switch do {
 	case "test", "on":
 		a = posted(r, a)
@@ -228,6 +318,12 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 			}
 			a.Terms = accepted
 		}
+		// Until the CA has named its agreement there is none to accept, so
+		// the button asks for a test, which stops at the agreement and shows
+		// it.
+		if unnamed = do == "on" && a.Terms == "" && state.Status.ACME.Terms == ""; unnamed {
+			do = "test"
+		}
 		a.On = a.On || do == "on"
 		// The choices are checked before the credentials are stored, so
 		// that a form refused for its hostname stores nothing.
@@ -239,10 +335,17 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		if h.unsaved(w, r, user, err, sent) {
 			return
 		}
+		// A button pressed again changes nothing while the test of exactly
+		// these choices has not reported: each press would otherwise add a
+		// run of a minute or more ahead of the order.
+		asked := state.Request.ACME
+		asked.On = checked.On
+		reported := state.Status.ACME.Tested
+		repeated = !entered && asked == checked && asked.Test != 0 && (reported == nil || reported.Serial < asked.Test)
 		// Turning on tests what no test has passed with: other choices, or
 		// credentials entered with it. The root job orders once that test
 		// has passed.
-		test = do == "test" || entered || !state.Status.ACME.Tested.Passed(checked)
+		test = !repeated && (do == "test" || entered || !reported.Passed(checked))
 	case "renew":
 		why := ""
 		switch reported := state.Status.ACME; {
@@ -277,17 +380,26 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 	}
 	changed(r, "lets encrypt "+do)
 	said := map[string]string{
-		"test": "Successfully saved the settings. The test starts within one minute and orders a certificate from the " +
+		"test": "Successfully saved the settings. The test starts now and orders a certificate from the " +
 			"staging environment, which is not installed.",
-		"on": "Successfully turned on certificates from Let's Encrypt. A certificate is ordered within one minute " +
+		"on": "Successfully turned on certificates from Let's Encrypt. A certificate is ordered now " +
 			"and installed when it passes its checks.",
 		"renew":  "Successfully requested a renewal. Let's Encrypt is asked within ten minutes whether the certificate is due.",
 		"pause":  "Successfully paused automatic renewal. The certificate expires unless it is renewed or replaced.",
 		"resume": "Successfully resumed automatic renewal.",
 		"off":    "Successfully turned off certificates from Let's Encrypt. The certificate in force stays until it is replaced.",
 	}[do]
-	if do == "on" && test {
-		said = "Successfully turned on certificates from Let's Encrypt. A test starts within one minute, " +
+	switch {
+	case repeated && do == "on":
+		said = "Successfully turned on certificates from Let's Encrypt. The test of these settings has not ended, " +
+			"and a certificate is ordered and installed once it has passed."
+	case repeated:
+		said = "Successfully saved the settings. The test of these settings that was asked for has not ended: its progress is below."
+	case unnamed:
+		said = "Successfully saved the settings. The certificate authority is asked for its subscriber agreement, " +
+			"which is shown within seconds: accept it, then select Get certificate."
+	case do == "on" && test:
+		said = "Successfully turned on certificates from Let's Encrypt. A test starts now, " +
 			"and a certificate is ordered and installed once it has passed."
 	}
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), said)

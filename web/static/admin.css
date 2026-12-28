@@ -1446,7 +1446,7 @@ dd.lines {
     align-items: flex-start;
   }
 
-  & .done {
+  & :is(.done, .todo) {
     color: var(--muted);
   }
 }

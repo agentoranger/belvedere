@@ -1071,7 +1071,7 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 		t.Errorf("a link for the account binding: %q", ready)
 	}
 	_ = os.Remove(filepath.Join(b.paths.ACME, bindingFile))
-	const missing = "Not configured. Enter the credentials of the DNS provider %s on the TLS Certificate page, then select Save and test."
+	const missing = "Not configured. Enter the credentials of the DNS provider %s on the TLS Certificate page."
 	if err := b.desk.SaveCredentials(system.DefaultProvider, nil, true); err != nil {
 		t.Fatal(err)
 	}
@@ -1389,7 +1389,7 @@ func TestCredentialsTheRootJobRefuses(t *testing.T) {
 	stored := func(values string) func() {
 		return func() { b.write(file, `{"provider": "dnsupdate", "values": {`+values+`}}`) }
 	}
-	const missing = "Not configured. Enter the credentials of the DNS provider dnsupdate on the TLS Certificate page, then select Save and test."
+	const missing = "Not configured. Enter the credentials of the DNS provider dnsupdate on the TLS Certificate page."
 	at := noon
 	for _, c := range []struct {
 		what  string

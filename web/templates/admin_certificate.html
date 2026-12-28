@@ -6,7 +6,7 @@ or undone. The ACME client's card, and what its form shows of the client,
 follow a request until the client has run; the form itself stays as it is
 while it is being filled in. An agreement that is shown stays too, or a tick
 on it would accept another one. */ -}}
-{{$follows := or .Answer.Waiting .ACME.State.Running}}
+{{$follows := or .Answer.Waiting .ACME.Busy}}
 
 <div class="board certificate">
 <section class="card served" id="served"{{if .Answer.Pending}} data-live="2"{{end}}>
@@ -34,7 +34,7 @@ on it would accept another one. */ -}}
 <section class="card" id="renewal"{{if $follows}} data-live="2"{{end}}>
 <h2>Let's Encrypt</h2>
 <dl>
-  <dt>Status</dt><dd>{{if .State.Running}}Running{{else if not .On}}Off{{else if .Paused}}Paused{{else}}On{{end}}</dd>
+  <dt>Status</dt><dd>{{if .Busy}}Running{{else if not .On}}Off{{else if .Paused}}Paused{{else}}On{{end}}</dd>
   <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
   {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
   {{if and (not .On) $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
@@ -100,8 +100,8 @@ import. The others' forms stay in the page, so a choice needs no script. */}}
 {{with .Record}}<p class="note">Publish this DNS record: <code id="record">{{.}}</code> {{template "copy" "record"}}</p>{{end}}
 </div>
 {{/* The parts are in the order in which they are filled in. Enter in a field
-presses a form's first button, which the hidden one makes Save and test: the
-first one that shows only lists a provider's fields. */ -}}
+presses a form's first button, which the hidden one makes a test: the first
+one that shows only lists a provider's fields. */ -}}
 <form method="post" action="/admin/certificate/acme" class="stack wide" data-guard>
   <button name="do" value="test" hidden></button>
   <fieldset>
@@ -143,29 +143,34 @@ first one that shows only lists a provider's fields. */ -}}
     <label class="choice"><input type="radio" name="key" value="" {{if not .Form.Key}}checked{{end}}> ECDSA P-256 (recommended)</label>
     <label class="choice"><input type="radio" name="key" value="rsa" {{if .Form.Key}}checked{{end}}> RSA 3072</label>
   </fieldset>
-  {{/* The buttons follow the agreement: until the CA has named it, a test is
-  the one thing to do, and then turning on, which also tests what is not
-  tested. They are in the slot, so that they change with it when the first
-  test ends beside a form that is being filled in. */ -}}
+  {{/* The main button asks for a certificate until one is asked for with
+  the agreement that the CA names: before the CA has named it, the button
+  brings the agreement, and then it turns certificates on, which also tests
+  what is not tested. The agreement is in a slot, so that it comes when the
+  first test ends beside a form that is being filled in. */ -}}
   <div class="slot" id="agreement"{{if and $follows (not .State.Terms)}} data-live="2"{{end}}>
   <fieldset>
     <legend>Subscriber Agreement</legend>
     {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
-    {{else}}<p class="note">The first test stops at the CA's subscriber agreement, which is then shown here.</p>{{end}}
+    {{else}}<p class="note">The CA's subscriber agreement is shown here seconds after Get certificate or Test only.</p>{{end}}
     <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
   </fieldset>
+  </div>
   <div class="actions">
-    {{if and .State.Terms (not .On)}}<button class="primary" name="do" value="on">{{icon "lock"}}<span>Turn on</span></button>
-    <button name="do" value="test">{{icon "verified"}}<span>Save and test</span></button>
+    {{if .Get}}<button class="primary" name="do" value="on">{{icon "lock"}}<span>Get certificate</span></button>
+    {{if not .On}}<button name="do" value="test">{{icon "verified"}}<span>Test only</span></button>{{end}}
     {{else}}<button class="primary" name="do" value="test">{{icon "verified"}}<span>Save and test</span></button>{{end}}
   </div>
-  </div>
-  <div class="slot" id="tested"{{if $follows}} data-live="2"{{end}}>
-  {{if .Testing}}<p class="note">The steps of the test that was asked for are shown here when it ends.</p>
-  {{else}}{{with .Tested}}<div>
-    <p class="note">Last test, {{.When}}</p>
-    <ol class="steps">{{range .Steps}}{{if .Problem}}<li class="fail">{{icon "deny"}}<span>{{.Name}}: {{.Problem}}</span></li>{{else}}<li class="pass">{{icon "complete"}}<span>{{.Name}}: passed</span></li>{{end}}{{end}}</ol>
-  </div>{{end}}{{end}}
+  {{/* What the buttons started is followed here, where they were pressed. */ -}}
+  <div class="slot" id="progress"{{if $follows}} data-live="2"{{end}}>
+  {{if .Lines}}<div>
+    {{if not .Testing}}{{with .Tested}}<p class="note">Last test, {{.When}}</p>{{end}}{{end}}
+    <ol class="steps">{{range .Lines}}<li class="{{.State}}">{{if eq .State "pass"}}{{icon "complete"}}{{else if eq .State "fail"}}{{icon "deny"}}{{else if eq .State "wait"}}{{icon "wait"}}{{else}}{{icon "queue"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol>
+    {{if .Busy}}<p class="note">A run takes from seconds to a few minutes, while the CA validates the hostname.</p>
+    {{if and .On (ne $.Here .Name)}}<p class="note">After the install, open this page at <code>{{.Name}}</code>: the certificate does not cover <code>{{$.Here}}</code>.</p>{{end}}{{end}}
+    {{if .Fresh}}<p class="note">A browser tab that was opened with the previous certificate can keep its warning.</p>
+    <p class="note">Close it, and open this page in a new tab.</p>{{end}}
+  </div>{{end}}
   </div>
 </form>
 </div>

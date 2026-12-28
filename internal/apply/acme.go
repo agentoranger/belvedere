@@ -86,10 +86,10 @@ type acmeKept struct {
 	// Tried when that was last tried.
 	Unfetched string    `json:"client_unfetched,omitempty"`
 	Tried     time.Time `json:"client_tried,omitzero"`
-	// Waiting is the mode of a run that was started and has not reported,
-	// and Started when; Collected is the time of the last result taken.
+	// Waiting is the mode of a run that was started, at the report's
+	// Started, and has not reported; Collected is the time of the last
+	// result taken.
 	Waiting   string    `json:"waiting,omitempty"`
-	Started   time.Time `json:"started,omitzero"`
 	Collected time.Time `json:"collected,omitzero"`
 	// Backoff is the wait after the last failed order.
 	Backoff time.Duration `json:"backoff,omitempty"`
@@ -322,7 +322,7 @@ func (k *acmeKept) ready(p Paths, request system.Request) string {
 	if len(k.Variables) == 0 {
 		return k.Client + " lists no variables for the DNS provider " + code + ", so its credentials cannot be entered."
 	}
-	return "Not configured. Enter the credentials of the DNS provider " + code + " on the TLS Certificate page, then select Save and test."
+	return "Not configured. Enter the credentials of the DNS provider " + code + " on the TLS Certificate page."
 }
 
 // providers returns the DNS provider codes that `lego dnshelp` lists, on
