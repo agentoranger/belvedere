@@ -51,30 +51,6 @@ func TestFailedSyncCountsNothing(t *testing.T) {
 	}
 }
 
-// A guest is told the check-in worked only when the visit is in the record,
-// so a failed read for a repeat fails it and stores nothing.
-func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
-	t.Parallel()
-	s, faults := breakable(t)
-	f := fit(t, s)
-	ctx := t.Context()
-	before := headOf(t, s)
-	faults.Fail("WHERE visit_id = ? AND type = 'check_in')", 0, errBroken)
-	repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0)
-	if !errors.Is(err, errBroken) || repeat {
-		t.Errorf("CheckIn while the record cannot be read: repeat %v, error %v, want the error of the failed read", repeat, err)
-	}
-	if _, err := f.Visit(ctx, storetest.VisitID(1)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("the visit after the failed check-in: error %v, want ErrNotFound", err)
-	}
-	if after := headOf(t, s); after != before {
-		t.Errorf("the chain head after the failed check-in: %+v, was %+v", after, before)
-	}
-	if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.SHA256, "", true, t0); err != nil || repeat {
-		t.Errorf("the same check-in once the database works: repeat %v, error %v, want it stored as a first request", repeat, err)
-	}
-}
-
 // An unreadable row taken for a change would copy a visit with no id.
 func TestChangesFailsOnARowItCannotRead(t *testing.T) {
 	t.Parallel()
@@ -88,41 +64,16 @@ func TestChangesFailsOnARowItCannotRead(t *testing.T) {
 	}
 }
 
-// A second publish event for a text would be a problem Verify reports.
-func TestRecordNDAsAppendsNothingWhenTheRecordCannotBeRead(t *testing.T) {
-	t.Parallel()
-	s, faults := breakable(t)
-	f := fit(t, s)
-	before := headOf(t, s)
-	faults.Fail("SELECT EXISTS (SELECT 1 FROM event WHERE type = 'publish')", 0, errBroken)
-	count, err := f.RecordNDAs(t.Context(), t0.Add(time.Hour))
-	if !errors.Is(err, errBroken) || count != 0 {
-		t.Errorf("RecordNDAs while the record cannot be read: %d events, error %v, want 0 and the error of the failed read", count, err)
-	}
-	if after := headOf(t, s); after != before {
-		t.Errorf("the chain head after the failed RecordNDAs: %+v, was %+v", after, before)
-	}
-}
-
-// The caller must get the error, not an empty kiosk with a one-time code.
+// The caller must get the error, not an empty kiosk with a one-time code,
+// and the failed read-back leaves no kiosk whose one-time code nobody saw.
 func TestCreateKioskFailsWhenTheNewRowCannotBeRead(t *testing.T) {
-	t.Parallel()
-	s, faults := breakable(t)
-	faults.Fail("FROM kiosk WHERE id = ?", 0, errBroken)
-	kiosk, _, err := s.CreateKiosk(t.Context(), "NYC", "Lobby", t0)
-	if !errors.Is(err, errBroken) || kiosk.ID != 0 {
-		t.Errorf("CreateKiosk while the new row cannot be read: kiosk %+v, error %v, want no kiosk and the error of the failed read", kiosk, err)
-	}
-}
-
-// A failed read-back leaves no kiosk whose one-time code nobody saw.
-func TestCreateKioskLeavesNoKioskWhenItFails(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
 	ctx := t.Context()
 	faults.Fail("FROM kiosk WHERE id = ?", 0, errBroken)
-	if _, _, err := s.CreateKiosk(ctx, "NYC", "Lobby", t0); !errors.Is(err, errBroken) {
-		t.Fatalf("CreateKiosk while the new row cannot be read: error %v, want the error of the failed read", err)
+	kiosk, _, err := s.CreateKiosk(ctx, "NYC", "Lobby", t0)
+	if !errors.Is(err, errBroken) || kiosk.ID != 0 {
+		t.Errorf("CreateKiosk while the new row cannot be read: kiosk %+v, error %v, want no kiosk and the error of the failed read", kiosk, err)
 	}
 	if kiosks, err := s.Kiosks(ctx); err != nil || len(kiosks) != 0 {
 		t.Errorf("the kiosks after the failed CreateKiosk: %+v, error %v, want none", kiosks, err)
@@ -447,26 +398,6 @@ func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
 	// The next run reads again, and caches what it reads.
 	if _, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || f.oldestDetail != formatTime(t0.Add(-day)) {
 		t.Errorf("the stored time of the oldest kept check-in after the next Purge: %q, error %v, want the earlier guest's", f.oldestDetail, err)
-	}
-}
-
-// A scan that cannot read says so, and the scheduler logs it and scans again
-// the next minute. Taken for a scan that found no visit due, it would leave
-// a visit open past its midnight with nothing to say why.
-func TestAutoCloseReportsAReadThatFails(t *testing.T) {
-	t.Parallel()
-	s, faults := breakable(t)
-	f := fit(t, s)
-	ctx := t.Context()
-	f.checkIn(t, 1, "Stayed Over", midnight.Add(-3*time.Hour))
-	for _, read := range []string{"SELECT COALESCE(MAX(seq), 0) FROM event", openBefore} {
-		faults.Fail(read, 0, errBroken)
-		if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); !errors.Is(err, errBroken) || closed != 0 {
-			t.Errorf("AutoClose while %q fails: closed %d, error %v, want 0 and the error of the failed statement", read, closed, err)
-		}
-	}
-	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 1 {
-		t.Errorf("the next AutoClose: closed %d, error %v, want the visit closed and no error", closed, err)
 	}
 }
 

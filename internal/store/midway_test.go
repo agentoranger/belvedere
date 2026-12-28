@@ -169,8 +169,8 @@ func TestCheckInThatFailsMidwayLeavesNothing(t *testing.T) {
 	guest := detail(1, "Ada Lovelace")
 	checkIn := func(ctx context.Context, f fixture, entry string) error {
 		repeat, err := f.CheckIn(ctx, f.kiosk, guest, f.nda.SHA256, entry, true, t0)
-		if err == nil && repeat {
-			return errors.New("the check-in was taken for a repeat")
+		if repeat {
+			return fmt.Errorf("the check-in was taken for a repeat, with the error %v", err)
 		}
 		return err
 	}
@@ -198,6 +198,9 @@ func TestCheckInThatFailsMidwayLeavesNothing(t *testing.T) {
 			intact(t, f.Store, 2, "after the second check-in")
 		},
 		ways: []midway{
+			// The read that tells a repeat from a first request: a guest is
+			// told the check-in worked only when the visit is in the record.
+			broken("WHERE visit_id = ? AND type = 'check_in')", 0),
 			broken("SELECT id, body_sha256 FROM nda_version", 0),
 			broken("INSERT INTO visitor_detail", 0),
 			broken(headRead, 0),
@@ -359,6 +362,9 @@ func TestCloseThatFailsMidwayClosesNothing(t *testing.T) {
 			},
 			run: func(ctx context.Context, f fixture, _ string) error {
 				n, err := f.AutoClose(ctx, "NYC", midnight, t0)
+				if err != nil && n != 0 {
+					return fmt.Errorf("reported %d visits closed with the error %v", n, err)
+				}
 				if err == nil && n != guests {
 					return fmt.Errorf("closed %d visits, want %d", n, guests)
 				}
@@ -366,7 +372,13 @@ func TestCloseThatFailsMidwayClosesNothing(t *testing.T) {
 			},
 			done: closed,
 			ways: []midway{
+				// A scan that cannot read says so, and the scheduler scans again
+				// the next minute. Taken for a scan that found no visit due, it
+				// would leave a visit open past its midnight with nothing to
+				// say why.
+				broken("SELECT COALESCE(MAX(seq), 0) FROM event", 0),
 				// The first read is outside the transaction, the second in it.
+				broken(due, 0),
 				broken(due, 1),
 				broken(headRead, 0),
 				broken("INSERT INTO event (", 2),
@@ -503,10 +515,14 @@ func TestSitePeopleThatFailMidwayAreNotReplaced(t *testing.T) {
 
 // A record from before the chain covered NDA texts gets their publish
 // events in one transaction: events for only some texts would fail Verify
-// for the others.
+// for the others. The read of whether the record holds any such event fails
+// the run too: taken for "none", it would give every text a second event.
 func TestRecordNDAsThatFailsMidwayAppendsNothing(t *testing.T) {
 	t.Parallel()
-	for _, way := range []midway{broken("INSERT INTO event (", 1), broken(headRead, 0), canceledAfter(headRead, 1)} {
+	for _, way := range []midway{
+		broken("SELECT EXISTS (SELECT 1 FROM event WHERE type = 'publish')", 0),
+		broken("INSERT INTO event (", 1), broken(headRead, 0), canceledAfter(headRead, 1),
+	} {
 		t.Run(way.name, func(t *testing.T) {
 			t.Parallel()
 			s, faults := breakable(t)
@@ -515,8 +531,12 @@ func TestRecordNDAsThatFailsMidwayAppendsNothing(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			way.plant(faults, cancel)
-			if n, err := s.RecordNDAs(ctx, t0); err == nil || n != 0 {
-				t.Errorf("RecordNDAs that fails at its second event: %d events, error %v, want 0 and an error", n, err)
+			want := errBroken
+			if way.canceled {
+				want = context.Canceled
+			}
+			if n, err := s.RecordNDAs(ctx, t0); !errors.Is(err, want) || n != 0 {
+				t.Errorf("RecordNDAs that fails: %d events, error %v, want 0 and the error %v", n, err, want)
 			}
 			if after := everything(t, s); after != before {
 				t.Errorf("the database after the failed RecordNDAs differs:\nbefore:\n%s\nafter:\n%s", before, after)
