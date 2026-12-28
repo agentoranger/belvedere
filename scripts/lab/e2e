@@ -1198,10 +1198,12 @@ story_restore() {
   in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || fail "the service log does not contain 'the database was replaced'"
 
   step 'a second provisioning changes nothing'
-  # The root job writes a file that this comparison covers once it has looked
-  # at the web server that was built again.
-  kiosk_until 90 "grep -qF \"\$(readlink $servers/current)\" /var/lib/visitor-update/system.json" ||
-    fail 'the root job did not report the web server that was built again in 90 seconds'
+  # The root job writes files that this comparison covers: one once it has
+  # looked at the web server that was built again, and the ACME client's list
+  # of providers, which it starts again whenever a request interrupts it.
+  kiosk_until 120 "grep -qF \"\$(readlink $servers/current)\" /var/lib/visitor-update/system.json &&
+    test -s /var/lib/visitor-update/acme-providers.json" ||
+    fail 'the root job did not report the web server that was built again and list the DNS providers in 120 seconds'
   before=$(state)
   again=$(provision)
   after=$(state)
