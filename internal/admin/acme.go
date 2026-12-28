@@ -2,12 +2,15 @@ package admin
 
 import (
 	"cmp"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/system"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // acmeCard is the Let's Encrypt card of the TLS Certificate page. The
@@ -37,12 +40,35 @@ type acmeCard struct {
 	// Record is the DNS-PERSIST-01 record the last run asked to be
 	// published, while that run's problem stands.
 	Record string
+	// Listed reports whether the root job listed the variables of the DNS
+	// provider that the form shows: Credentials and Optional are their
+	// fields, in the client's two groups, and Kept reports whether any has a
+	// saved value, and Opened whether one of the Optional ones has. Awaited
+	// reports whether that provider is the saved one, which the root job
+	// lists next.
+	Listed, Kept, Opened, Awaited bool
+	Credentials, Optional         []acmeVariable
+	// keeps are the names of the variables that have a saved value, and of
+	// is their provider. The card never holds a value.
+	keeps []string
+	of    string
 }
 
 type acmeRun struct {
 	system.ACMERun
 	When string
 }
+
+// acmeVariable is the field of one variable of the DNS provider.
+type acmeVariable struct {
+	system.Variable
+	// Saved marks a variable that has a value, which no page shows again.
+	Saved bool
+}
+
+// variableField is the prefix of the form field of a variable. A variable's
+// name holds no dot, so no other field of the form begins with it.
+const variableField = "var."
 
 func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.Info) acmeCard {
 	s := state.Status.ACME
@@ -53,6 +79,8 @@ func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.In
 		card.Next = h.when(r, s.Next)
 	}
 	card.Source = served != nil && s.Certificate != "" && served.Fingerprint == s.Certificate
+	kept := h.system.Credentials()
+	card.keeps, card.of = slices.Collect(maps.Keys(kept.Values)), kept.Provider
 	if strings.HasPrefix(s.Terms, "https://") {
 		card.Link = s.Terms
 	}
@@ -86,6 +114,49 @@ func (c *acmeCard) fill(form system.ACME) {
 	if len(c.Providers) == 0 {
 		c.Providers = []string{c.Code}
 	}
+	// The fields are those of the provider that the root job asked the
+	// client about. For another one, the page would take values under names
+	// that the root job then refuses.
+	c.Listed, c.Kept, c.Opened, c.Credentials, c.Optional = form.Method == "" && c.State.Listed == c.Code, false, false, nil, nil
+	c.Awaited = c.Name != "" && c.DNSProvider() == c.Code
+	if !c.Listed {
+		return
+	}
+	for _, variable := range c.State.Variables {
+		one := acmeVariable{Variable: variable, Saved: c.of == c.Code && slices.Contains(c.keeps, variable.Name)}
+		c.Kept, c.Opened = c.Kept || one.Saved, c.Opened || one.Saved && variable.Optional
+		if variable.Optional {
+			c.Optional = append(c.Optional, one)
+		} else {
+			c.Credentials = append(c.Credentials, one)
+		}
+	}
+}
+
+// saveCredentials stores the values sent for the DNS provider's variables,
+// before the choices that use them are saved. Values for a provider whose
+// variables the root job has not listed are refused: nothing says which of
+// them the provider reads. With another method the fields are hidden, and
+// what they hold is not saved.
+func (h *Handler) saveCredentials(r *http.Request, listed system.ACMEState, a system.ACME) error {
+	code := a.DNSProvider()
+	if code == "" {
+		return nil
+	}
+	values := map[string]string{}
+	for name, sent := range r.PostForm {
+		if variable, ok := strings.CutPrefix(name, variableField); ok && sent[0] != "" {
+			values[variable] = sent[0]
+		}
+	}
+	replace := ticked(r, "replace")
+	switch {
+	case len(values) == 0 && !replace:
+		return nil
+	case listed.Listed != code:
+		return web.Problem("Save the DNS provider first, then enter its credentials.")
+	}
+	return h.system.SaveCredentials(code, listed.Variables, values, replace)
 }
 
 // saveACME takes the card's buttons. A test orders from the CA's staging
@@ -120,6 +191,15 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 			a.Terms = accepted
 		}
 		a.On = a.On || do == "on"
+		// The choices are checked before the credentials are stored, so
+		// that a form refused for its hostname stores nothing.
+		checked, err := a.Clean()
+		if err == nil {
+			err = h.saveCredentials(r, state.Status.ACME, checked)
+		}
+		if h.unsaved(w, r, user, err, sent) {
+			return
+		}
 	case "renew":
 		why := ""
 		switch reported := state.Status.ACME; {

@@ -107,6 +107,25 @@ stay in the page, so a choice needs no script. */}}
       <label>DNS provider <select name="provider"{{if not .State.Providers}} aria-describedby="provider-hint"{{end}}>{{range .Providers}}<option{{if eq . $.ACME.Code}} selected{{end}}>{{.}}</option>{{end}}</select></label>
       {{if not .State.Providers}}<p class="note" id="provider-hint">All providers are listed once a hostname is saved.</p>{{end}}
     </div>
+    {{/* The fields are the variables that the ACME client lists for the saved
+    provider, which the slot names: another one selected above reads other
+    names. A value is typed and never shown again: the page says only that
+    one is saved. */ -}}
+    <div class="stack provider" id="credentials"{{if and $follows (not .Listed)}} data-live="2"{{end}}>
+    {{if .Listed}}
+      <p class="note">The credentials of <code>{{.Code}}</code>. Save another provider before entering its credentials.</p>
+      {{if .Credentials}}<fieldset>
+        <legend>Credentials</legend>
+        {{template "variables" .Credentials}}
+      </fieldset>{{end}}
+      {{if .Optional}}<details{{if .Opened}} open{{end}}>
+        <summary>Additional configuration</summary>
+        <div class="stack">{{template "variables" .Optional}}</div>
+      </details>{{end}}
+      {{if .Kept}}<label class="choice"><input type="checkbox" name="replace"> Replace the saved values <small>Removes every saved value that is left blank.</small></label>{{end}}
+    {{else if .Awaited}}<p class="note">The provider's credentials are entered here once the ACME client has listed them, within one minute.</p>
+    {{else}}<p class="note">The provider's credentials are entered here once it is saved.</p>{{end}}
+    </div>
     <fieldset>
       <legend>Private Key</legend>
       <label class="choice"><input type="radio" name="key" value="" {{if not .Form.Key}}checked{{end}}> ECDSA P-256 (recommended)</label>
@@ -182,6 +201,9 @@ stay in the page, so a choice needs no script. */}}
 </section>
 </div>
 {{end}}
+{{define "variables"}}{{range .}}
+        <label>{{.Name}} <input type="password" name="var.{{.Name}}" maxlength="4096" autocomplete="new-password"{{if or .Saved .About}} aria-describedby="var-{{.Name}}-hint"{{end}}></label>
+        {{if or .Saved .About}}<p class="note" id="var-{{.Name}}-hint">{{if .Saved}}A value is saved. Leave blank to keep it. {{end}}{{.About}}</p>{{end}}{{end}}{{end}}
 {{/* A browser that does not trust the new certificate shows what the page asks
 only once the page is opened again. A reload could send a form again. Where it
 has seen a trusted one, Strict-Transport-Security lets nobody past the new one

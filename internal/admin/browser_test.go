@@ -1079,9 +1079,10 @@ func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
 
 // The Let's Encrypt form while the ACME client runs its first test. What is
 // typed meanwhile stays, also when somebody else saves the form, and the DNS
-// providers, the result, the agreement and what the client lacks appear
-// around it. Another change is shown as soon as it is made, not only after
-// the test. A refused form beside it keeps what was typed as well.
+// providers, the fields of the provider's credentials, the result, the
+// agreement and what the client lacks appear around it. Another change is
+// shown as soon as it is made, not only after the test. A refused form
+// beside it keeps what was typed as well.
 func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1119,9 +1120,11 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "The credentials are missing.", Terms: "https://ca.example.net/terms.pdf", Providers: providers,
+		Variables: []system.Variable{{Name: "DNSUPDATE_NAMESERVER"}}, Listed: system.DefaultProvider,
 		Tested: &system.ACMERun{At: f.now, Steps: []system.Step{{Name: "Order", Problem: "refused"}}}}})
 	b.Wait("the result of the test", `!document.querySelector('[data-live]') && window.kept === true && document.querySelector('.acme').textContent.includes('The credentials are missing.') &&
-		document.querySelector('.acme form .steps')?.textContent === 'Order: refused' && !!document.querySelector('.acme form input[name=terms]')`, patience)
+		document.querySelector('.acme form .steps')?.textContent === 'Order: refused' && !!document.querySelector('.acme form input[name=terms]') &&
+		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password'`, patience)
 	if contact, asks := b.Do(`document.querySelector('input[name=contact]').value`), b.Do(asksFirst); contact != "new@example.com" || asks != true {
 		t.Errorf("the contact address typed during the test is now %q, asked about before the page is left: %v; want new@example.com and true", contact, asks)
 	}

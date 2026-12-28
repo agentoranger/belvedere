@@ -399,9 +399,11 @@ main,
    warning while the hostnames are restricted, TLS 1.2's cipher suites while
    TLS 1.2 is on (a refused TLS 1.2 keeps its tick but is off), why a
    post-quantum or FIPS mode refuses an option while that mode is selected,
-   the DNS provider while DNS-01 is, and the form of the chosen way to
-   replace the certificate. Hidden fields stay in the form, so their values
-   are still saved and come back with the choice. */
+   the DNS provider and its variables while DNS-01 is, and the form of the
+   chosen way to replace the certificate. Hidden fields stay in the form, so
+   their values are still saved and come back with the choice. The values of
+   a DNS provider's variables are the exception: they are taken only with
+   DNS-01. */
 form:not(:has(input[name="restrict"]:checked)) .lockout,
 form:not(:has(input[name="tls"][value="1.2"]:checked:enabled)) .tls12,
 form:has(input[name="tls"][value="1.2"]:checked:enabled) .tls13,
@@ -488,6 +490,10 @@ details.card {
   &[open] > summary {
     margin-block-end: var(--gap-fields);
   }
+}
+
+.provider > details[open] > summary {
+  margin-block-end: var(--gap-fields);
 }
 
 .columns {
