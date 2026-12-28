@@ -153,8 +153,8 @@ type Kiosk struct {
 	Key []byte
 }
 
-// CodeLifetime is how long a one-time enrollment code works.
-const CodeLifetime = 10 * time.Minute
+// codeLifetime is how long a one-time enrollment code works.
+const codeLifetime = 10 * time.Minute
 
 // codeLength: 8 characters of crypto/rand.Text give 40 bits, behind a rate
 // limit of five attempts in ten minutes.
@@ -194,7 +194,7 @@ func (s *Store) CreateKiosk(ctx context.Context, site, label string, now time.Ti
 	var k Kiosk
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `INSERT INTO kiosk (site, label, code_hash, code_expires_at, created_at)
-			VALUES (?, ?, ?, ?, ?)`, site, label, hashSecret(code), formatTime(now.Add(CodeLifetime)), formatTime(now))
+			VALUES (?, ?, ?, ?, ?)`, site, label, hashSecret(code), formatTime(now.Add(codeLifetime)), formatTime(now))
 		if err != nil {
 			return fmt.Errorf("create kiosk: %w", err)
 		}

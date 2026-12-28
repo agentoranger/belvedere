@@ -136,8 +136,8 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		want, _ := loadMigrations()
-		if version != len(want) || application != ApplicationID {
-			t.Errorf("after Open: user_version %d, application_id %#x, want the number of migrations and ApplicationID", version, application)
+		if version != len(want) || application != applicationID {
+			t.Errorf("after Open: user_version %d, application_id %#x, want the number of migrations and applicationID", version, application)
 		}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
@@ -327,37 +327,37 @@ func TestCheckOutAndUndo(t *testing.T) {
 	other.ID = 99
 	// The same check-out again, whose first answer was lost, even if a day
 	// began in between.
-	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(time.Second), out.Add(UndoWindow)); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(time.Second), out.Add(undoWindow)); err != nil {
 		t.Errorf("the same check-out again: error %v, want none", err)
 	}
 	if err := f.CheckOut(ctx, other, storetest.VisitID(1), midnight, out); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("check-out of a visit that another kiosk closed: error %v, want ErrNotOpen", err)
 	}
-	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrNotOpen) {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out.Add(undoWindow+time.Second)); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("the same check-out after the undo window: error %v, want ErrNotOpen", err)
 	}
 
 	if err := f.UndoCheckOut(ctx, other, storetest.VisitID(1), out.Add(time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo from another kiosk: error %v, want ErrUndo", err)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(undoWindow+time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo after the undo window: error %v, want ErrUndo", err)
 	}
 	// The undo window includes its last second.
-	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(UndoWindow)); err != nil {
-		t.Fatalf("undo exactly UndoWindow after the check-out: error %v, want the undo accepted", err)
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(undoWindow)); err != nil {
+		t.Fatalf("undo exactly undoWindow after the check-out: error %v, want the undo accepted", err)
 	}
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 1 {
 		t.Errorf("open visits after the undo: %+v, want 1 visit", list)
 	}
 	// The same undo again, whose first answer was lost.
-	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(2*UndoWindow)); err != nil {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(2*undoWindow)); err != nil {
 		t.Errorf("the same undo again: error %v, want none", err)
 	}
-	if err := f.UndoCheckOut(ctx, other, storetest.VisitID(1), out.Add(2*UndoWindow)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, other, storetest.VisitID(1), out.Add(2*undoWindow)); !errors.Is(err, ErrUndo) {
 		t.Errorf("the same undo from another kiosk: error %v, want ErrUndo", err)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(2*UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(2*undoWindow+time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("the same undo after the undo window: error %v, want ErrUndo", err)
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 4 {
@@ -898,7 +898,7 @@ func TestKioskEnrollment(t *testing.T) {
 	if _, err := s.Enroll(ctx, "WRONGCOD", nil, t0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Enroll with a wrong code: error %v, want ErrNotFound", err)
 	}
-	if _, err := s.Enroll(ctx, code, nil, t0.Add(CodeLifetime+time.Second)); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Enroll(ctx, code, nil, t0.Add(codeLifetime+time.Second)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Enroll with an expired code: error %v, want ErrNotFound", err)
 	}
 	token, err := s.Enroll(ctx, " "+strings.ToLower(code)+" ", nil, t0.Add(time.Minute))

@@ -31,8 +31,8 @@ var (
 	ErrUndo = errors.New("the check-out can no longer be undone")
 )
 
-// UndoWindow is how long after a check-out the same kiosk may undo it.
-const UndoWindow = 15 * time.Second
+// undoWindow is how long after a check-out the same kiosk may undo it.
+const undoWindow = 15 * time.Second
 
 func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := s.write.BeginTx(ctx, nil)
@@ -209,7 +209,7 @@ func latestIn(ctx context.Context, tx runner, id string) (checkIn, latest visit.
 }
 
 // CheckOut closes a visit open at the kiosk's site since its midnight. Sent
-// again within UndoWindow, as by a browser whose connection broke before the
+// again within undoWindow, as by a browser whose connection broke before the
 // answer, it changes nothing, and the guest can still undo it. Anything else
 // is ErrNotOpen, so a kiosk learns nothing of other visits.
 func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now time.Time) error {
@@ -221,7 +221,7 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 		if err != nil {
 			return err
 		}
-		if latest.Type == visit.CheckOut && latest.KioskID == k.ID && now.Sub(latest.At) <= UndoWindow {
+		if latest.Type == visit.CheckOut && latest.KioskID == k.ID && now.Sub(latest.At) <= undoWindow {
 			return nil
 		}
 		if checkIn.Site != k.Site || checkIn.At.Before(since.Truncate(time.Second)) || !latest.Type.Opens() {
@@ -235,7 +235,7 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 }
 
 // UndoCheckOut reopens a visit after a mistaken tap, from the same kiosk
-// within UndoWindow. Sent again within it, it changes nothing either.
+// within undoWindow. Sent again within it, it changes nothing either.
 func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.Time) error {
 	return s.compiledTx(ctx, func(tx *compiled) error {
 		_, latest, err := latestIn(ctx, tx, id)
@@ -245,7 +245,7 @@ func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.T
 		if err != nil {
 			return err
 		}
-		if latest.KioskID != k.ID || now.Sub(latest.At) > UndoWindow {
+		if latest.KioskID != k.ID || now.Sub(latest.At) > undoWindow {
 			return ErrUndo
 		}
 		if latest.Type == visit.CheckOutUndone {

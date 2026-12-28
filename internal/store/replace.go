@@ -38,9 +38,9 @@ const (
 	beforeReset     = "before-reset.db"
 )
 
-// SafetyCopyLife is how long a safety copy is kept, so someone with a shell
+// safetyCopyLife is how long a safety copy is kept, so someone with a shell
 // on the container can undo a mistaken step.
-const SafetyCopyLife = 7 * 24 * time.Hour
+const safetyCopyLife = 7 * 24 * time.Hour
 
 // ErrPending refuses a restore or reset while another awaits the restart.
 var ErrPending = errors.New("a restore or a reset is already waiting for the restart")
@@ -109,7 +109,7 @@ func (s *Store) safetyCopy(ctx context.Context, name string) error {
 	return nil
 }
 
-// ExpireSafetyCopies removes safety copies older than SafetyCopyLife, and
+// ExpireSafetyCopies removes safety copies older than safetyCopyLife, and
 // any unfinished one at once: copies are made only during a start.
 func (s *Store) ExpireSafetyCopies(now time.Time) error {
 	var errs []error
@@ -120,7 +120,7 @@ func (s *Store) ExpireSafetyCopies(now time.Time) error {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
 			errs = append(errs, err)
-		case now.Sub(info.ModTime()) > SafetyCopyLife:
+		case now.Sub(info.ModTime()) > safetyCopyLife:
 			errs = append(errs, removeDatabase(s.dir, name))
 		}
 	}
@@ -226,7 +226,7 @@ func check(ctx context.Context, path string) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application); err != nil {
 		return err
 	}
-	if application != ApplicationID {
+	if application != applicationID {
 		return Refused("the file is not a " + brand.Name + " database.")
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

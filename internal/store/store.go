@@ -30,9 +30,9 @@ import (
 	"github.com/agentoranger/belvedere/migrations"
 )
 
-// ApplicationID marks a file as this service's database; a restore upload
+// applicationID marks a file as this service's database; a restore upload
 // must carry it.
-const ApplicationID = 0x564b3031 // "VK01"
+const applicationID = 0x564b3031 // "VK01"
 
 // Store is an open database.
 type Store struct {
@@ -249,7 +249,7 @@ func (m migration) apply(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("migration %s: %w", m.name, err)
 	}
 	// PRAGMA takes no bound parameters; both values are constants here.
-	pragmas := fmt.Sprintf("PRAGMA user_version = %d; PRAGMA application_id = %d", m.version, ApplicationID)
+	pragmas := fmt.Sprintf("PRAGMA user_version = %d; PRAGMA application_id = %d", m.version, applicationID)
 	if _, err := tx.ExecContext(ctx, pragmas); err != nil {
 		tx.Rollback()
 		return fmt.Errorf("migration %s: %w", m.name, err)

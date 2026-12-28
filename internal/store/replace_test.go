@@ -862,18 +862,18 @@ func TestSafetyCopiesAreRemovedAfterSevenDays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := f.ExpireSafetyCopies(made.Add(SafetyCopyLife)); err != nil {
+	if err := f.ExpireSafetyCopies(made.Add(safetyCopyLife)); err != nil {
 		t.Fatal(err)
 	}
 	if left := beside(t, f.Store); len(left) != 4 {
-		t.Errorf("files left when the copies are exactly SafetyCopyLife old: %v, want all 4", left)
+		t.Errorf("files left when the copies are exactly safetyCopyLife old: %v, want all 4", left)
 	}
-	if err := f.ExpireSafetyCopies(made.Add(SafetyCopyLife + time.Minute)); err != nil {
+	if err := f.ExpireSafetyCopies(made.Add(safetyCopyLife + time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// Only the store's own copies are removed, and only the old ones.
 	if left := beside(t, f.Store); !slices.Equal(left, []string{beforeReset, "someone-elses.db"}) {
-		t.Errorf("files left one minute after SafetyCopyLife: %v, want the newer safety copy and someone-elses.db", left)
+		t.Errorf("files left one minute after safetyCopyLife: %v, want the newer safety copy and someone-elses.db", left)
 	}
 }
 
