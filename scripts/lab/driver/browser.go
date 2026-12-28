@@ -142,8 +142,10 @@ var standing = regexp.MustCompile(`<div class="said">\s*(?:<p class="alert" role
 // shows fails the run unless the page has the status, a notice in the slot
 // the status calls for (below 400 the status slot, from 400 the alert slot)
 // and nothing in the other, and returns the page. The handler tests pin the
-// words of notices, so texts are given only where they are the result, such
-// as a count or a refusal's reason; the notice must contain each.
+// words of notices, so texts are given only where they say what the lab's
+// stand-ins answered, which no handler test knows: the counts of a
+// directory sync, the collector's refusal of a TLS connection. The notice
+// must contain each.
 func (p page) shows(what string, status int, texts ...string) page {
 	p.returned(what, status)
 	m := slots.FindStringSubmatch(p.body)
@@ -346,7 +348,7 @@ func (b *browser) claim() {
 	code := state(issued)
 	form := url.Values{"code": {strings.TrimSpace(code)}, "new": {labs}, "again": {labs}}
 	b.stay().post("/admin/setup", form).returned("the setup page with the code that root issued", http.StatusSeeOther)
-	newBrowser(b.kiosk, true).post("/admin/setup", form).shows("the setup page with a code that was used", http.StatusUnauthorized, "incorrect, expired, or already used")
+	newBrowser(b.kiosk, true).post("/admin/setup", form).shows("the setup page with a code that was used", http.StatusUnauthorized)
 	must(os.Rename(filepath.Join(lab, "state", issued), filepath.Join(lab, "state", "used-"+b.kiosk)))
 	say("the first account got its password with a setup code, which works no second time")
 }
@@ -424,7 +426,7 @@ func (b *browser) signInAsHost() {
 // earliest today of all sites, which is yesterday at a site further east
 // in the hours after its midnight.
 func (b *browser) today() string {
-	return find(b.get("/admin/expected").body, `name="day" required min="[^"]*" max="[^"]*" value="(\d{4}-\d{2}-\d{2})"`, "today's date in the day field of the Expected page")[1]
+	return find(b.get("/admin/expected").body, `name="day"[^>]* value="(\d{4}-\d{2}-\d{2})"`, "today's date in the day field of the Expected page")[1]
 }
 
 func visitID() string {
@@ -532,7 +534,7 @@ func (b *browser) confirm() {
 	p := b.get("/admin/web")
 	m := regexp.MustCompile(`action="/admin/web/confirm"[^>]*>\s*<input type="hidden" name="serial" value="(\d+)">`).FindStringSubmatch(p.body)
 	want(m != nil, "the Web server page does not ask to confirm the change that narrows the settings:\n%s", p.body)
-	b.post("/admin/web/confirm", url.Values{"serial": {m[1]}}).shows("confirming the change", http.StatusOK, "Successfully confirmed the change")
+	b.post("/admin/web/confirm", url.Values{"serial": {m[1]}}).shows("confirming the change", http.StatusOK)
 	b.applied("/admin/web")
 	p = b.get("/admin/web")
 	want(!strings.Contains(p.body, `action="/admin/web/confirm"`), "the Web server page still asks to confirm the change after it was confirmed:\n%s", p.body)

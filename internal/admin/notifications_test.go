@@ -203,6 +203,11 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		!strings.Contains(body, "Microsoft Graph denied sending as visitors@example.com. The app registration requires the Exchange Online application role Application Mail.Send for this mailbox") {
 		t.Errorf("sending a test email from a mailbox without the Exchange Online role: status %d, body %s; want 502 and the message that Microsoft Graph denied sending as visitors@example.com", code, body)
 	}
+
+	// Off again: no delivery method is selected.
+	if code, body := post("/admin/notifications", url.Values{}); code != http.StatusOK || f.mail.On() || strings.Contains(body, `value="graph" selected`) || strings.Contains(body, `value="smtp" selected`) {
+		t.Errorf("turning email off: status %d, body %s; want 200, email off and no delivery method selected", code, body)
+	}
 }
 
 // Email through Microsoft 365 requires the app registration.

@@ -112,6 +112,13 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"m365":"save","cloud":"other"`) || !strings.Contains(f.logs.String(), `"changed":"microsoft 365"`) {
 		t.Errorf("the log does not record the save with \"m365\":\"save\",\"cloud\":\"other\" and \"changed\":\"microsoft 365\": %s", f.logs)
 	}
+	// The registration is not configured until it has a certificate.
+	if !strings.Contains(w.Body.String(), "No certificate has been generated.") {
+		t.Errorf("the answer to saving the registration does not say that no certificate has been generated: %s", w.Body)
+	}
+	if w := f.request("POST", "/admin/sources", session, entra); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured.") {
+		t.Errorf("enabling Entra ID with a registration that has no certificate: status %d, want 400 with \"The Microsoft 365 app registration is not configured.\"; body %s", w.Code, w.Body)
+	}
 
 	// Until the generated certificate is uploaded, Microsoft rejects it and
 	// the connection test says so.
@@ -144,6 +151,8 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `role="status">Successfully connected to Microsoft 365. The certificate was accepted.`) ||
 		strings.Count(body, "<td>Granted, not in use</td>") != 2 || !strings.Contains(body, "Last verified:") {
 		t.Fatalf("connection test after the certificate was uploaded to the app registration: status %d, want 200 with \"Successfully connected to Microsoft 365. The certificate was accepted.\" and 2 permissions as \"Granted, not in use\"; body %s", w.Code, body)
+	} else if strings.Contains(body, "<td>Granted</td>") || strings.Contains(body, `class="tag off"`) {
+		t.Errorf("connection test while nothing uses the registration: the page shows a permission as \"Granted\" or with a tag: %s", body)
 	}
 
 	// Entra ID can now be turned on, and its users can sign in.

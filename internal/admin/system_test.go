@@ -442,8 +442,12 @@ func TestCertificatePage(t *testing.T) {
 		t.Errorf("uploading the issued certificate again after a change that was undone: status %d, want 200 with \"paired it with the private key of the CSR\"", w.Code)
 	}
 	f.rootAnswers("", &certs.Bundle{Leaf: answer, Chain: []*x509.Certificate{authority}, Key: key})
-	if body := f.request("GET", certificatePath, session, nil).Body.String(); strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
+	body = f.request("GET", certificatePath, session, nil).Body.String()
+	if strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
 		t.Error("the page still shows the CSR whose certificate is in force")
+	}
+	if !strings.Contains(body, `<dt>Subject Alternative Names</dt><dd class="lines"><code>visitor.example.com</code></dd>`) || !strings.Contains(body, "<dt>Issuer</dt><dd>Example Root</dd>") {
+		t.Errorf("the page does not show the name and the issuer of the certificate in force: %s", body)
 	}
 	if _, _, waiting := f.system.Pending(); waiting {
 		t.Error("the CSR is still pending after its certificate is in force")
@@ -754,6 +758,9 @@ func TestUpdatesPageShowsARunThatWaits(t *testing.T) {
 	f.rootStatus(system.Status{Due: f.now.Add(17 * time.Minute)})
 	w := f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
 	shows("turned off while the run waits", "Not scheduled", false, w.Body.String())
+	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || strings.Contains(w.Body.String(), `name="automatic" checked`) {
+		t.Errorf("turning automatic updates off: status %d, update settings %+v, want 200, the updates off in the request, and the box not ticked on the page", w.Code, f.system.Request().Updates)
+	}
 
 	// After midnight, on a day that the schedule does not name, the root job
 	// tries it for less than an hour after its wait. The page does not name a
@@ -1470,6 +1477,11 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 				t.Errorf("while %s, the page shows %q", c.when, ban)
 			}
 		}
+	}
+	// With the module, the mode is refused only for what it does not allow.
+	w := f.request("POST", "/admin/web", session, url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "compress": {"zstd"}, "fips": {"required"}})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "FIPS mode does not allow the key exchange group X25519 (Curve25519).") || f.system.Request().Serial != 0 {
+		t.Errorf("requiring FIPS mode with X25519: status %d, want 400 with \"FIPS mode does not allow the key exchange group X25519 (Curve25519).\" and nothing saved: %s", w.Code, w.Body)
 	}
 }
 

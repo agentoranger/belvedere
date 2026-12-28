@@ -989,6 +989,7 @@ story_web() {
   root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
 
   step 'the logs are kept for the period chosen on the Settings page'
+  in_kiosk 'grep -q "\"log_days\": 90" /var/lib/visitor-update/system.json' || fail 'the logs of a new installation are not kept for 90 days'
   aged_logs 60 20
   play log-days 30
   kept=
@@ -1291,7 +1292,7 @@ EOF
   kiosk_until 20 "curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz | grep -q '\"alerts\":\[\"default_password\"\]'" ||
     fail "the bare kiosk's health check does not report exactly the alert default_password"
   serves 'v2[0-9.]*' || fail "after an upgrade of Alpine's package the web server is not the kiosk's own build"
-  lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'action="/admin/login"' ||
+  lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 --output /dev/null https://$kiosk/admin/login" ||
     fail 'the bare kiosk does not serve the sign-in page at its IP address'
   in_kiosk 'test ! -e /var/lib/visitor-update/setup.json' || fail 'a setup code is in force that nobody asked for'
   [ "$(lab_ssh "$builder" "curl --silent --insecure --max-time 5 --output /dev/null --write-out '%{http_code}' \

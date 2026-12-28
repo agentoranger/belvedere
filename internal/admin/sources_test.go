@@ -385,8 +385,8 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 		"the server&#39;s certificate is not issued by the configured CA or": func(v url.Values) { v.Set("ldap_host", "localhost") },
 	} {
 		body := save(http.StatusBadGateway, edit)
-		if !strings.Contains(body, want) {
-			t.Errorf("the page after the save does not contain %q: %s", want, body)
+		if !strings.Contains(body, want) || !strings.Contains(body, "Failed to connect to Active Directory") {
+			t.Errorf("the page after the save does not contain %q and \"Failed to connect to Active Directory\": %s", want, body)
 		}
 		if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 			t.Errorf("after the save that reports %q, the web.DirectoryFailed alert is not raised: alerts %v", want, f.alerts.List())
@@ -477,8 +477,8 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Fatalf("Ann's sign-in: status %d, body %s, want 303 and a __Host-admin cookie", w.Code, w.Body)
 	}
 	ann := map[string]string{"__Host-admin": cookie(w, "__Host-admin").Value}
-	if page := f.request("GET", "/admin/users", ann, nil); page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Active Directory") {
-		t.Errorf("GET /admin/users as an Administrator from the directory: status %d, want 200 and \"Active Directory\"", page.Code)
+	if page := f.request("GET", "/admin/users", ann, nil); page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Active Directory") || !strings.Contains(page.Body.String(), `href="/admin/users"`) {
+		t.Errorf("GET /admin/users as an Administrator from the directory: status %d, want 200, \"Active Directory\" and the link to the page in the navigation", page.Code)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"Ann Admin","user":`) || !strings.Contains(f.logs.String(), `"signed_in":"ldap"`) {
 		t.Errorf("the log does not record the sign-in with \"admin\":\"Ann Admin\" and \"signed_in\":\"ldap\": %s", f.logs)

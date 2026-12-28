@@ -144,8 +144,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 
 	// Without the box, Teams is off and the count is gone.
-	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Rejected by Teams") || strings.Contains(body, test) {
-		t.Errorf("disabling Teams: status %d, body %s; want 200, Teams off, no rejection count and no test form", code, body)
+	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Rejected by Teams") || strings.Contains(body, test) || strings.Contains(body, `name="teams" checked`) {
+		t.Errorf("disabling Teams: status %d, body %s; want 200, Teams off, the box not ticked, no rejection count and no test form", code, body)
 	}
 
 	// Without the cloud's Teams endpoint nothing is sent, and the page links

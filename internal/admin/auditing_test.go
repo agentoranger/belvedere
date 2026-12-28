@@ -172,11 +172,12 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	}
 	shows("<dt>Connection</dt><dd>UDP. Delivery is not acknowledged.</dd>")
 
-	// Off again: no collector status, the host name kept.
+	// Off again: no collector status, the host name kept. The protocol is the
+	// page's one list, and Disabled is its option without the attribute.
 	code, body = post(url.Values{"syslog_host": {"logs.example.com"}})
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || strings.Contains(body, "Not connected since") || strings.Contains(body, "Syslog Status") || strings.Contains(body, "Not encrypted.") ||
-		!strings.Contains(body, `name="syslog_host" value="logs.example.com"`) || f.audit.Forwarding().On {
-		t.Errorf("disabling forwarding: status %d, body %s; want 200, \"Successfully saved the settings.\", no collector status, the host name in the form, and forwarding off", code, body)
+		!strings.Contains(body, `name="syslog_host" value="logs.example.com"`) || strings.Contains(body, " selected>") || f.audit.Forwarding().On {
+		t.Errorf("disabling forwarding: status %d, body %s; want 200, \"Successfully saved the settings.\", no collector status, the host name in the form, no protocol selected, and forwarding off", code, body)
 	}
 }
 
@@ -350,6 +351,8 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
 		!strings.Contains(registration, "<td>SharePoint visitor log</td>") || !strings.Contains(registration, "<td>Granted, not in use</td>") {
 		t.Errorf("/admin/m365 before the visitor log is enabled does not list Sites.Selected for the SharePoint visitor log as \"Granted, not in use\": %s", registration)
+	} else if strings.Count(registration, "<td>Granted</td>") != 2 || strings.Contains(registration, `class="tag off"`) {
+		t.Errorf("/admin/m365 before the visitor log is enabled does not show exactly the 2 permissions of the sign-in as \"Granted\", or shows a tag: %s", registration)
 	}
 	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: The visitor log is disabled.`) {
 		t.Errorf("verifying the list while the visitor log is disabled: status %d, body %s; want 400 and the alert \"SharePoint: The visitor log is disabled.\"", code, body)
@@ -382,6 +385,8 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
 		strings.Contains(registration, "the SharePoint visitor log is disabled") {
 		t.Errorf("/admin/m365 while the visitor log is enabled lacks Sites.Selected or says that the SharePoint visitor log is disabled: %s", registration)
+	} else if strings.Count(registration, "<td>Granted</td>") != 3 || strings.Contains(registration, `class="tag off"`) {
+		t.Errorf("/admin/m365 while the visitor log is enabled does not show its permission and the 2 of the sign-in as \"Granted\", or shows a tag: %s", registration)
 	}
 
 	// The per-minute job writes the visit to the list.
@@ -391,6 +396,9 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	}
 	if items := f.provider.Items(site, "Visitor Log"); len(items) != 1 || items[0]["VisitorName"] != "Grace Hopper" || items[0]["VisitState"] != "On site" {
 		t.Fatalf("the SharePoint list has the items %+v; want one item with the VisitorName \"Grace Hopper\" and the VisitState \"On site\"", items)
+	}
+	if page := f.request("GET", "/admin/auditing", session, nil).Body.String(); !strings.Contains(page, "Status: No errors.") || slices.Contains(f.alerts.List(), web.SharePointFailed) {
+		t.Errorf("after a visit was written to the list, the Auditing page lacks \"Status: No errors.\", or the SharePoint alert is raised: alerts %v, page %s", f.alerts.List(), page)
 	}
 
 	// A rejected visit: the page shows since when and why; the alert is a
@@ -432,7 +440,7 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	// Off again: the list name kept, no status.
 	code, body = post("/admin/auditing", url.Values{"sharepoint_site": {address}, "sharepoint_list": {"Visitor Log"}})
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || strings.Contains(body, "Verify List") || strings.Contains(body, "Status:") || strings.Contains(body, "No visits written since") ||
-		!strings.Contains(body, `name="sharepoint_list" value="Visitor Log"`) || f.audit.Listing().On {
-		t.Errorf("disabling the visitor log: status %d, body %s; want 200, \"Successfully saved the settings.\", no list status, the list name in the form, and the visitor log off", code, body)
+		!strings.Contains(body, `name="sharepoint_list" value="Visitor Log"`) || strings.Contains(body, `name="sharepoint" checked`) || f.audit.Listing().On {
+		t.Errorf("disabling the visitor log: status %d, body %s; want 200, \"Successfully saved the settings.\", no list status, the list name in the form, the box not ticked, and the visitor log off", code, body)
 	}
 }
