@@ -217,27 +217,6 @@ func TestPurgeDuringCheckInsTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	purgedOnce(t, f.Store)
 }
 
-func TestPurgeFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	check := func(when string) {
-		t.Helper()
-		got := queryPlan(t, f.read, purgeFrom, formatTime(t0.Add(-time.Hour)), formatTime(t0), purgeAtOnce)
-		if !strings.Contains(got, "SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)") || !strings.Contains(got, "SEARCH d USING PRIMARY KEY (visit_id=?)") ||
-			strings.Contains(got, "SCAN") || strings.Contains(got, "TEMP B-TREE") {
-			t.Errorf("the query plan of purgeFrom %s does not read the check-ins between the two times by their index, or scans, or sorts:\n%s", when, got)
-		}
-	}
-	check("in a new database")
-	for n := range 50 {
-		f.checkIn(t, n+1, "Guest", t0.Add(-time.Duration(n)*time.Hour))
-	}
-	if _, err := f.write.ExecContext(t.Context(), "ANALYZE"); err != nil {
-		t.Fatal(err)
-	}
-	check("after ANALYZE")
-}
-
 // A check-in exactly at the time given is not due. A run whose cached time
 // is that time reads nothing at all.
 func TestPurgeOpensNoTransactionWhenNothingIsDue(t *testing.T) {

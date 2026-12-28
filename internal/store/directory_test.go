@@ -259,31 +259,6 @@ func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	}
 }
 
-// A site's Hosts are read through the index of each site's users and matched
-// to its people through their accounts' index: read by user, every user
-// would be looked at for each site.
-func TestHostsOfASiteAreReadByTheSite(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	plan := queryPlan(t, s.read, sitePeople, "NYC", RoleHost)
-	if !strings.Contains(plan, "USING COVERING INDEX user_site_site (site=?)") || !strings.Contains(plan, "site_person_user (user_id=? AND site=?)") ||
-		strings.Contains(plan, "SCAN") {
-		t.Errorf("the Hosts of a site are not read from the index of each site's users and checked through the index of the people's accounts:\n%s", plan)
-	}
-}
-
-// A sync finds the accounts of a site's people through the indexes of the
-// identities, and reads no identity it does not ask for.
-func TestSyncFindsAccountsByIndex(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	plan := queryPlan(t, s.read, accountsOf, `[["entra","upn","ldap"]]`)
-	if !strings.Contains(plan, "user_identity USING PRIMARY KEY (source=? AND subject=?)") || !strings.Contains(plan, "user_identity_upn (upn=?)") ||
-		strings.Contains(plan, "SCAN user_identity") {
-		t.Errorf("the accounts of a site's people are not found through the indexes of the identities:\n%s", plan)
-	}
-}
-
 // A search matches name, user principal name, address or the form's listed
 // text in any case, within one site, sorted by name, up to the limit.
 func TestFindPeopleSearchesOneSite(t *testing.T) {

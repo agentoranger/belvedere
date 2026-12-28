@@ -464,3 +464,99 @@ func TestPlanProblems(t *testing.T) {
 		t.Errorf("the allowances used: %q, want %q", got, "user, a sort")
 	}
 }
+
+// pinned is one statement whose plan must name the index it reads by: a
+// property alone would accept a plan that reads the whole of an index.
+type pinned struct {
+	name, query string
+	args        []any
+	// stats is true where the plan must hold with statistics too.
+	stats bool
+	// The plan begins with starts, contains each of has and none of lacks.
+	starts     string
+	has, lacks []string
+}
+
+// The statements that must stay cheap as the record grows, each read through
+// the index named here: in a new database, and where stats is set also after
+// ANALYZE, which the Database page's Optimize runs.
+func TestPlansReadThroughTheirIndexes(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	const day = 24 * time.Hour
+	now, sorts := formatTime(t0), []string{"TEMP B-TREE"}
+	search := func(name string, filter Filter, oldest, index string, lacks []string) pinned {
+		query, args := visitsQuery(filter, oldest)
+		return pinned{name: name, query: query, args: args, has: []string{index}, lacks: lacks}
+	}
+	plans := []pinned{
+		// The purge walks the check-ins by time from its cached oldest one.
+		{name: "purgeFrom", query: purgeFrom, args: []any{formatTime(t0.Add(-time.Hour)), now, purgeAtOnce}, stats: true,
+			has:   []string{"SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)", "SEARCH d USING PRIMARY KEY (visit_id=?)"},
+			lacks: []string{"SCAN", "TEMP B-TREE"}},
+		{name: "oldestFrom", query: oldestFrom, args: []any{now}, stats: true,
+			has:   []string{"SEARCH c USING INDEX event_check_in_every_site (at>?)", "SEARCH d USING PRIMARY KEY (visit_id=?)"},
+			lacks: []string{"SCAN", "TEMP B-TREE"}},
+		// The scheduler's per-minute queries must not grow with the record.
+		// For a single MIN, SQLite reports the table walk as a SEARCH.
+		{name: "oldestKept", query: oldestKept, starts: "SEARCH d USING PRIMARY KEY\n"},
+		{name: "openSince", query: openSince, args: []any{"NYC", now, 0},
+			has: []string{"SEARCH n USING INTEGER PRIMARY KEY (rowid>?)", "SEARCH c USING INDEX event_check_in (visit_id=?)"}},
+		{name: "openNext", query: openNext, args: []any{"NYC", now, formatTime(t0.Add(-day)), "NYC", now, 0},
+			has:   []string{"SEARCH c USING INDEX event_check_in_at (site=? AND at>? AND at<?)", "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)"},
+			lacks: []string{"SCAN c", "SCAN n"}},
+		// A site's Hosts are read through the index of each site's users and
+		// matched to its people through their accounts' index: read by user,
+		// every user would be looked at for each site.
+		{name: "sitePeople", query: sitePeople, args: []any{"NYC", RoleHost},
+			has: []string{"USING COVERING INDEX user_site_site (site=?)", "site_person_user (user_id=? AND site=?)"}, lacks: []string{"SCAN"}},
+		// A sync finds the accounts of a site's people through the indexes of
+		// the identities, and reads no identity it does not ask for.
+		{name: "accountsOf", query: accountsOf, args: []any{`[["entra","upn","ldap"]]`},
+			has: []string{"user_identity USING PRIMARY KEY (source=? AND subject=?)", "user_identity_upn (upn=?)"}, lacks: []string{"SCAN user_identity"}},
+		// A search by date reads only the check-ins in its date range.
+		search("by date, one site", Filter{Site: "NYC", From: t0, To: t0.Add(day), Limit: 51}, "",
+			"SEARCH c USING COVERING INDEX event_check_in_at (site=? AND at>? AND at<?)", nil),
+		search("by date, every site", Filter{From: t0, To: t0.Add(day), Limit: 51}, "",
+			"SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)", nil),
+		search("by date, an export", Filter{From: t0, To: t0.Add(day)}, "",
+			"SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)", nil),
+		// A search by text reads back only to the oldest visit with details.
+		search("by text, every site", Filter{Query: "doe", Limit: 501}, now,
+			"SEARCH c USING INDEX event_check_in_every_site (at>?)", sorts),
+		search("by text, one site", Filter{Query: "doe", Site: "NYC", Limit: 501}, now,
+			"SEARCH c USING INDEX event_check_in_at (site=? AND at>?)", sorts),
+		// The newest page is read backward by index with no sort, so a site
+		// with few visits need not read the record back to its start.
+		search("the newest visits, every site", Filter{Limit: 51}, "",
+			"SCAN c USING INDEX event_check_in_every_site", sorts),
+		search("the newest visits, one site", Filter{Site: "NYC", Limit: 51}, "",
+			"SEARCH c USING COVERING INDEX event_check_in_at (site=?)", sorts),
+		search("the newest visits, a Host with one site", Filter{Sites: []string{"NYC"}, Limit: 51}, "",
+			"SEARCH c USING COVERING INDEX event_check_in_at (site=?)", sorts),
+		search("the newest visits, one site of a Host with two", Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "",
+			"SEARCH c USING COVERING INDEX event_check_in_at (site=?)", sorts),
+	}
+	check := func(when string, all bool) {
+		t.Helper()
+		for _, c := range plans {
+			if !all && !c.stats {
+				continue
+			}
+			got := queryPlan(t, f.read, c.query, c.args...)
+			missing := func(part string) bool { return !strings.Contains(got, part) }
+			found := func(part string) bool { return strings.Contains(got, part) }
+			if !strings.HasPrefix(got, c.starts) || slices.ContainsFunc(c.has, missing) || slices.ContainsFunc(c.lacks, found) {
+				t.Errorf("%s, %s: the query plan must begin with %q, contain each of %q and none of %q:\n%s", c.name, when, c.starts, c.has, c.lacks, got)
+			}
+		}
+	}
+	check("in a new database", true)
+	for n := range 50 {
+		f.checkIn(t, n+1, "Guest", t0.Add(-time.Duration(n)*time.Hour))
+	}
+	if _, err := f.write.ExecContext(t.Context(), "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	check("after ANALYZE", false)
+}
