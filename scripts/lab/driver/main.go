@@ -1219,7 +1219,7 @@ func letsEncryptHTTP(admin *browser) {
 			return false
 		}
 		p = next
-		return !strings.Contains(p.body, "<span>Challenge name: ") && strings.Contains(p.body, "<span>Test order: ")
+		return !strings.Contains(p.body, "<span>Challenge name: ") && (strings.Contains(p.body, "<span>Test: passed, ") || strings.Contains(p.body, "<span>Test order: "))
 	},
 		func() string { return "the HTTP-01 test did not finish within 3 minutes:\n" + p.body })
 	want(strings.Contains(p.body, "<span>Test: passed, "), "the HTTP-01 test did not pass:\n%s", p.body)
