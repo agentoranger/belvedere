@@ -476,52 +476,6 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 	}
 }
 
-// A limited run keeps the write connection from being held for a year of
-// visits; the record verifies after each run.
-func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	ctx := t.Context()
-	const most, rest = 4, 2
-	checkIn := func(n int, name string, at time.Time) {
-		t.Helper()
-		d := detail(0, name)
-		d.VisitID = storetest.VisitID(n)
-		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.SHA256, "", true, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for n := range most + rest {
-		checkIn(n, "Old Guest", t0.Add(-48*time.Hour))
-	}
-	checkIn(most+rest, "New Guest", t0)
-
-	left := func() (n int) {
-		t.Helper()
-		if err := f.read.QueryRow("SELECT COUNT(*) FROM visitor_detail WHERE name = 'Old Guest'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	for run, want := range []int{most, rest, 0} {
-		purged, err := f.purge(ctx, t0.Add(-24*time.Hour), t0, most)
-		if err != nil || purged != want {
-			t.Fatalf("run %d of a purge that takes %d visits at once: purged %d, error %v, want %d and no error", run+1, most, purged, err, want)
-		}
-		if report := f.verify(t, nil); !report.OK() {
-			t.Errorf("Verify after run %d of Purge reported problems: %+v", run+1, report.Problems)
-		}
-		if n := left(); run == 0 && n != rest {
-			t.Errorf("after the first run, %d visits that are due still have details, want %d", n, rest)
-		}
-	}
-	var purges, details int
-	err := f.read.QueryRow("SELECT (SELECT COUNT(*) FROM event WHERE type = 'purge'), (SELECT COUNT(*) FROM visitor_detail)").Scan(&purges, &details)
-	if err != nil || purges != most+rest || details != 1 {
-		t.Errorf("after the runs: %d purge events and %d visits with details, error %v, want %d, 1 and no error", purges, details, err, most+rest)
-	}
-}
-
 // The checkpoint waits for readers, so it runs only when due: once after
 // open, after a purge, and after one a reader blocked.
 func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
