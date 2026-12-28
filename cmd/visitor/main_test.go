@@ -1225,7 +1225,7 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 	}
 
 	// With a retention period of one day, the visit of two days ago is due.
-	if err := s.live.SaveGeneral(ctx, "", "", "1"); err != nil {
+	if err := s.live.SaveGeneral(ctx, settings.General{Retention: "1"}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

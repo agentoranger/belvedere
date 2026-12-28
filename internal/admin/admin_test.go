@@ -460,7 +460,7 @@ func TestSignInPageShowsFormAndOrganization(t *testing.T) {
 	if strings.Count(page, " required ") != 2 || strings.Count(page, `class="belvedere"`) != 1 {
 		t.Errorf("the sign-in page: %d required fields, want 2; %d elements with class=\"belvedere\", want 1", strings.Count(page, " required "), strings.Count(page, `class="belvedere"`))
 	}
-	if err := f.settings.SaveGeneral(t.Context(), "Example Aerospace", "https://desk.example.com", ""); err != nil {
+	if err := f.settings.SaveGeneral(t.Context(), settings.General{Organization: "Example Aerospace", Address: "https://desk.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, `<hgroup><p>Example Aerospace</p><h1>Staff Sign-in</h1></hgroup>`) {
@@ -1442,7 +1442,7 @@ func TestKiosks(t *testing.T) {
 	}
 
 	// Without a public address the device opens the address of the request.
-	if err := f.settings.SaveGeneral(t.Context(), "", "", ""); err != nil {
+	if err := f.settings.SaveGeneral(t.Context(), settings.General{}); err != nil {
 		t.Fatal(err)
 	}
 	w = f.request("POST", "/admin/kiosks", session, url.Values{"site": {"NYC"}, "label": {"Lobby"}}, func(r *http.Request) { r.Host = "10.0.0.5:8443" })

@@ -177,6 +177,18 @@ func (c *Current) RetentionDays() int {
 	return int(c.Retention / (24 * time.Hour))
 }
 
+// General returns the Settings page's own values as its form shows them.
+func (c *Current) General() General {
+	g := General{Organization: c.Organization}
+	if c.Address != nil {
+		g.Address = c.Address.String()
+	}
+	if c.Retention > 0 {
+		g.Retention = strconv.Itoa(c.RetentionDays())
+	}
+	return g
+}
+
 // Callback returns the URL to which Entra ID redirects after a sign-in, or
 // "" if the public address is not set.
 func (c *Current) Callback() string {

@@ -69,7 +69,7 @@ func TestSavedSettingsAreReadBack(t *testing.T) {
 	if err := live.SaveSite(ctx, "STL", " Saint   Louis ", " America/Chicago ", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := live.SaveGeneral(ctx, "Example Aerospace", "https://visitor.example.com/", "90"); err != nil {
+	if err := live.SaveGeneral(ctx, General{Organization: "Example Aerospace", Address: "https://visitor.example.com/", Retention: "90"}); err != nil {
 		t.Fatal(err)
 	}
 	now := live.Get()
@@ -114,7 +114,7 @@ func TestSavedSettingsAreReadBack(t *testing.T) {
 	// The stylesheets' name changes when something a page shows changes,
 	// and only then.
 	look := now.Look
-	if err := live.SaveGeneral(ctx, "Example Aerospace", "https://visitor.example.com", "30"); err != nil {
+	if err := live.SaveGeneral(ctx, General{Organization: "Example Aerospace", Address: "https://visitor.example.com", Retention: "30"}); err != nil {
 		t.Fatal(err)
 	}
 	if live.Get().Look != look {
@@ -164,16 +164,16 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 		"a site name longer than maxName":              live.SaveSite(ctx, "NYC", strings.Repeat("n", maxName+1), "UTC", ""),
 		"a site name with a control character":         live.SaveSite(ctx, "NYC", "New\aYork", "UTC", ""),
 		"a front desk address that is not ASCII":       live.SaveSite(ctx, "NYC", "", "UTC", "zo\u00eb@example.com"),
-		"an organization name that is not valid UTF-8": live.SaveGeneral(ctx, "Example\xff", "", ""),
+		"an organization name that is not valid UTF-8": live.SaveGeneral(ctx, General{Organization: "Example\xff"}),
 		"a welcome message with a control character":   live.SaveWelcome(ctx, "Wel\acome"),
 		"a heading with a control character":           live.SaveHeading(ctx, "Agree\ament"),
-		"a public address with the http scheme":        live.SaveGeneral(ctx, "", "http://visitor.example.com", ""),
-		"a public address with a path":                 live.SaveGeneral(ctx, "", "https://visitor.example.com/desk", ""),
-		"a public address with a user name":            live.SaveGeneral(ctx, "", "https://admin@visitor.example.com", ""),
-		"a public address with a query":                live.SaveGeneral(ctx, "", "https://visitor.example.com?x=1", ""),
-		"a retention period of 0 days":                 live.SaveGeneral(ctx, "", "", "0"),
-		"a retention period that is not a number":      live.SaveGeneral(ctx, "", "", "a year"),
-		"a retention period of 36501 days":             live.SaveGeneral(ctx, "", "", "36501"),
+		"a public address with the http scheme":        live.SaveGeneral(ctx, General{Address: "http://visitor.example.com"}),
+		"a public address with a path":                 live.SaveGeneral(ctx, General{Address: "https://visitor.example.com/desk"}),
+		"a public address with a user name":            live.SaveGeneral(ctx, General{Address: "https://admin@visitor.example.com"}),
+		"a public address with a query":                live.SaveGeneral(ctx, General{Address: "https://visitor.example.com?x=1"}),
+		"a retention period of 0 days":                 live.SaveGeneral(ctx, General{Retention: "0"}),
+		"a retention period that is not a number":      live.SaveGeneral(ctx, General{Retention: "a year"}),
+		"a retention period of 36501 days":             live.SaveGeneral(ctx, General{Retention: "36501"}),
 		"an unknown mode":                              live.SaveMode(ctx, "sepia"),
 		"a theme with ink and surface of one color":    live.SaveTheme(ctx, web.Theme{Light: web.Palette{Ink: "#FFFFFF", Accent: "#265DFA", Surface: "#FFFFFF"}, Dark: web.DefaultTheme().Dark, Tint: 15, Corners: "soft", Icons: "duotone"}),
 	}
@@ -268,13 +268,13 @@ func TestRetentionPeriodLimits(t *testing.T) {
 	ctx := t.Context()
 	live, _ := load(t)
 	for _, days := range []int{1, maxRetention} {
-		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); err != nil || live.Get().RetentionDays() != days {
+		if err := live.SaveGeneral(ctx, General{Retention: fmt.Sprint(days)}); err != nil || live.Get().RetentionDays() != days {
 			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want no error and %d days", days, err, live.Get().RetentionDays(), days)
 		}
 	}
 	for _, days := range []int{0, maxRetention + 1} {
 		var problem web.Problem
-		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); !errors.As(err, &problem) || live.Get().RetentionDays() != maxRetention {
+		if err := live.SaveGeneral(ctx, General{Retention: fmt.Sprint(days)}); !errors.As(err, &problem) || live.Get().RetentionDays() != maxRetention {
 			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want a Problem and the period unchanged at %d days", days, err, live.Get().RetentionDays(), maxRetention)
 		}
 	}
@@ -366,7 +366,7 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 
 	// A value that is already set belongs to the Administrator: the file
 	// never changes it.
-	if err := live.SaveGeneral(ctx, "Example Aerospace", "", "90"); err != nil {
+	if err := live.SaveGeneral(ctx, General{Organization: "Example Aerospace", Retention: "90"}); err != nil {
 		t.Fatal(err)
 	}
 	took, wrong = live.Seed(ctx, env(map[string]string{
@@ -382,7 +382,7 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 
 	// A value an Administrator cleared stays empty: the file does not act
 	// as a default.
-	if err := live.SaveGeneral(ctx, "Example Aerospace", "", ""); err != nil {
+	if err := live.SaveGeneral(ctx, General{Organization: "Example Aerospace"}); err != nil {
 		t.Fatal(err)
 	}
 	took, wrong = live.Seed(ctx, env(map[string]string{
@@ -434,7 +434,7 @@ func TestNewInstallationStartsWithARetentionPeriod(t *testing.T) {
 	// An Administrator who saves the page keeps the period or clears it.
 	for typed, want := range map[string]int{"730": 730, "": 0} {
 		_, db = load(t)
-		if err := start(db, none, 0, 730).SaveGeneral(ctx, "", "", typed); err != nil {
+		if err := start(db, none, 0, 730).SaveGeneral(ctx, General{Retention: typed}); err != nil {
 			t.Fatal(err)
 		}
 		start(db, file("30"), 0, want)
@@ -447,7 +447,7 @@ func TestNewInstallationStartsWithARetentionPeriod(t *testing.T) {
 	}
 	start(db, none, 0, 0)
 	live, db = load(t)
-	if err := live.SaveGeneral(ctx, "Example Aerospace", "", ""); err != nil {
+	if err := live.SaveGeneral(ctx, General{Organization: "Example Aerospace"}); err != nil {
 		t.Fatal(err)
 	}
 	start(db, none, 0, 0)
@@ -471,10 +471,10 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	if took, wrong := live.Seed(ctx, func(string) string { return "" }); len(took) != 0 || len(wrong) != 0 {
 		t.Fatalf("Seed without any values: applied %v, errors %v, want neither", took, wrong)
 	}
-	if err := live.SaveGeneral(ctx, "", "https://kiosk.example.com", "90"); err != nil {
+	if err := live.SaveGeneral(ctx, General{Address: "https://kiosk.example.com", Retention: "90"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := live.SaveGeneral(ctx, "", "", ""); err != nil {
+	if err := live.SaveGeneral(ctx, General{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := live.SaveSite(ctx, "NYC", "", "America/New_York", ""); err != nil {
@@ -499,10 +499,10 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	// the file's value still applies at the next start.
 	live, db = load(t)
 	var problem web.Problem
-	if err := live.SaveGeneral(ctx, "", "", "0"); !errors.As(err, &problem) {
+	if err := live.SaveGeneral(ctx, General{Retention: "0"}); !errors.As(err, &problem) {
 		t.Fatalf("SaveGeneral with a retention period of 0 days: error %v, want a Problem", err)
 	}
-	if err := live.SaveGeneral(ctx, "Example Aerospace", "", ""); err != nil {
+	if err := live.SaveGeneral(ctx, General{Organization: "Example Aerospace"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := live.RemoveSite(ctx, "NYC", time.Now()); err == nil {
@@ -519,7 +519,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	// A database can hold a value without the record that it was set. A
 	// start adds the record, so the value stays cleared once cleared.
 	live, db = load(t)
-	if err := live.SaveGeneral(ctx, "", "", "90"); err != nil {
+	if err := live.SaveGeneral(ctx, General{Retention: "90"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PutSettings(ctx, map[string]string{keySeeded: ""}); err != nil {
@@ -531,7 +531,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	if took, wrong := next.Seed(ctx, func(string) string { return "" }); len(took) != 0 || len(wrong) != 0 {
 		t.Fatalf("Seed without any values: applied %v, errors %v, want neither", took, wrong)
 	}
-	if err := next.SaveGeneral(ctx, "", "", ""); err != nil {
+	if err := next.SaveGeneral(ctx, General{}); err != nil {
 		t.Fatal(err)
 	}
 	if next, err = Load(ctx, db, "v1.2.3", library(t)); err != nil {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
+	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
@@ -71,7 +72,7 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 
 	// With the last two settings, the Entra ID Administrator's checklist is
 	// gone; the local Administrator still has one step.
-	if err := f.settings.SaveGeneral(ctx, "Example Aerospace", origin, "365"); err != nil {
+	if err := f.settings.SaveGeneral(ctx, settings.General{Organization: "Example Aerospace", Address: origin, Retention: "365"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.audit.Save(ctx, audit.Settings{Syslog: audit.Syslog{Way: audit.UDP, Host: "127.0.0.1", Port: 514}}); err != nil {
@@ -102,7 +103,7 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 	if page := home(session); !strings.Contains(page, "4 of 6 steps completed.") || !strings.Contains(page, site) {
 		t.Errorf("the home page after every site was removed lacks \"4 of 6 steps completed.\" or the open step %s:\n%s", site, page)
 	}
-	if err := f.settings.SaveGeneral(ctx, "Example Aerospace", origin, ""); err != nil {
+	if err := f.settings.SaveGeneral(ctx, settings.General{Organization: "Example Aerospace", Address: origin}); err != nil {
 		t.Fatal(err)
 	}
 	retention := open("Set the retention period", "/admin/settings", "Settings")

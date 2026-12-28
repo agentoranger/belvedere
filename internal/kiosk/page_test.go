@@ -295,7 +295,7 @@ func TestWelcomeScreenShowsUploadedBranding(t *testing.T) {
 	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.settings.SaveGeneral(ctx, "Example & Sons", "", ""); err != nil {
+	if err := f.settings.SaveGeneral(ctx, settings.General{Organization: "Example & Sons"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.settings.SaveWelcome(ctx, "Good to see <you>."); err != nil {

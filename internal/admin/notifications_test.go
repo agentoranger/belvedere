@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -59,7 +60,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	}
 
 	// Messages use the organization's name, accent color and logo.
-	if err := f.settings.SaveGeneral(ctx, "Acme Works", origin, "365"); err != nil {
+	if err := f.settings.SaveGeneral(ctx, settings.General{Organization: "Acme Works", Address: origin, Retention: "365"}); err != nil {
 		t.Fatal(err)
 	}
 	var logo bytes.Buffer

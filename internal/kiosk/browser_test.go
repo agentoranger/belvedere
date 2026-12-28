@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/browsertest"
+	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -1085,7 +1086,7 @@ func reloadScene(t *testing.T) {
 
 	// A new organization name and look: the idle kiosk reloads and shows
 	// both.
-	if err := f.settings.SaveGeneral(t.Context(), "Example Aerospace", "", ""); err != nil {
+	if err := f.settings.SaveGeneral(t.Context(), settings.General{Organization: "Example Aerospace"}); err != nil {
 		t.Fatal(err)
 	}
 	teal := web.Presets[1].Theme

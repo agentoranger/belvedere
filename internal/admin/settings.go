@@ -14,9 +14,7 @@ import (
 // The Settings page.
 
 type settingsPage struct {
-	Organization string
-	Address      string
-	Retention    string
+	settings.General
 	// LogDays is the logs' retention period in the form. Reported is false
 	// before the root job's first report of the period: the form then has no
 	// field, so that no save shortens a period the page did not show.
@@ -30,13 +28,7 @@ type settingsPage struct {
 
 func (h *Handler) settingsData(r *http.Request) settingsPage {
 	now := h.settings.Get()
-	page := settingsPage{Organization: now.Organization, Here: "https://" + r.Host, Callback: now.Callback()}
-	if now.Address != nil {
-		page.Address = now.Address.String()
-	}
-	if now.Retention > 0 {
-		page.Retention = strconv.Itoa(now.RetentionDays())
-	}
+	page := settingsPage{General: now.General(), Here: "https://" + r.Host, Callback: now.Callback()}
 	if days := h.system.Look().LogDays(); days > 0 {
 		page.LogDays, page.Reported = strconv.Itoa(days), true
 	}
@@ -48,13 +40,13 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request, user stor
 }
 
 func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user store.User) {
-	organization, address, retention := r.PostFormValue("organization"), r.PostFormValue("address"), r.PostFormValue("retention")
+	sent := settings.General{Organization: r.PostFormValue("organization"), Address: r.PostFormValue("address"), Retention: r.PostFormValue("retention")}
 	// The logs belong to root, so their period is a request to the root job.
 	// Both parts of the form are checked before either is stored, and the
 	// request goes first, since only it can still be refused.
 	kept := h.system.Look().LogDays()
 	days := kept
-	err := settings.CheckGeneral(organization, address, retention)
+	err := settings.CheckGeneral(sent)
 	if r.PostForm.Has("log_days") && err == nil {
 		days = number(r, "log_days")
 		err = system.CheckLogDays(days)
@@ -64,11 +56,11 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 		err = h.system.SaveLogDays(days)
 	}
 	if err == nil {
-		err = h.settings.SaveGeneral(r.Context(), organization, address, retention)
+		err = h.settings.SaveGeneral(r.Context(), sent)
 	}
 	if h.unsaved(w, r, user, err, func() content {
 		page := h.settingsData(r)
-		page.Organization, page.Address, page.Retention = organization, address, retention
+		page.General = sent
 		if r.PostForm.Has("log_days") {
 			page.LogDays = r.PostFormValue("log_days")
 		}

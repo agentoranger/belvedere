@@ -156,13 +156,17 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	})
 }
 
+// General holds the Settings page's own values as its form has them. An empty
+// value clears the setting.
+type General struct{ Organization, Address, Retention string }
+
 // general validates the values of SaveGeneral and returns them by their keys.
-func general(organization, address, retention string) (map[string]string, error) {
-	organization, err := line("Organization name", organization, maxName)
+func general(g General) (map[string]string, error) {
+	organization, err := line("Organization name", g.Organization, maxName)
 	if err != nil {
 		return nil, err
 	}
-	address = strings.TrimSpace(address)
+	address := strings.TrimSpace(g.Address)
 	if address != "" {
 		u, err := parseAddress(address)
 		if err != nil {
@@ -170,7 +174,7 @@ func general(organization, address, retention string) (map[string]string, error)
 		}
 		address = u.String()
 	}
-	retention = strings.TrimSpace(retention)
+	retention := strings.TrimSpace(g.Retention)
 	if retention != "" {
 		if retention, err = parseRetention(retention); err != nil {
 			return nil, err
@@ -181,15 +185,15 @@ func general(organization, address, retention string) (map[string]string, error)
 
 // CheckGeneral returns the problem for which SaveGeneral would store none of
 // these values.
-func CheckGeneral(organization, address, retention string) error {
-	_, err := general(organization, address, retention)
+func CheckGeneral(g General) error {
+	_, err := general(g)
 	return err
 }
 
 // SaveGeneral stores the organization's name, the public address and the
-// retention period. An empty value clears the setting.
-func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
-	values, err := general(organization, address, retention)
+// retention period.
+func (l *Live) SaveGeneral(ctx context.Context, g General) error {
+	values, err := general(g)
 	if err != nil {
 		return err
 	}
