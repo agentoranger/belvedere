@@ -552,9 +552,11 @@ type Info struct {
 	// Chain names the CA certificates served with the certificate, issuer
 	// first.
 	Chain []string
-	// Stapling reports an OCSP responder and an issuer to verify against,
-	// so the web server can staple the status.
-	Stapling bool
+	// Responder reports whether the certificate names an OCSP responder,
+	// which a CA that publishes revocations only in CRLs leaves out.
+	// Stapling reports a responder and an issuer to verify against, so the
+	// web server can staple the status.
+	Responder, Stapling bool
 }
 
 // Describe returns the display information for a certificate and the chain
@@ -565,7 +567,7 @@ func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 		Subject: name(leaf), Issuer: issuer(leaf), From: leaf.NotBefore, Until: leaf.NotAfter,
 		Key: keyWords(leaf.PublicKey), Signature: leaf.SignatureAlgorithm.String(),
 		Fingerprint: strings.ReplaceAll(fmt.Sprintf("% X", sum[:]), " ", ":"), SelfSigned: selfSigned(leaf),
-		Stapling: len(leaf.OCSPServer) > 0 && len(chain) > 0,
+		Responder: len(leaf.OCSPServer) > 0, Stapling: len(leaf.OCSPServer) > 0 && len(chain) > 0,
 	}
 	info.Names = append(info.Names, leaf.DNSNames...)
 	for _, address := range leaf.IPAddresses {

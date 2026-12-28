@@ -479,6 +479,11 @@ func TestCertificatePage(t *testing.T) {
 	if !strings.Contains(body, `<dt>Subject Alternative Names</dt><dd class="lines"><code>visitor.example.com</code></dd>`) || !strings.Contains(body, "<dt>Issuer</dt><dd>Example Root</dd>") {
 		t.Errorf("the page does not show the name and the issuer of the certificate in force: %s", body)
 	}
+	// A CA that publishes revocations only in CRLs names no responder, which
+	// is no fault of the certificate or of its chain.
+	if !strings.Contains(body, "<dt>OCSP Stapling</dt><dd>Not offered. The certificate names no OCSP responder.</dd>") {
+		t.Errorf("the page of a certificate that names no OCSP responder does not say that stapling is not offered: %s", body)
+	}
 	if _, _, waiting := f.system.Pending(); waiting {
 		t.Error("the CSR is still pending after its certificate is in force")
 	}

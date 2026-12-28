@@ -385,11 +385,11 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 		info.Key != "ECDSA (P-256)" || info.SelfSigned || !info.Stapling || len(info.Fingerprint) != 95 || strings.Join(info.Chain, "") != "Example Issuing" {
 		t.Errorf("Describe returned %+v; want the subject, issuer, names, key type, fingerprint and chain of the server certificate, not self-signed, with stapling", info)
 	}
-	if Describe(p.leaf, nil).Stapling {
-		t.Error("Describe reports stapling without the issuer's certificate")
+	if alone := Describe(p.leaf, nil); alone.Stapling || !alone.Responder {
+		t.Error("Describe reports stapling without the issuer's certificate, or no responder for a certificate that names one")
 	}
-	if Describe(p.authority, []*x509.Certificate{p.root}).Stapling {
-		t.Error("Describe reports stapling for a certificate that names no OCSP responder")
+	if without := Describe(p.authority, []*x509.Certificate{p.root}); without.Stapling || without.Responder {
+		t.Error("Describe reports stapling or a responder for a certificate that names no OCSP responder")
 	}
 	if !Covers(p.leaf, "visitor.example.com") || !Covers(p.leaf, "192.0.2.5") || Covers(p.leaf, "other.example.com") || Covers(p.leaf, "192.0.2.6") {
 		t.Error("Covers is wrong: want true for visitor.example.com and 192.0.2.5, false for other.example.com and 192.0.2.6")
