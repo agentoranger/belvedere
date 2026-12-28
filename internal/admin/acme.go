@@ -56,10 +56,9 @@ type acmeCard struct {
 	// Lines are the progress of what was asked for last: the steps of the
 	// test, then the order and the install once certificates are turned on.
 	// Busy reports whether any of it is still to come by itself, so that
-	// the page follows it. Fresh marks a certificate installed within the
-	// hour, whose warning a browser can still show.
-	Lines       []acmeLine
-	Busy, Fresh bool
+	// the page follows it.
+	Lines []acmeLine
+	Busy  bool
 	// Cataloged reports whether the root job has listed the client's
 	// providers, and Listed whether Code is one of them: Credentials and
 	// Optional are the fields of its variables, in the client's two groups.
@@ -166,8 +165,11 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 	case c.Testing:
 		running("Test")
 	case c.Tested != nil:
-		for _, step := range c.Tested.Steps {
+		for i, step := range c.Tested.Steps {
 			switch {
+			case step.Problem == "" && i == len(c.Tested.Steps)-1:
+				// A test that passed carries its time, as the order does.
+				add("pass", step.Name+": passed, "+c.Tested.When)
 			case step.Problem == "":
 				add("pass", step.Name+": passed")
 			case step.Problem == system.Unaccepted(s.Terms):
@@ -200,7 +202,6 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 	switch {
 	case c.Source:
 		add("pass", "Install: in force since "+c.Installed)
-		c.Fresh = now.Sub(s.Installed) < time.Hour
 	case s.Uninstalled != "":
 		add("fail", "Install: "+s.Uninstalled)
 	default:

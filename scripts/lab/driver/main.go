@@ -1173,7 +1173,7 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	admin.acceptAlso([]byte(state("pebble-root.pem")), acmeName)
 	admin.post("/admin/certificate/acme", form).shows("turning on certificates from Let's Encrypt with the subscriber agreement accepted", http.StatusOK)
 	card(3*time.Minute, "the test that turning on asked for did not pass within 3 minutes", func() bool {
-		return strings.Contains(p.body, "<span>Test order: passed</span>")
+		return strings.Contains(p.body, "<span>Test order: passed, ")
 	})
 	want(!strings.Contains(p.body, "<dt>Installed</dt>"),
 		"a test installed its certificate:\n%s", p.body)
@@ -1222,7 +1222,7 @@ func letsEncryptHTTP(admin *browser) {
 		return !strings.Contains(p.body, "<span>Challenge name: ") && strings.Contains(p.body, "<span>Test order: ")
 	},
 		func() string { return "the HTTP-01 test did not finish within 3 minutes:\n" + p.body })
-	want(strings.Contains(p.body, "<span>Test order: passed</span>"), "the HTTP-01 test did not pass:\n%s", p.body)
+	want(strings.Contains(p.body, "<span>Test order: passed, "), "the HTTP-01 test did not pass:\n%s", p.body)
 	// The fields of the DNS provider stay in the page, which a browser
 	// hides under HTTP-01, with the saved values for the way back.
 	want(strings.Count(p.body, "A value is saved. Leave blank to keep it.") == 4, "the card with HTTP-01 chosen does not mark the 4 saved values of the DNS provider:\n%s", p.body)

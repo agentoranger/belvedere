@@ -164,12 +164,9 @@ one that shows only lists a provider's fields. */ -}}
   {{/* What the buttons started is followed here, where they were pressed. */ -}}
   <div class="slot" id="progress"{{if $follows}} data-live="2"{{end}}>
   {{if .Lines}}<div>
-    {{if not .Testing}}{{with .Tested}}<p class="note">Last test, {{.When}}</p>{{end}}{{end}}
     <ol class="steps">{{range .Lines}}<li class="{{.State}}">{{if eq .State "pass"}}{{icon "complete"}}{{else if eq .State "fail"}}{{icon "deny"}}{{else if eq .State "wait"}}{{icon "wait"}}{{else}}{{icon "queue"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol>
     {{if .Busy}}<p class="note">A run takes from seconds to a few minutes, while the CA validates the hostname.</p>
     {{if and .On (ne $.Here .Name)}}<p class="note">After the install, open this page at <code>{{.Name}}</code>: the certificate does not cover <code>{{$.Here}}</code>.</p>{{end}}{{end}}
-    {{if .Fresh}}<p class="note">A browser tab that was opened with the previous certificate can keep its warning.</p>
-    <p class="note">Close it, and open this page in a new tab.</p>{{end}}
   </div>{{end}}
   </div>
 </form>
