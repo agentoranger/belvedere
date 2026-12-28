@@ -1126,8 +1126,7 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	}
 	want(!strings.Contains(p.body, "DNSUPDATE_TSIG_FILE") && !strings.Contains(p.body, "A value is saved"),
 		"the card offers a variable that names a file, or marks a value as saved before one is entered:\n%s", p.body)
-	want(!strings.Contains(p.body, `name="terms"`) && !strings.Contains(p.body, `name="do" value="on"`),
-		"the card offers the agreement or to turn on before a test asked the CA for its agreement:\n%s", p.body)
+	want(!strings.Contains(p.body, `name="terms"`), "the card offers an agreement before a test asked the CA for its own:\n%s", p.body)
 
 	// Choosing another provider shows its fields and saves nothing, the
 	// hostname sent with it included.
@@ -1140,10 +1139,12 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	want(strings.Contains(p.body, unsaved) && strings.Contains(p.body, chosen) && strings.Contains(p.body, "<dt>Method</dt><dd>Manual</dd>"),
 		"choosing a DNS provider saved the hostname or the provider:\n%s", p.body)
 
-	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"},
+	// Get certificate, pressed before the CA has named its agreement, brings
+	// the agreement: nothing is turned on that nobody accepted.
+	form := url.Values{"do": {"on"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"},
 		"var.DNSUPDATE_NAMESERVER": {net.JoinHostPort(target, "53")}, "var.DNSUPDATE_TSIG_KEY": {keyName},
 		"var.DNSUPDATE_TSIG_ALGORITHM": {algorithm}, "var.DNSUPDATE_TSIG_SECRET": {secret}}
-	hidden("the answer to the saved form", admin.post("/admin/certificate/acme", form)).shows("saving the Let's Encrypt settings with the credentials of the DNS provider and testing", http.StatusOK)
+	hidden("the answer to the saved form", admin.post("/admin/certificate/acme", form)).shows("asking for a certificate from Let's Encrypt with the credentials of the DNS provider, before its agreement is known", http.StatusOK)
 	// The values are sent once: every later form leaves the fields blank,
 	// which keeps them.
 	for name := range form {
@@ -1161,11 +1162,11 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	// The saved provider stays the chosen one, and root's binding is noted.
 	want(strings.Contains(p.body, chosen) && strings.Contains(p.body, `<option value="cloudflare">`) &&
 		strings.Contains(p.body, "<dt>Account binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
-	want(strings.Contains(p.body, "<span>Certificate authority: ") && !strings.Contains(p.body, "<span>Certificate authority: passed</span>"), "the first test does not stop at the CA:\n%s", p.body)
-	want(strings.Contains(p.body, `<button class="primary" name="do" value="on">`), "the card does not offer to turn on once the CA named its agreement:\n%s", p.body)
-	// Turning on asks for the test that has not passed, and the order
-	// follows it without another step. The test's result is on the page a
-	// minute before the root job can have installed what the order got.
+	want(strings.Contains(p.body, "<span>Subscriber agreement: ") && !strings.Contains(p.body, "<span>Certificate authority: passed</span>") &&
+		!strings.Contains(p.body, "<dt>Status</dt><dd>On</dd>"), "the first test does not stop at the CA's agreement, or certificates are on before it is accepted:\n%s", p.body)
+	want(strings.Contains(p.body, `<button class="primary" name="do" value="on">`), "the card does not offer a certificate once the CA named its agreement:\n%s", p.body)
+	// With the agreement accepted, the same button asks for the test that
+	// has not passed, and the order follows it without another step.
 	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
 	form.Set("terms", terms)
 	form.Set("do", "on")
@@ -1180,6 +1181,8 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 		return strings.Contains(p.body, "<dt>Installed</dt>")
 	})
 	want(strings.Contains(p.body, "<dt>Next attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
+	want(strings.Contains(p.body, "<span>Order: passed, ") && strings.Contains(p.body, "<span>Install: in force since "),
+		"the progress does not end with the order that passed and the certificate in force:\n%s", p.body)
 
 	// A client that trusts only the CA's root reaches the kiosk under the
 	// hostname.
