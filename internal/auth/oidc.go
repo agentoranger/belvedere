@@ -205,8 +205,7 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 		return Identity{}, Refusal("the ID token's claims cannot be read")
 	}
 	// The object ID is stable across tokens and group member lists; the
-	// token's subject is per registration and is kept as Was, the identifier
-	// earlier versions stored.
+	// token's subject is per registration.
 	object := strings.ToLower(claims.Object)
 	if !m365.Identifier(object) {
 		return Identity{}, Refusal("the ID token names no object ID")
@@ -215,7 +214,7 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	// an email address should not show in a lobby. A work account's sign-in
 	// name is its UPN, used when the token has no upn claim.
 	id := Identity{Person: Person{
-		Subject: object, Was: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, object),
+		Subject: object, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, object),
 		SignIn: claims.Username, UPN: cmp.Or(claims.UPN, claims.Username), SID: claims.SID,
 	}}
 	groups := []string{o.AdminGroup}

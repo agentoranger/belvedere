@@ -283,37 +283,6 @@ func TestNewRejectsMissingOption(t *testing.T) {
 	}
 }
 
-// An earlier version's settings name an issuer, client secret and app roles
-// but no group; Active Directory keeps working.
-func TestLegacyEntraIDSettingsStayOffAndSecretIsDeleted(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	earlier := `{"oidc":{"on":true,"issuer":"https://login.microsoftonline.com/` + m365test.TenantID + `/v2.0","client_id":"` + m365test.ClientID + `","admin_role":"Kiosk.Admin","host_role":"Kiosk.Host"},
-"ldap":{"on":true,"host":"dc1.example.com","port":389,"plain":true,"ca":"","bind_dn":"CN=svc-visitor,DC=example,DC=com","base_dn":"DC=example,DC=com","admin_group":"CN=Kiosk Admins,DC=example,DC=com","host_group":""},
-"require_factor":true}`
-	for name, body := range map[string]string{"settings.json": earlier, "oidc-secret": "a client secret", "ldap-password": "the reader's password"} {
-		if err := os.WriteFile(filepath.Join(dir, "auth", name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, registered := range []bool{false, true} {
-		s := sourcesIn(t, dir, registered)
-		got := s.Settings()
-		if s.Fault() != nil || got.OIDC.On || got.OIDC.AdminGroup != "" || !got.LDAP.On || got.LDAP.Host != "dc1.example.com" || !got.RequireFactor || !s.HasPassword() {
-			t.Errorf("app registration present %v: settings loaded from an earlier version's file: %+v, fault %v; want Entra ID off with no group, Active Directory on and unchanged, the second factor required, and no fault", registered, got, s.Fault())
-		}
-		if _, err := os.Stat(filepath.Join(dir, "auth", "oidc-secret")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("app registration present %v: auth/oidc-secret was not deleted: os.Stat returned %v", registered, err)
-		}
-		if _, err := s.AuthCodeURL(t.Context(), NewLogin()); !errors.Is(err, ErrOff) {
-			t.Errorf("app registration present %v: AuthCodeURL with an earlier version's settings: error %v, want ErrOff", registered, err)
-		}
-	}
-}
-
 // The test directory: search base, read-only account and password, groups.
 const (
 	dirBase   = "DC=lab,DC=test"

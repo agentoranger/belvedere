@@ -523,9 +523,6 @@ type Listed struct {
 	Name, SignIn, Role string
 	UPN, SID           string
 	Mail               string
-	// Was is a subject the source used earlier for the person; its
-	// identity is moved to the current subject.
-	Was string
 	// sharedUPN and sharedMail mark a value the same list gives a second
 	// person too (see samePerson); it links nobody, in either order.
 	sharedUPN, sharedMail bool

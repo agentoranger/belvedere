@@ -39,7 +39,7 @@ func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 
 	broken := errors.New("disk I/O error")
 	faults.Fail("WHERE NOT EXISTS (SELECT 1 FROM user)", 0, broken)
-	if err := firstUser(ctx, logger, root, db, passwords); !errors.Is(err, broken) {
+	if err := firstUser(ctx, logger, db, passwords); !errors.Is(err, broken) {
 		t.Errorf("firstUser while the account cannot be stored: error %v, want the error of the failed statement", err)
 	}
 	if users, err := db.Users(ctx, "", 0); err != nil || len(users) != 0 {
@@ -48,7 +48,7 @@ func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 	if strings.Contains(logs.String(), "the first account was created") {
 		t.Errorf("the log of the failed startup says that the first account was created: %s", logs)
 	}
-	if err := firstUser(ctx, logger, root, db, passwords); err != nil {
+	if err := firstUser(ctx, logger, db, passwords); err != nil {
 		t.Fatalf("firstUser once the database works: %v", err)
 	}
 	if _, err := db.UserBySubject(ctx, store.SourceLocal, auth.DefaultUser); err != nil {
@@ -74,13 +74,13 @@ func TestFirstUserStopsWhenItCannotReadTheUsers(t *testing.T) {
 	written := faults.Count("WHERE NOT EXISTS (SELECT 1 FROM user)")
 
 	faults.Fail("SELECT EXISTS (SELECT 1 FROM user)", 0, broken)
-	if err := firstUser(ctx, logger, root, db, passwords); !errors.Is(err, broken) || written() != 0 {
+	if err := firstUser(ctx, logger, db, passwords); !errors.Is(err, broken) || written() != 0 {
 		t.Errorf("firstUser while the users cannot be read: error %v, %d writes of the first account; want the error of the failed read and no write", err, written())
 	}
-	if err := firstUser(ctx, logger, root, db, passwords); err != nil || written() != 1 {
+	if err := firstUser(ctx, logger, db, passwords); err != nil || written() != 1 {
 		t.Fatalf("firstUser once the database works: error %v, %d writes of the first account; want no error and one write", err, written())
 	}
-	if err := firstUser(ctx, logger, root, db, passwords); err != nil || written() != 1 {
+	if err := firstUser(ctx, logger, db, passwords); err != nil || written() != 1 {
 		t.Errorf("firstUser with the first account in place: error %v, %d writes of the first account; want no error and still one write", err, written())
 	}
 }

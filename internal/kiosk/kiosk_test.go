@@ -374,7 +374,6 @@ func TestCheckInRejectsInvalidRequests(t *testing.T) {
 		{"an invalid email address", "/api/visits/" + storetest.VisitID(1), edit("email", "jane at acme"), 422, "invalid", "email"},
 		{"no answer to the US person question", "/api/visits/" + storetest.VisitID(1), edit("us_person", nil), 422, "invalid", "us_person"},
 		{"the digest of another NDA text", "/api/visits/" + storetest.VisitID(1), edit("nda", strings.Repeat("0", 64)), 409, "stale_nda", ""},
-		{"an NDA version, as the page of an earlier release sends it", "/api/visits/" + storetest.VisitID(1), edit("nda", f.nda.ID), 409, "stale_nda", ""},
 		{"no NDA", "/api/visits/" + storetest.VisitID(1), edit("nda", nil), 409, "stale_nda", ""},
 		{"a body over the limit", "/api/visits/" + storetest.VisitID(1), edit("purpose", strings.Repeat("a", web.MaxBody)), 413, "too_large", ""},
 	}

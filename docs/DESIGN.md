@@ -406,7 +406,7 @@ Entra ID:
 
 - Entra ID uses the installation's single Microsoft 365 app registration, and is off while that is not set up, whatever the Authentication page says.
 - Sign-in uses the OIDC authorization code flow with PKCE against the registration's tenant, validating state, issuer, audience, nonce and signature; the code is redeemed with the registration's certificate; scopes `openid profile` only.
-- A person is identified by the `oid` claim; a token without it is refused. An account stored under the subject claim is found by it at the next sign-in and stored under the object ID from then on; a sync never makes that link by user principal name, so such a person may be listed twice until then.
+- A person is identified by the `oid` claim; a token without it is refused.
 - The two groups are identified by object ID; one Microsoft Graph call after validation returns which of them the person belongs to, at any depth. Conditional Access enforces multi-factor authentication, not the app.
 - The name is the `name` claim, else the sign-in name. The user principal name is `upn` if the registration adds it, else `preferred_username`. A registration that adds the optional `onprem_sid` to ID tokens gets exact linking to Active Directory, even where the directories name a person differently.
 - The directory sync lists Entra ID too: the members of the two groups and of each site's suggestion group, nested included, by display name with user principal name and email address, in pages of 999. It does not read whether an account is disabled.
@@ -444,7 +444,6 @@ Local accounts:
 - **The setup code (must).** `visitor system setup`, run by root in the container, prints a setup code and ends every earlier one. `/admin/setup` exchanges it, once and within 10 minutes, for a password that the user chooses and a session: `admin` is then an enabled Administrator with that password and no second factor, and its earlier sessions have ended. First setup and the recovery of a lost password or second factor are this same exchange. Issuing a code changes no account.
   - Of several attempts with one code, one succeeds. Once a newer code was used, nothing that began before undoes it: no attempt with an older one, no sign-in with the earlier password, and, in a session that it ended, no change of a password or a second factor, no restore and no reset.
   - The code appears only in that command's output: in no log, argument or URL, and not in the output of provisioning or of an update run. What is stored is its SHA-256, by root in `/var/lib/visitor-update/setup.json` and, once it was used, by the service in the database, whose replacement by a restore or a reset keeps it used.
-  - A file `reset-admin` in the data directory, by which v0.33.0 and earlier gave `admin` a known password at the next start, is deleted, and the log names the command instead: after a rollback, such a release would still act on the file.
 
 The second factor:
 

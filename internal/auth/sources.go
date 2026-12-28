@@ -28,9 +28,6 @@ const (
 	home         = "auth"
 	settingsFile = home + "/settings.json"
 	passwordFile = home + "/ldap-password"
-	// oldSecretFile is an earlier version's Entra ID client secret, deleted
-	// at startup.
-	oldSecretFile = home + "/oidc-secret"
 )
 
 // PortLDAPS and PortLDAP are the standard directory ports. LDAPS is the
@@ -192,18 +189,10 @@ func New(o Options) (*Sources, error) {
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("sign-in sources: %w", err)
 	}
-	if err := s.root.Remove(oldSecretFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("sign-in sources: %w", err)
-	}
 	// The file is read over the defaults and used only if read whole.
 	stored := s.settings
 	found, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
 	if err == nil && found {
-		// An earlier version's file names no Entra ID group: Entra ID stays
-		// off until one is set, and the Active Directory settings apply.
-		if stored.OIDC.AdminGroup == "" {
-			stored.OIDC.On = false
-		}
 		s.settings, err = stored, stored.check(s.HasPassword())
 	}
 	if err != nil {

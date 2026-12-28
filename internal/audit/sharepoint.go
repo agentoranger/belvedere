@@ -364,8 +364,8 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, change 
 		// state of its item says that it ended all the same, a restore took
 		// that end from the record or a person entered it, and the item keeps
 		// both, at the purge too. An end time alone does not count, or the
-		// item would stay "On site", which an earlier release wrote as "open".
-		ended := !slices.Contains([]string{"", store.StateOpen.Words(), "open"}, state)
+		// item would stay "On site".
+		ended := state != "" && state != store.StateOpen.Words()
 		if ended && (change == visit.StaffCheckOut || change == visit.AutoClose || change == visit.Purge) {
 			delete(stands, colState)
 			delete(stands, colEnded)

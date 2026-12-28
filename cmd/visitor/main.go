@@ -248,7 +248,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Error("a value in the settings file was rejected", slog.String("error", err.Error()))
 	}
 
-	if err := firstUser(ctx, logger, root, db, p.passwords); err != nil {
+	if err := firstUser(ctx, logger, db, p.passwords); err != nil {
 		return err
 	}
 
@@ -674,18 +674,9 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 	}
 }
 
-// resetFile is how an operator asked v0.33.0 and earlier for the first
-// account's default password.
-const resetFile = "reset-admin"
-
 // firstUser makes sure that there is a first account: a database with no user
 // gets it with a password that nobody knows, until a setup code replaces it.
-func firstUser(ctx context.Context, logger *slog.Logger, root *os.Root, db *store.Store, passwords auth.Passwords) error {
-	// Left there, it would open the account once an earlier release starts.
-	if root.Remove(resetFile) == nil {
-		logger.Warn(`the recovery file was removed and has no effect: to set the first account's password, run "visitor system setup" as root`,
-			slog.String("file", resetFile))
-	}
+func firstUser(ctx context.Context, logger *slog.Logger, db *store.Store, passwords auth.Passwords) error {
 	some, err := db.HasUsers(ctx)
 	if err != nil || some {
 		return err

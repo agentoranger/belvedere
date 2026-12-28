@@ -343,9 +343,7 @@ func known(p auth.Person, role string) store.Listed {
 	if securityIdentifier.MatchString(p.SID) {
 		listed.SID = p.SID
 	}
-	if was, ok := visit.Line(p.Was); ok && len(was) <= 255 {
-		listed.Was = was
-	}
+
 	if mail, ok := visit.Email(p.Mail); ok {
 		listed.Mail = mail
 	}

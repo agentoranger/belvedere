@@ -992,7 +992,7 @@ func TestFirstUserIsCreatedOnceAndThenLeftAlone(t *testing.T) {
 	passwords := auth.Passwords{Rounds: 1000}
 	start := func() store.User {
 		t.Helper()
-		if err := firstUser(ctx, logger, root, db, passwords); err != nil {
+		if err := firstUser(ctx, logger, db, passwords); err != nil {
 			t.Fatal(err)
 		}
 		user, err := db.UserBySubject(ctx, store.SourceLocal, auth.DefaultUser)
@@ -1022,17 +1022,6 @@ func TestFirstUserIsCreatedOnceAndThenLeftAlone(t *testing.T) {
 		t.Errorf("the log does not contain \"the first account was created\" exactly once: %s", logs)
 	}
 
-	// An operator who still knows the old recovery learns the new one, and
-	// the account stays as it is.
-	if err := os.WriteFile(filepath.Join(dir, resetFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if again := start(); again.Password != own || again.MustChange || again.TOTPKey == nil {
-		t.Errorf("the account after a startup with the recovery file: %+v, want it unchanged", again)
-	}
-	if _, err := os.Stat(filepath.Join(dir, resetFile)); !os.IsNotExist(err) || strings.Count(logs.String(), "visitor system setup") != 2 {
-		t.Errorf("the recovery file after a startup: os.Stat returned %v, log %s; want it deleted, with a line that names the command", err, logs)
-	}
 	// An account that still has the first password of an earlier release
 	// keeps it, with the change that is due.
 	known, _ := passwords.Hash("password")
@@ -1045,7 +1034,7 @@ func TestFirstUserIsCreatedOnceAndThenLeftAlone(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := firstUser(ctx, logger, root, db, passwords); err == nil {
+	if err := firstUser(ctx, logger, db, passwords); err == nil {
 		t.Error("firstUser returned no error for a database that is closed")
 	}
 }

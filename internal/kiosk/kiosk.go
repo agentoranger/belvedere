@@ -267,10 +267,9 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 
 // checkInRequest is the body of a check-in. NDA is the SHA-256 of the text
 // the Agreement screen showed; Expected the expected guest's id, if the form
-// came from one. A page that an earlier release served sends a number as NDA.
-// No text has that digest, so the answer makes the page load itself again.
+// came from one.
 type checkInRequest struct {
-	NDA      any    `json:"nda"`
+	NDA      string `json:"nda"`
 	Name     string `json:"name"`
 	Company  string `json:"company"`
 	Email    string `json:"email"`
@@ -334,8 +333,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	}
 	detail.VisitID = id
 
-	shown, _ := body.NDA.(string)
-	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, shown, body.Expected, answered, now)
+	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, body.NDA, body.Expected, answered, now)
 	switch {
 	case errors.Is(err, store.ErrUnanswered):
 		// The entry has no answer or is gone: the kiosk asks the guest.

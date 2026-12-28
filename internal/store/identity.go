@@ -66,11 +66,6 @@ func identities(text string) []Identity {
 // none is ever placed in its row.
 func place(ctx context.Context, tx *compiled, source, subject string, said Listed, now time.Time) (id int64, moved Moved, err error) {
 	upn, mail := strings.ToLower(said.UPN), strings.ToLower(said.Mail)
-	if said.Was != "" && said.Was != subject {
-		if moved.Joined, err = adopt(ctx, tx, source, said.Was, subject); err != nil {
-			return 0, Moved{}, err
-		}
-	}
 	var kept names
 	err = tx.QueryRowContext(ctx, "SELECT user_id, upn, mail, sid FROM user_identity WHERE source = ? AND subject = ?",
 		source, subject).Scan(&id, &kept.upn, &kept.mail, &kept.sid)
@@ -265,36 +260,6 @@ func unlink(ctx context.Context, tx *compiled, row int64, now time.Time) (made i
 	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND source = ?", row, leaves.source)
 	return made, err
-}
-
-// adopt moves an identity from subject was to the subject its source now
-// uses; the source itself says they are one account. If a sync already made
-// a row under the new subject, the rows merge and joined is the one removed.
-func adopt(ctx context.Context, tx *compiled, source, was, subject string) (joined int64, err error) {
-	var old, listed int64
-	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, was).Scan(&old)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, subject).Scan(&listed)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.ExecContext(ctx, "UPDATE user_identity SET subject = ? WHERE source = ? AND subject = ?", subject, source, was)
-	case err == nil:
-		if _, err = tx.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, was); err == nil && listed != old {
-			_, joined, err = join(ctx, tx, old, listed)
-		}
-	}
-	if err != nil {
-		return 0, err
-	}
-	// Move the creation pair too. If another row has the new pair, this one
-	// keeps the old, which then conflicts with nothing.
-	_, err = tx.ExecContext(ctx, "UPDATE OR IGNORE user SET subject = ? WHERE source = ? AND subject = ?", subject, source, was)
-	return joined, err
 }
 
 // names are an identity's values that can match the other directory:

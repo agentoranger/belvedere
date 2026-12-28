@@ -96,11 +96,11 @@ func TestSameUPNInTwoSourcesIsOneUser(t *testing.T) {
 	if err != nil || again.ID != pat.ID || again.Name != "Pat Host-Smith" || again.Administrator() {
 		t.Errorf("directory sign-in after a rename: user %+v, error %v, want the same row with the name Pat Host-Smith and without the Administrator role", again, err)
 	}
-	// A Was equal to the current subject moves nothing, even when the
-	// sign-in has no value that could find the row again.
-	same, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host-Smith", Role: RoleHost, Was: "oid-pat"}, t0.Add(3*time.Hour))
+	// A sign-in with no value that could find the row again still finds it
+	// by its identity.
+	same, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host-Smith", Role: RoleHost}, t0.Add(3*time.Hour))
 	if err != nil || went.Joined != 0 || same.ID != pat.ID || !slices.Equal(sources(same), []string{SourceLDAP, SourceOIDC}) {
-		t.Errorf("sign-in whose earlier subject is the current one: user %+v, removed row %d, error %v, want the same row with both identities and no row removed", same, went.Joined, err)
+		t.Errorf("sign-in that names nothing but its subject: user %+v, removed row %d, error %v, want the same row with both identities and no row removed", same, went.Joined, err)
 	}
 	if len(people(t, s)) != 1 {
 		t.Errorf("users from directories: %+v, want 1", people(t, s))
@@ -196,87 +196,6 @@ func TestDirectorySyncJoinsLegacyRowsByUPN(t *testing.T) {
 	left := people(t, s)
 	if len(left) != 1 || left[0].ID != entra.ID || !slices.Equal(sources(left[0]), []string{SourceLDAP, SourceOIDC}) {
 		t.Errorf("users after the directory sync: %+v, want only the Entra ID row, with both identities", left)
-	}
-}
-
-// An older database keys an Entra ID user by the token's subject, which is
-// per app registration; a sign-in giving both moves it to the permanent ID.
-func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ctx := t.Context()
-	said := func(name, upn, was string) Listed {
-		return Listed{Name: name, SignIn: upn, Role: RoleHost, UPN: upn, Was: was}
-	}
-	old, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", said("Pat Host", "pat@example.com", ""), t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetUserSites(ctx, old.ID, []string{"NYC"}); err != nil {
-		t.Fatal(err)
-	}
-	pat, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(time.Hour))
-	if err != nil || went.Joined != 0 || pat.ID != old.ID || !slices.Equal(pat.Sites, []string{"NYC"}) {
-		t.Fatalf("sign-in with the current subject and the earlier subject: user %+v, removed row %d, error %v, want the existing row with the site NYC and no row removed", pat, went.Joined, err)
-	}
-	if len(pat.Identities) != 1 || !pat.Is(SourceOIDC, "oid-pat") || pat.Is(SourceOIDC, "sub-pat") {
-		t.Errorf("identities of the user: %+v, want only oid-pat from Entra ID", pat.Identities)
-	}
-	if found, err := s.UserBySubject(ctx, SourceOIDC, "oid-pat"); err != nil || found.ID != old.ID {
-		t.Errorf("UserBySubject for the current subject: %+v, error %v, want the existing row", found, err)
-	}
-	if again, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(2*time.Hour)); err != nil || went.Joined != 0 || again.ID != old.ID {
-		t.Errorf("the next sign-in: user %+v, removed row %d, error %v, want the same row and no row removed", again, went.Joined, err)
-	}
-
-	// A sync under the permanent ID makes a second row, since a name never
-	// joins two identities of one source. Lee's next sign-in joins them; the
-	// row that signed in remains, with both sites.
-	lee, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-lee", said("Lee Host", "lee@example.com", ""), t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.CreateSession(ctx, through(lee), t0); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetUserSites(ctx, lee.ID, []string{"NYC"}); err != nil {
-		t.Fatal(err)
-	}
-	if joined, _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
-		"oid-pat": said("Pat Host", "pat@example.com", ""), "oid-lee": said("Lee Host", "lee@example.com", ""),
-	}, t0.Add(3*time.Hour)); err != nil || joined != 0 {
-		t.Fatalf("sync of Entra ID: joined %d rows, error %v, want 0 and no error", joined, err)
-	}
-	rows := people(t, s)
-	if len(rows) != 3 {
-		t.Fatalf("users after the sync and before Lee's sign-in: %+v, want 3", rows)
-	}
-	listed, err := s.UserBySubject(ctx, SourceOIDC, "oid-lee")
-	if err != nil || listed.ID == lee.ID {
-		t.Fatalf("UserBySubject for oid-lee after the sync: %+v, error %v, want a row other than the row Lee signed in with", listed, err)
-	}
-	if err := s.SetUserSites(ctx, listed.ID, []string{"STL"}); err != nil {
-		t.Fatal(err)
-	}
-	one, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", said("Lee Host", "lee@example.com", "sub-lee"), t0.Add(4*time.Hour))
-	if err != nil || went.Joined != listed.ID || one.ID != lee.ID || !slices.Equal(one.Sites, []string{"NYC", "STL"}) {
-		t.Errorf("Lee's sign-in after the sync: user %+v, removed row %d, error %v, want the row Lee signed in with before, with the sites NYC and STL, and the row from the sync removed", one, went.Joined, err)
-	}
-	if len(one.Identities) != 1 || !one.Is(SourceOIDC, "oid-lee") || len(people(t, s)) != 2 {
-		t.Errorf("Lee's identities: %+v, users from directories: %+v, want only oid-lee and 2 users", one.Identities, people(t, s))
-	}
-	// An earlier subject that matches no row is ignored.
-	kim, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(5*time.Hour))
-	if err != nil || went.Joined != 0 || len(kim.Identities) != 1 {
-		t.Errorf("first sign-in with an earlier subject that matches no row: user %+v, removed row %d, error %v, want 1 identity and no row removed", kim, went.Joined, err)
-	}
-	// With both subjects in one row, the sign-in only removes the earlier.
-	if _, err := s.write.ExecContext(ctx, "INSERT INTO user_identity (source, subject, user_id) VALUES (?, 'sub-kim', ?)", SourceOIDC, kim.ID); err != nil {
-		t.Fatal(err)
-	}
-	still, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(6*time.Hour))
-	if err != nil || went.Joined != 0 || still.ID != kim.ID || len(still.Identities) != 1 || !still.Is(SourceOIDC, "oid-kim") {
-		t.Errorf("sign-in of a row that holds the earlier subject and the current one: user %+v, removed row %d, error %v, want the same row with only oid-kim and no row removed", still, went.Joined, err)
 	}
 }
 

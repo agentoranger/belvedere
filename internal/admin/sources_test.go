@@ -146,15 +146,7 @@ func TestDirectoryLinkValuesAreKeptWholeOrDropped(t *testing.T) {
 			t.Errorf("sitePerson with a user principal name of %d characters: key of %d characters, UPN of %d characters; want %d and %d", n, len(got.Key), len(got.UPN), len(key), len(want))
 		}
 	}
-	for _, n := range []int{255, 256} {
-		was, want := strings.Repeat("w", n), strings.Repeat("w", n)
-		if n > 255 {
-			want = ""
-		}
-		if got := known(auth.Person{Subject: "guid-1", Name: "Ada Lovelace", Was: was}, store.RoleHost).Was; got != want {
-			t.Errorf("known with an earlier subject of %d characters: stored one of %d characters, want %d", n, len(got), len(want))
-		}
-	}
+
 	// The key is the lower-case UPN, the same in both directories.
 	if got := sitePerson(store.SourceOIDC, auth.Person{Subject: "object-1", Name: "Ada Lovelace", UPN: "Ada@Example.com"}); got.Key != "ada@example.com" || got.UPN != "Ada@Example.com" || got.Entra != "object-1" {
 		t.Errorf("sitePerson for an Entra ID person with the UPN Ada@Example.com: %+v, want the key ada@example.com, the UPN as given and the object ID", got)
@@ -2123,44 +2115,6 @@ func TestSyncAsksOnceForAGroupThatSitesShare(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), site) {
 			t.Errorf("the error of the sync after the shared group was deleted does not name %s: %v", site, err)
 		}
-	}
-}
-
-// An account keyed by an earlier version's token subject is found at the
-// next Entra ID sign-in and keeps its sites under the current ID.
-func TestEntraIDSignInKeepsAccountFromEarlierVersion(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	ctx := t.Context()
-	f.plays("host@example.com", "Hedy Host", hostGroup)
-	earlier, _, err := f.store.SeeSourceUser(ctx, store.SourceOIDC, "stand-in-host@example.com",
-		store.Listed{Name: "Hedy Host", SignIn: "host@example.com", Role: store.RoleHost, UPN: "host@example.com"}, f.now.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.SetUserSites(ctx, earlier.ID, []string{"NYC"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.CreateSession(ctx, earlier, f.now.Add(-24*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	// The daily sync runs first and lists the account in a separate row.
-	if _, err := f.admin.ReadDirectory(ctx); err != nil || len(rowsOf(t, f, "Hedy Host")) != 2 {
-		t.Fatalf("the directory sync before the sign-in: error %v, rows of Hedy Host %+v, want 2 rows", err, rowsOf(t, f, "Hedy Host"))
-	}
-	f.signIn()
-	rows := rowsOf(t, f, "Hedy Host")
-	if len(rows) != 1 || rows[0].ID != earlier.ID || !slices.Equal(rows[0].Sites, []string{"NYC"}) ||
-		len(rows[0].Identities) != 1 || rows[0].Identities[0].Subject != oidctest.ObjectID("host@example.com") {
-		t.Errorf("rows of Hedy Host after the sign-in: %+v, want only the earlier account, with the site NYC and the object ID as the subject of its one identity", rows)
-	}
-	if !strings.Contains(f.logs.String(), `"joined_user":`) {
-		t.Error("the log does not contain \"joined_user\" for the row that was merged")
-	}
-	// The next sync and the next sign-in find the single row.
-	f.signIn()
-	if _, err := f.admin.ReadDirectory(ctx); err != nil || len(rowsOf(t, f, "Hedy Host")) != 1 {
-		t.Errorf("the directory sync after the next sign-in: error %v, rows of Hedy Host %+v, want 1 row", err, rowsOf(t, f, "Hedy Host"))
 	}
 }
 

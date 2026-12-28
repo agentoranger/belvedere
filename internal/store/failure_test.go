@@ -235,32 +235,6 @@ func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
 	}
 }
 
-// The identity and the row's creation pair move together, so the next
-// sign-in moves both.
-func TestSignInUnderANewSubjectMovesNothingWhenTheRowCannotBeChanged(t *testing.T) {
-	t.Parallel()
-	s, faults := breakable(t)
-	ctx := t.Context()
-	said := func(was string) Listed {
-		return Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Was: was}
-	}
-	old, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", said(""), t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	faults.Fail("UPDATE OR IGNORE user SET subject = ?", 0, errBroken)
-	if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("sub-pat"), t0.Add(time.Hour)); !errors.Is(err, errBroken) {
-		t.Errorf("SeeSourceUser under a new subject while the row cannot be changed: error %v, want the error of the failed statement", err)
-	}
-	still, err := s.User(ctx, old.ID)
-	if err != nil || len(still.Identities) != 1 || !still.Is(SourceOIDC, "sub-pat") || still.Subject != "sub-pat" {
-		t.Errorf("the user after the failed sign-in: %+v, error %v, want the row and its only identity still under sub-pat", still, err)
-	}
-	if rows := people(t, s); len(rows) != 1 {
-		t.Errorf("users from directories after the failed sign-in: %+v, want the one row as before", rows)
-	}
-}
-
 // A setup that reports success has signed everyone out, and one that fails
 // has not used the code up.
 func TestSetUpFirstUserChangesNothingWhenTheSessionsCannotBeEnded(t *testing.T) {

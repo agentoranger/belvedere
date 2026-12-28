@@ -50,9 +50,6 @@ type Person struct {
 	UPN, SID string
 	// Mail is the email address, if the source provides one.
 	Mail string
-	// Was is the subject an earlier version used for the person at this
-	// source, if the source still provides it.
-	Was string
 }
 
 // personAttributes are the attributes read from a person's entry.

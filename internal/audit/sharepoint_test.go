@@ -439,8 +439,6 @@ func TestEndEnteredByHandIsKeptWithItsState(t *testing.T) {
 		{"VisitState": "closed by the system", "VisitEnded": entered},
 		{"VisitEnded": entered},
 		{"VisitState": nil, "VisitEnded": entered},
-		// Not an edit: what an earlier release wrote for a guest on site.
-		{"VisitState": "open"},
 	}
 	for i := range edits {
 		f.checkIn(i+1, "Grace Hopper")
