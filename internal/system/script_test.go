@@ -418,29 +418,6 @@ apk del
 	}
 }
 
-// A release from before the web server was built here brings no service script
-// for one. It is installed all the same, and Alpine's web server stays.
-func TestUpdateScriptInstallsAReleaseWithoutAWebServer(t *testing.T) {
-	t.Parallel()
-	got := onKiosk(t, []string{"about", "ours", "install_visitor", "web_server"}, `
-git() { case $4 in *:deploy/openrc/caddy) echo "fatal: no $4" >&2; return 128 ;; *) echo : ;; esac; }
-served() { return 1; }
-unsettled() { return 1; }
-about visitor
-repo=repo commit=0123456789ab name=v0.30.0-0123456789ab-go title=v0.30.0 refused=
-mkdir "$builds/$name"
-ln -s "$name" "$builds/current"
-install_visitor
-echo "refused: ${refused:-no}"
-about caddy
-web_server
-echo 'The web server stays.'
-`)
-	if want := "refused: no\nThe web server stays.\n"; got != want {
-		t.Errorf("installing it prints\n%swant\n%s", got, want)
-	}
-}
-
 // A build of the web server that is not the version it was made for, or that
 // the root job's rules find wanting, is refused before it is started.
 func TestUpdateScriptJudgesAWebServerBeforeItStarts(t *testing.T) {

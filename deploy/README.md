@@ -111,7 +111,7 @@ cd <the older folder> && ln -sfn "${PWD##*/}" ../current.new && mv -Tf ../curren
 rc-service visitor restart && rc-service caddy restart
 ```
 
-The link holds the folder's name without the slash with which a shell completes it. With that slash in the link, the update run of v0.31.0 or v0.32.0 does not know which build is in use, and may delete it.
+The link holds the folder's name without the slash with which a shell completes it.
 
 The web server is rolled back the same way, in `/usr/local/lib/caddy`, with `rc-service caddy restart` alone. The folder `alpine` there is Alpine's web server, which cannot serve in FIPS 140-3 mode: turn the mode off before you choose it. A release before v0.31.0 runs with Alpine's web server only: before a rollback to one, go back to that ("Go back to Alpine's web server" below).
 
@@ -138,7 +138,7 @@ If every update run stops at `Fetching the repository` with an error about the c
 
 ### Go back to Alpine's web server
 
-Needed before a rollback to a release before v0.31.0, which knows no other, and possible whenever no build of the web server works. Alpine's Caddy has no validated cryptographic module: if FIPS 140-3 mode is required, turn it off first, on the Web Server page or as under "Recover from a web server lockout". The container needs the Alpine package mirrors. As root:
+Possible whenever no build of the web server works. Alpine's Caddy has no validated cryptographic module: if FIPS 140-3 mode is required, turn it off first, on the Web Server page or as under "Recover from a web server lockout". The container needs the Alpine package mirrors. As root:
 
 ```sh
 apk add caddy && apk fix --reinstall caddy caddy-openrc
@@ -148,20 +148,7 @@ rm -r /usr/local/bin/caddy /usr/local/lib/caddy
 rc-service caddy start
 ```
 
-From v0.31.0 on, the next update run builds the kiosk's own web server again. To prevent that, disable automatic updates on the Updates page.
-
-## Update from v0.27.1 or earlier
-
-These releases compile only from the copy of the Go modules that the repository held up to v0.29.0. The update run therefore fails at `Building` each later release, and the kiosk continues to run the release it has. To update it, let its update script skip the later releases: the first run then installs v0.29.0, whose own update script downloads the modules, and the second run installs the newest release.
-
-```sh
-cd /var/lib/visitor-update
-git -C repo.git tag | sort -V | sed '1,/^v0\.29\.0$/d; s/$/ skipped modules/' >>failed
-/etc/periodic/daily/visitor-update --now   # installs v0.29.0
-/etc/periodic/daily/visitor-update --now   # installs the newest release
-```
-
-The first run counts as failed because it skipped a release, although it installed v0.29.0, which the status file reports as running. The second run needs the module proxy and the checksum database named in the main page's requirements. The added lines have no effect on the later releases and can stay. On a kiosk whose automatic updates are disabled, start one run before the first command, so that `repo.git` contains the later releases.
+The next update run builds the kiosk's own web server again. To prevent that, disable automatic updates on the Updates page.
 
 ## Move the container to another host
 
@@ -182,8 +169,6 @@ visitor system setup
 ```
 
 It prints a setup code, which works once, for 10 minutes, and ends every earlier one. Open `https://<the kiosk's address>/admin/setup`, and enter the code and a new password. The account `admin` is then an enabled Administrator without two-factor authentication, and its earlier sessions have ended. Other accounts do not change, and nothing changes until the code is used. The command needs no restart; only the service must be running when the code is entered.
-
-v0.33.0 and earlier, as after a rollback or while automatic updates are disabled, do not have this command. There, `touch /var/lib/visitor/reset-admin && rc-service visitor restart` gives `admin` the password `password`: change it at once.
 
 ## Renew the certificate
 

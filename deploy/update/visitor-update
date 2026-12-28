@@ -904,11 +904,10 @@ finish_start() {
 # why it must not be switched in, and $reason what the rejecting tool said:
 # a configuration that the web server rejects, or a script that the shell
 # cannot parse, since the start never runs the update script, which would
-# first run the next night. A release from before the web server was built
-# here has no script for it, and leaves that file empty (see web_server).
+# first run the next night.
 install_visitor() {
   ours caddy/Caddyfile Caddyfile 0644
-  ours openrc/caddy caddy.initd 0755 2>/dev/null || true
+  ours openrc/caddy caddy.initd 0755
   ours openrc/visitor visitor.initd 0755
   ours openrc/visitor.logrotate visitor.logrotate 0644
   ours update/visitor-update visitor-update 0755
@@ -1275,7 +1274,6 @@ web_server() {
     return 0
   fi
   script=/usr/local/lib/visitor/current/caddy.initd
-  [ -s "$script" ] || return 0
 
   begin 'Selecting the web server'
   case $running in
@@ -1370,16 +1368,6 @@ fi
 # run.
 step=
 if [ -z "$check" ]; then
-  # Release 0.30 kept the modules of its build where nothing looks for them
-  # now, and left in /tmp what Go had written of a build that was killed.
-  about visitor
-  if unprivileged "[ -e $home/mod ]"; then
-    empty
-    unprivileged "chmod -R u+w $home/mod; mkdir -p $modules $work && mv $home/mod $work; rm -rf /tmp/go-build*"
-    [ -z "$running" ] || keep "$running" || true
-    empty
-  fi
-
   if [ -f "$state/pending" ]; then
     part visitor finish_start
   fi
