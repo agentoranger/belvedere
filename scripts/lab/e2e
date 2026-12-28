@@ -1296,9 +1296,11 @@ EOF
   # Damage the copy as a cut-short run could; the run must remake it and
   # find nothing newer. Alpine's package of Caddy, which stays until the
   # kiosk has two builds of its own, is installed again, as an upgrade does:
-  # it must take nothing over, now or at the next start.
+  # it must take nothing over, now or at the next start. It waits for the
+  # package database, which the root job holds while it installs the ACME
+  # client in the kiosk's first minute.
   in_kiosk 'rm /var/lib/visitor-update/repo.git/HEAD'
-  in_kiosk 'apk fix --quiet --reinstall caddy caddy-openrc' || fail "Alpine's packages of Caddy cannot be installed again beside the kiosk's own build"
+  in_kiosk 'apk --wait 120 fix --quiet --reinstall caddy caddy-openrc' || fail "Alpine's packages of Caddy cannot be installed again beside the kiosk's own build"
   before=$(programs)
   in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
     fail "the bare kiosk's update run failed with a damaged copy of the repository, or its status is not 'No newer release'"
