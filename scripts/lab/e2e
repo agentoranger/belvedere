@@ -379,13 +379,13 @@ EOF
   )
   [ -z "$wrong" ] || fail "$wrong"
   # One file at a time: cat of several fails if any one is unreadable. The
-  # deploy key, the module proxy's address and the TSIG key exist only on
-  # some kiosks.
+  # deploy key, the module proxy's address and the ACME client's secrets
+  # exist only on some kiosks.
   for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key \
-    /etc/visitor/goproxy /etc/visitor/acme/tsig.key; do
+    /etc/visitor/goproxy /etc/visitor/acme/dnsupdate.env /etc/visitor/acme/eab.key; do
     in_kiosk "test -f $secret" || {
       case $secret in
-      /etc/visitor/deploy_key | /etc/visitor/goproxy | /etc/visitor/acme/tsig.key) ;;
+      /etc/visitor/deploy_key | /etc/visitor/goproxy | /etc/visitor/acme/dnsupdate.env | /etc/visitor/acme/eab.key) ;;
       *) fail "the secret $secret does not exist, so the read test cannot run" ;;
       esac
       continue
@@ -1060,11 +1060,12 @@ story_web() {
   kiosk_until 20 'grep -q "\"serial\": 0," /var/lib/visitor-update/system.json' || fail 'the root job did not report on the removed request in 20 seconds'
   in_kiosk 'grep -q "\"log_days\": 30" /var/lib/visitor-update/system.json' || fail 'the logs are no longer kept for 30 days after the web server settings were removed'
 
-  # The ACME files as the operator's guide gives them: lego's RFC 2136
-  # credentials with the TSIG key and the CA's external account binding,
-  # root-only, and acme.conf for a CA other than Let's Encrypt. The secrets
-  # go from the target to the kiosk only. The kiosk's address goes into the
-  # zone for HTTP-01.
+  # The ACME files that root writes, as the operator's guide gives them: the
+  # CA's external account binding, root-only, and acme.conf for a CA other
+  # than Let's Encrypt. The DNS provider's credentials are no file of root's:
+  # the driver enters the TSIG key on the TLS Certificate page, as an
+  # Administrator would, so the key goes from the target to the builder. The
+  # kiosk's address goes into the zone for HTTP-01.
   after target ended
   target=$(cat "$run/target.address")
   step "certificates from Let's Encrypt: DNS-01 and HTTP-01 tests, the order and its installation, against the lab's Pebble and BIND"
@@ -1072,10 +1073,8 @@ story_web() {
   lab_ssh "$target" 'cat /etc/pebble/cert.pem' | in_kiosk 'cat >/etc/visitor/acme/pebble-tls.pem'
   lab_ssh "$target" 'cat /etc/pebble/root.pem' | in_kiosk 'cat >/etc/visitor/acme/pebble-root.pem'
   lab_ssh "$target" 'cat /etc/pebble/root.pem' | lab_ssh "$builder" 'cat >/srv/e2e/state/pebble-root.pem'
-  lab_ssh "$target" 'cat /etc/bind/acme.key' | in_kiosk 'umask 077 && cat >/etc/visitor/acme/tsig.key'
+  lab_ssh "$target" 'cat /etc/bind/acme.key' | lab_ssh "$builder" 'umask 077 && cat >/srv/e2e/state/tsig.key'
   lab_ssh "$target" 'cat /etc/pebble/eab.key' | in_kiosk 'umask 077 && cat >/etc/visitor/acme/eab.key'
-  in_kiosk "umask 077 && printf '%s\n' DNSUPDATE_NAMESERVER=$target:53 DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key \
-    >/etc/visitor/acme/dnsupdate.env"
   in_kiosk "printf '%s\n' RESOLVERS=$target:53 DIRECTORY=https://$target:14000/dir \
     TRUST=pebble-tls.pem ROOTS=pebble-root.pem >/etc/visitor/acme/acme.conf"
   lab_ssh "$target" "printf '%s\n' 'server 127.0.0.1' 'update add kiosk.example.net 60 A $kiosk' send | nsupdate" ||
@@ -1083,23 +1082,39 @@ story_web() {
   # lego resolves the zone's name servers through the container's resolver,
   # and the lab's exists only in its BIND.
   in_kiosk "grep -q ' ns.example.net\$' /etc/hosts || printf '%s ns.example.net\n' $target >>/etc/hosts"
-  play acme
-  lab_ssh "$target" "grep -q 'validate w/ HTTP: http://kiosk.example.net:80/' /var/log/pebble.log" ||
-    fail 'the HTTP-01 test passed although the lab CA requested no challenge at port 80'
-  for secret in tsig.key eab.key dnsupdate.env; do
+  play acme "$target"
+  # While DNS-01 is in force, the root job keeps the entered credentials as
+  # the ACME client's file, which the service cannot read back.
+  for secret in eab.key dnsupdate.env; do
     in_kiosk "su -s /bin/sh visitor -c 'cat /etc/visitor/acme/$secret' >/dev/null 2>&1" &&
       fail "the service user can read /etc/visitor/acme/$secret"
     [ "$(in_kiosk "stat -c '%U:%G %a' /etc/visitor/acme/$secret")" = 'root:visitor-acme 640' ] ||
       fail "/etc/visitor/acme/$secret is not readable by root and the ACME user's group alone"
   done
-  in_kiosk 'grep -q "secret \"..*\"" /etc/visitor/acme/tsig.key && grep -q "^HMAC=..*" /etc/visitor/acme/eab.key' ||
-    fail 'the TSIG key or the account binding holds no secret, so the search for them proves nothing'
+  in_kiosk "grep -qxF 'DNSUPDATE_NAMESERVER=\"$target:53\"' /etc/visitor/acme/dnsupdate.env" ||
+    fail "the ACME client's credential file does not hold the name server that was entered on the page"
+  [ "$(in_kiosk "stat -c '%U %a' /var/lib/visitor/system/acme-credentials.json")" = 'visitor 600' ] ||
+    fail "the service's file of the DNS provider's credentials is not readable by the service user alone"
+  in_kiosk 'grep -q "^HMAC=..*" /etc/visitor/acme/eab.key' || fail 'the account binding holds no secret, so the search for it proves nothing'
+  # The key that was entered on the page is in the service's own file and
+  # in the ACME client's file, and nowhere else: no log, no other file of the
+  # service, the root job's report, the ACME user's home or the job file.
   # shellcheck disable=SC2016
-  in_kiosk 'for secret in "$(sed -n "s/.*secret \"\(.*\)\".*/\1/p" /etc/visitor/acme/tsig.key)" \
-      "$(sed -n "s/^HMAC=//p" /etc/visitor/acme/eab.key)"; do
-      grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /etc/visitor/web 2>/dev/null
-    done | grep .' &&
-    fail 'the TSIG key or the account binding is in a log, the service data, the root job report, the ACME user home or the job file'
+  found=$(lab_ssh "$target" 'sed -n "s/.*secret \"\(.*\)\".*/\1/p" /etc/bind/acme.key' | in_kiosk 'read -r secret && [ "${#secret}" -ge 20 ] &&
+    grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /etc/visitor 2>/dev/null | sort | tr "\n" " "') ||
+    fail 'the TSIG key could not be searched for in the kiosk, or is in no file of it'
+  [ "$found" = '/etc/visitor/acme/dnsupdate.env /var/lib/visitor/system/acme-credentials.json ' ] ||
+    fail "the TSIG key is in these files, want only the service's file of the credentials and the ACME client's file: $found"
+  # shellcheck disable=SC2016
+  in_kiosk 'grep -rlF -- "$(sed -n "s/^HMAC=//p" /etc/visitor/acme/eab.key)" /var/log /var/lib/visitor /var/lib/visitor-update \
+      /var/lib/visitor-acme /etc/visitor/web 2>/dev/null | grep .' &&
+    fail 'the account binding is in a log, the service data, the root job report, the ACME user home or the job file'
+  play acme-http
+  lab_ssh "$target" "grep -q 'validate w/ HTTP: http://kiosk.example.net:80/' /var/log/pebble.log" ||
+    fail 'the HTTP-01 test passed although the lab CA requested no challenge at port 80'
+  # With another method saved, the ACME client keeps no credentials of a DNS
+  # provider.
+  in_kiosk 'ls /etc/visitor/acme/*.env >/dev/null 2>&1' && fail 'the ACME client still has the credential file of a DNS provider although HTTP-01 is saved'
 
   step 'inspect the kiosk from inside after its web server settings'
   looked_at

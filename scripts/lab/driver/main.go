@@ -234,7 +234,11 @@ func play(scene, kiosk string, args []string) {
 	case "lapsed":
 		lapsed(admin, kiosk)
 	case "acme":
-		letsEncrypt(admin, kiosk)
+		// acme KIOSK TARGET: Let's Encrypt with DNS-01 through the name
+		// server at that address.
+		letsEncrypt(admin, kiosk, argument)
+	case "acme-http":
+		letsEncryptHTTP(admin)
 	case "update":
 		// update KIOSK VERSION: an update started from the Updates page.
 		updates(admin, argument)
@@ -1073,13 +1077,25 @@ func updates(admin *browser, version string) {
 const acmeName = "kiosk.example.net"
 
 // letsEncrypt sets up Let's Encrypt on the TLS Certificate page against the
-// lab's Pebble and BIND; the CA demands root's external account binding. A
-// first test stops at the unaccepted agreement, a second orders and installs
-// nothing, and turning it on makes the root job install a certificate
-// chained to the CA's root. An HTTP-01 test through Caddy at port 80 follows.
-func letsEncrypt(admin *browser, kiosk string) {
+// lab's Pebble and BIND; the CA demands root's external account binding.
+// Saving the provider makes the root job install the client and list the
+// provider's variables, whose values are then entered on the page: the name
+// server and the TSIG key that the run keeps from the target. No page shows
+// the key again. A first test stops at the unaccepted agreement, a second
+// orders and installs nothing, and turning it on makes the root job install
+// a certificate chained to the CA's root.
+func letsEncrypt(admin *browser, kiosk, target string) {
+	want(target != "", "usage: driver play acme KIOSK TARGET")
+	// The key as tsig-keygen writes it: key "NAME" { algorithm A; secret "S"; };
+	key := state("tsig.key")
+	keyName, algorithm, secret := between(key, `key "`, `"`), between(key, "algorithm ", ";"), between(key, `secret "`, `"`)
+	want(keyName != "" && algorithm != "" && len(secret) >= 20, "the TSIG key that the run keeps names no key, no algorithm or no secret")
 	admin.signIn()
 	var p page
+	hidden := func(what string, shown page) page {
+		want(!strings.Contains(shown.body, secret) && !strings.Contains(shown.body, html.EscapeString(secret)), "%s contains the secret of the TSIG key", what)
+		return shown
+	}
 	// The web server reloads when a certificate is installed, so a request
 	// may meet a closed port; p keeps the last page that arrived.
 	card := func(patience time.Duration, failure string, wanted func() bool) {
@@ -1088,17 +1104,44 @@ func letsEncrypt(admin *browser, kiosk string) {
 			if err != nil {
 				return false
 			}
-			p = next
+			p = hidden("the TLS Certificate page", next)
 			return wanted()
 		},
 			func() string { return failure + ":\n" + p.body })
 	}
 	card(30*time.Second, "the TLS Certificate page did not open within 30 seconds", func() bool { return p.StatusCode == http.StatusOK })
+	want(!strings.Contains(p.body, `name="var.`), "the card offers the fields of a DNS provider before one is saved:\n%s", p.body)
 	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"}}
-	admin.post("/admin/certificate/acme", form).shows("saving and testing the Let's Encrypt settings", http.StatusOK)
-	card(2*time.Minute, "the first test did not report the CA's subscriber agreement within 2 minutes", func() bool {
+	admin.post("/admin/certificate/acme", form).shows("saving the DNS provider of the Let's Encrypt settings", http.StatusOK)
+	const field = `name="var.DNSUPDATE_NAMESERVER"`
+	card(3*time.Minute, "the card did not show the fields of the DNS provider's variables within 3 minutes", func() bool {
+		return strings.Contains(p.body, field)
+	})
+	want(strings.Contains(p.body, "Enter the credentials of the DNS provider dnsupdate on the TLS Certificate page"),
+		"the card does not say that the credentials are to be entered:\n%s", p.body)
+	// A variable that names a file is not offered: the key is entered as
+	// its name, algorithm and secret.
+	for _, variable := range []string{"DNSUPDATE_TSIG_KEY", "DNSUPDATE_TSIG_ALGORITHM", "DNSUPDATE_TSIG_SECRET"} {
+		want(strings.Contains(p.body, `type="password" name="var.`+variable+`"`), "the card has no password field for the variable %s:\n%s", variable, p.body)
+	}
+	want(!strings.Contains(p.body, "DNSUPDATE_TSIG_FILE") && !strings.Contains(p.body, "A value is saved"),
+		"the card offers a variable that names a file, or marks a value as saved before one is entered:\n%s", p.body)
+	form.Set("var.DNSUPDATE_NAMESERVER", net.JoinHostPort(target, "53"))
+	form.Set("var.DNSUPDATE_TSIG_KEY", keyName)
+	form.Set("var.DNSUPDATE_TSIG_ALGORITHM", algorithm)
+	form.Set("var.DNSUPDATE_TSIG_SECRET", secret)
+	hidden("the answer to the entered credentials", admin.post("/admin/certificate/acme", form)).shows("entering the credentials of the DNS provider and testing", http.StatusOK)
+	// The values are sent once: every later form leaves the fields blank,
+	// which keeps them.
+	for name := range form {
+		if strings.HasPrefix(name, "var.") {
+			form.Del(name)
+		}
+	}
+	card(3*time.Minute, "the first test did not report the CA's subscriber agreement within 3 minutes", func() bool {
 		return strings.Contains(p.body, `name="terms" value="`)
 	})
+	want(strings.Count(p.body, "A value is saved. Leave blank to keep it.") == 4, "the card does not mark exactly the 4 entered values as saved:\n%s", p.body)
 	for _, step := range []string{"Hostname", "Credentials", "Challenge name"} {
 		want(strings.Contains(p.body, "<span>"+step+": passed</span>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
 	}
@@ -1132,21 +1175,40 @@ func letsEncrypt(admin *browser, kiosk string) {
 	leaf := conn.ConnectionState().PeerCertificates[0]
 	conn.Close()
 	want(slices.Equal(leaf.DNSNames, []string{acmeName}), "the served certificate names %v, want only %s", leaf.DNSNames, acmeName)
+	say("the credentials of the DNS provider were entered on the TLS Certificate page, which showed none of them again; a DNS-01 test against the lab's ACME CA, which demands an account binding, stopped at its agreement, passed once it was accepted and installed nothing; turned on, the root job ordered, checked and installed %s, served under that name and chained to the CA's root", acmeName)
+}
 
-	// HTTP-01: the CA asks at port 80, and Caddy passes that on to the client.
+// letsEncryptHTTP tests HTTP-01 on a kiosk that letsEncrypt set up: the CA
+// asks at port 80, and Caddy passes that on to the client. It is a scene of
+// its own because the root job removes the DNS provider's credential file
+// once another method is saved, and the run inspects that file between the
+// two.
+func letsEncryptHTTP(admin *browser) {
+	// The kiosk serves the certificate that letsEncrypt had installed.
+	admin.acceptAlso([]byte(state("pebble-root.pem")), acmeName)
+	admin.signIn()
+	p := admin.get("/admin/certificate").returned("the TLS Certificate page", http.StatusOK)
+	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
+	want(terms != "", "the card of a kiosk with Let's Encrypt turned on does not name the subscriber agreement:\n%s", p.body)
+	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {"http"}, "provider": {"dnsupdate"}, "terms": {terms}}
+	admin.post("/admin/certificate/acme", form).shows("testing HTTP-01 validation", http.StatusOK)
 	// The page shows the DNS-01 test until this one has ended, and only that
 	// one has the step of the challenge name.
-	form.Set("do", "test")
-	form.Set("method", "http")
-	admin.post("/admin/certificate/acme", form).shows("testing HTTP-01 validation", http.StatusOK)
-	card(3*time.Minute, "the HTTP-01 test did not finish within 3 minutes", func() bool {
+	eventually(3*time.Minute, func() bool {
+		next, err := admin.try(http.MethodGet, "/admin/certificate", "", nil)
+		if err != nil {
+			return false
+		}
+		p = next
 		return !strings.Contains(p.body, "<span>Challenge name: ") && strings.Contains(p.body, "<span>Test order: ")
-	})
+	},
+		func() string { return "the HTTP-01 test did not finish within 3 minutes:\n" + p.body })
 	want(strings.Contains(p.body, "<span>Test order: passed</span>"), "the HTTP-01 test did not pass:\n%s", p.body)
+	want(!strings.Contains(p.body, `name="var.`), "the card offers the fields of a DNS provider while HTTP-01 is chosen:\n%s", p.body)
 
 	admin.post("/admin/certificate/acme", url.Values{"do": {"renew"}}).shows("asking for a renewal when due", http.StatusOK)
 	admin.post("/admin/certificate/acme", url.Values{"do": {"pause"}}).shows("pausing automatic renewal", http.StatusOK)
-	say("a DNS-01 test against the lab's ACME CA, which demands an account binding, stopped at its agreement, passed once it was accepted and installed nothing; turned on, the root job ordered, checked and installed %s, served under that name and chained to the CA's root; an HTTP-01 test then passed through Caddy at port 80", acmeName)
+	say("an HTTP-01 test of %s passed through Caddy at port 80", acmeName)
 }
 
 // between returns the text of body between the first start and the end
