@@ -115,38 +115,56 @@ type serving struct {
 	done   chan error
 }
 
-// serve starts the service and returns once it serves.
-func serve(t *testing.T, p wiring, values map[string]string) *serving {
+// start starts the service under a version, and returns at once.
+func start(t *testing.T, p wiring, values map[string]string, version string) *serving {
 	t.Helper()
 	s := &serving{t: t, logs: &safeBuilder{}, done: make(chan error, 1)}
 	var ctx context.Context
 	ctx, s.cancel = context.WithCancel(t.Context())
-	go func() { s.done <- run(ctx, slog.New(slog.NewJSONHandler(s.logs, nil)), env(values), "test", p) }()
+	go func() { s.done <- run(ctx, slog.New(slog.NewJSONHandler(s.logs, nil)), env(values), version, p) }()
 	s.client = &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", p.socket)
 		},
 	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return s
+}
+
+// wait returns once the service has logged the text.
+func (s *serving) wait(text string) {
+	s.t.Helper()
 	for range 500 {
-		if strings.Contains(s.logs.String(), `"msg":"serving"`) {
-			return s
+		if strings.Contains(s.logs.String(), text) {
+			return
 		}
 		select {
 		case err := <-s.done:
-			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, s.logs)
+			s.t.Fatalf("run returned before the service logged %s: error %v, log:\n%s", text, err, s.logs)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	t.Fatalf("the service did not log \"serving\" within 10 seconds:\n%s", s.logs)
-	return nil
+	s.t.Fatalf("the service did not log %s within 10 seconds:\n%s", text, s.logs)
+}
+
+// serve starts the service and returns once it serves.
+func serve(t *testing.T, p wiring, values map[string]string) *serving {
+	t.Helper()
+	s := start(t, p, values, "test")
+	s.wait(`"msg":"serving"`)
+	return s
 }
 
 // stop shuts the service down and returns what it logged.
 func (s *serving) stop() string {
 	s.t.Helper()
 	s.cancel()
-	if err := <-s.done; err != nil {
-		s.t.Fatalf("run returned an error at shutdown: %v, log:\n%s", err, s.logs)
+	select {
+	case err := <-s.done:
+		if err != nil {
+			s.t.Fatalf("run returned an error at shutdown: %v, log:\n%s", err, s.logs)
+		}
+	case <-time.After(10 * time.Second):
+		s.t.Fatalf("the service did not shut down within 10 seconds, log:\n%s", s.logs)
 	}
 	return s.logs.String()
 }
@@ -208,38 +226,18 @@ func TestRun(t *testing.T) {
 	if err := root.Close(); err != nil {
 		t.Fatal(err)
 	}
-	logs := &safeBuilder{}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(seed), "v1.2.3-abc1234", p)
-	}()
-
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", p.socket)
-		},
-	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	running := start(t, p, seed, "v1.2.3-abc1234")
+	running.wait(`"msg":"serving"`)
+	client := running.client
 	get := func(path string) (int, string) {
 		t.Helper()
-		var last error
-		for range 200 {
-			response, err := client.Get("http://visitor" + path)
-			if err != nil {
-				last = err
-				select {
-				case err := <-done:
-					t.Fatalf("run returned before the request succeeded: error %v, log:\n%s", err, logs)
-				case <-time.After(20 * time.Millisecond):
-				}
-				continue
-			}
-			defer response.Body.Close()
-			body, _ := io.ReadAll(response.Body)
-			return response.StatusCode, string(body)
+		response, err := client.Get("http://visitor" + path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		t.Fatalf("GET %s failed in each of 200 attempts, the last with: %v", path, last)
-		return 0, ""
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(body)
 	}
 
 	// A fresh install's one account waits for a setup code.
@@ -311,18 +309,10 @@ func TestRun(t *testing.T) {
 		t.Errorf("the socket file: info %v, error %v; want mode 660", info, err)
 	}
 
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("run returned an error at shutdown: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the service did not shut down within 10 seconds")
-	}
+	logs := running.stop()
 	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created`,
 		`"level":"ERROR","msg":"an alert was raised","alert":"default_password"`} {
-		if !strings.Contains(logs.String(), want) {
+		if !strings.Contains(logs, want) {
 			t.Errorf("the log does not contain %s: %s", want, logs)
 		}
 	}
@@ -330,7 +320,7 @@ func TestRun(t *testing.T) {
 	// logged.
 	for _, unwanted := range []string{setup, chosen, "the recovery file was removed", "the published NDA texts were added to the chain", "visits closed at midnight", "expected guests removed after their date", "visitor details purged",
 		"the stored database tuning could not be loaded", "stored time zone could not be loaded", "a stored logo or background was not loaded"} {
-		if strings.Contains(logs.String(), unwanted) {
+		if strings.Contains(logs, unwanted) {
 			t.Errorf("the log of a fresh install contains %q: %s", unwanted, logs)
 		}
 	}
@@ -345,73 +335,35 @@ func TestRunWaitsWhileAnotherInstanceRuns(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := wired(dir)
-	type instance struct {
-		logs   *safeBuilder
-		cancel context.CancelFunc
-		done   chan error
-	}
-	start := func() instance {
-		ctx, cancel := context.WithCancel(t.Context())
-		i := instance{logs: &safeBuilder{}, cancel: cancel, done: make(chan error, 1)}
-		go func() { i.done <- run(ctx, slog.New(slog.NewJSONHandler(i.logs, nil)), env(seed), "test", p) }()
-		return i
-	}
-	until := func(i instance, what, want string) {
-		t.Helper()
-		for range 500 {
-			if strings.Contains(i.logs.String(), want) {
-				return
-			}
-			select {
-			case err := <-i.done:
-				t.Fatalf("%s: the service returned %v before its log contained %s: %s", what, err, want, i.logs)
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-		t.Fatalf("%s: the log does not contain %s after 10 seconds: %s", what, want, i.logs)
-	}
-	stop := func(i instance, what string) {
-		t.Helper()
-		i.cancel()
-		select {
-		case err := <-i.done:
-			if err != nil {
-				t.Errorf("%s returned an error when stopped: %v", what, err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s did not end within 10 seconds of its stop", what)
-		}
-	}
-	const waits, serving = "this one waits until it ends", `"msg":"serving"`
+	const waits, serves = "this one waits until it ends", `"msg":"serving"`
 
-	first := start()
-	until(first, "the first service", serving)
+	first := serve(t, p, seed)
 	socket, err := os.Stat(p.socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := start()
-	until(second, "the second service", waits)
-	third := start()
-	until(third, "the third service", waits)
-	stop(third, "the third service")
+	second := start(t, p, seed, "test")
+	second.wait(waits)
+	third := start(t, p, seed, "test")
+	third.wait(waits)
+	third.stop()
 	if now, err := os.Stat(p.socket); err != nil || !os.SameFile(now, socket) {
 		t.Errorf("the socket after two more services started on the data directory: error %v, want the first service's socket in place", err)
 	}
-	for name, i := range map[string]instance{"second": second, "third": third} {
-		for _, unwanted := range []string{serving, "the database was replaced", "the first account was created"} {
+	for name, i := range map[string]*serving{"second": second, "third": third} {
+		for _, unwanted := range []string{serves, "the database was replaced", "the first account was created"} {
 			if strings.Contains(i.logs.String(), unwanted) {
 				t.Errorf("the %s service, started while the first ran, logged %s: %s", name, unwanted, i.logs)
 			}
 		}
 	}
 
-	stop(first, "the first service")
-	until(second, "the second service after the first ended", serving)
+	first.stop()
+	second.wait(serves)
 	if !strings.Contains(second.logs.String(), "the other instance of the service ended, and this one starts") {
 		t.Errorf("the second service's log does not say that it starts after the first ended: %s", second.logs)
 	}
-	stop(second, "the second service")
+	second.stop()
 }
 
 // The settings file only seeds: a rejected value is logged without
@@ -420,28 +372,6 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := wired(dir)
-	start := func(values map[string]string) string {
-		t.Helper()
-		logs := &safeBuilder{}
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(values), "test", p) }()
-		for range 500 {
-			if strings.Contains(logs.String(), `"msg":"serving"`) {
-				break
-			}
-			select {
-			case err := <-done:
-				t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatalf("run returned an error at shutdown: %v", err)
-		}
-		return logs.String()
-	}
 	stored := func() (int, map[string]string) {
 		t.Helper()
 		db, err := store.Open(t.Context(), filepath.Join(dir, "visitor.db"))
@@ -460,7 +390,7 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 		return len(sites), values
 	}
 
-	if logs := start(nil); strings.Contains(logs, "settings file") {
+	if logs := served(t, p, nil); strings.Contains(logs, "settings file") {
 		t.Errorf("the log of a startup without a settings file mentions \"settings file\": %s", logs)
 	}
 	if sites, values := stored(); sites != 0 || !maps.Equal(values, map[string]string{"retention_days": "730", "seeded": "baseline"}) {
@@ -470,7 +400,7 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	wrong := map[string]string{}
 	maps.Copy(wrong, seed)
 	wrong["VISITOR_BASE_URL"] = "http://visitor.example.com"
-	logs := start(wrong)
+	logs := served(t, p, wrong)
 	if !strings.Contains(logs, "VISITOR_BASE_URL") || !strings.Contains(logs, "a value in the settings file was rejected") || !strings.Contains(logs, "settings imported from the settings file") {
 		t.Errorf("the log of a startup with an invalid VISITOR_BASE_URL lacks \"VISITOR_BASE_URL\", \"a value in the settings file was rejected\" or \"settings imported from the settings file\": %s", logs)
 	}
@@ -479,7 +409,7 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	}
 
 	// Another file sets only the address, which was not set.
-	start(map[string]string{"VISITOR_BASE_URL": "https://visitor.example.com", "VISITOR_SITES": "LAX=America/Los_Angeles", "VISITOR_RETENTION_DAYS": "30"})
+	served(t, p, map[string]string{"VISITOR_BASE_URL": "https://visitor.example.com", "VISITOR_SITES": "LAX=America/Los_Angeles", "VISITOR_RETENTION_DAYS": "30"})
 	if sites, values := stored(); sites != 2 || values["retention_days"] != "365" || values["address"] != "https://visitor.example.com" {
 		t.Errorf("after a startup with a second settings file: %d sites and the settings %v; want 2 sites, retention_days 365 and the address https://visitor.example.com", sites, values)
 	}
@@ -496,7 +426,7 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if logs := start(seed); strings.Contains(logs, "settings imported from the settings file") {
+	if logs := served(t, p, seed); strings.Contains(logs, "settings imported from the settings file") {
 		t.Errorf("a startup after the retention period was cleared imported settings from the settings file: %s", logs)
 	}
 	if _, values := stored(); values["retention_days"] != "" {
@@ -530,26 +460,9 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	logs := &safeBuilder{}
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() {
-		done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(seed), "v1.2.3-abc1234", p)
-	}()
-	for range 500 {
-		if strings.Contains(logs.String(), `"msg":"the visit log was verified"`) {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("run returned before the service logged that the visit log was verified: error %v, log:\n%s", err, logs)
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("run returned an error at shutdown: %v", err)
-	}
+	running := start(t, p, seed, "v1.2.3-abc1234")
+	running.wait(`"msg":"the visit log was verified"`)
+	logs := running.stop()
 
 	for _, want := range []string{
 		`"level":"WARN","msg":"the database was replaced","by":"reset","admin":"admin@example.com","replaced_event":1,"replaced_head":"` + old.Hash + `","event":1,"head":"`,
@@ -557,7 +470,7 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 		// The service starts on the new record: one event, the reset.
 		`"msg":"the visit log was verified","events":1,`,
 	} {
-		if !strings.Contains(logs.String(), want) {
+		if !strings.Contains(logs, want) {
 			t.Errorf("the log does not contain %s:\n%s", want, logs)
 		}
 	}
