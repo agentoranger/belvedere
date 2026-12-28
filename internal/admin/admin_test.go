@@ -1611,8 +1611,15 @@ func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 		regexp.MustCompile(`(?:src|href|action)="(?:https?:)?//`),
 	}
 	link := regexp.MustCompile(`<a href="https://[^"]*" rel="noreferrer">`)
-	for _, target := range []string{"/admin/visits", "/admin/visits/" + storetest.VisitID(1), "/admin/expected", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup", "/admin/users", "/admin/sources", "/admin/login",
-		"/admin/", "/admin/sites", "/admin/settings", "/admin/appearance", "/admin/web", "/admin/certificate", "/admin/updates", "/admin/database"} {
+	// Every page of the route table, so that a new page is held to this too.
+	// The other GET routes answer with a file or a redirect.
+	files := strings.Fields("/admin/login/oidc /admin/callback /admin/export.csv /admin/backup/download" +
+		" /admin/m365/certificate.cer /admin/m365/teams.zip /admin/certificate/request.csr /admin/log/download")
+	for _, route := range adminRoutes {
+		target := route.path
+		if route.method != "GET" || slices.Contains(files, target) {
+			continue
+		}
 		w := f.request("GET", target, session, nil)
 		if w.Code != http.StatusOK {
 			t.Errorf("GET %s: status %d, want 200", target, w.Code)
