@@ -105,6 +105,10 @@ var internalSuffixes = []string{"local", "localhost", "localdomain", "internal",
 func (a ACME) Clean() (ACME, error) {
 	a.Name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(a.Name)), ".")
 	a.Contact = strings.TrimSpace(a.Contact)
+	// v0.34.0 had one RSA key, of 3,072 bits, under this word.
+	if a.Key == "rsa" {
+		a.Key = certs.KeyRSA
+	}
 	if _, known := certs.KeyFor(a.Key); !known {
 		return a, web.Problem("Unknown key type.")
 	}

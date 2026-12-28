@@ -48,6 +48,11 @@ func TestPublicName(t *testing.T) {
 func TestACMEClean(t *testing.T) {
 	t.Parallel()
 	terms := "https://ca.example.net/terms.pdf"
+	for key, want := range map[string]string{"": "", "ec384": "ec384", "rsa": certs.KeyRSA, "rsa4096": "rsa4096"} {
+		if got, err := (ACME{Name: "kiosk.example.com", Key: key}).Clean(); err != nil || got.Key != want {
+			t.Errorf("the key type %q is cleaned to %q, error %v; want %q", key, got.Key, err, want)
+		}
+	}
 	for _, c := range []struct {
 		in   ACME
 		want string
