@@ -17,7 +17,7 @@
 #   cert.pem      the certificate, with its chain
 #   key.pem       the certificate's private key
 #   visitor.env   the address, the sites and the retention period, one
-#                 KEY=value per line (docs/DESIGN.md, "Configuration")
+#                 KEY=value per line (docs/design/interface.md)
 #   repository    the repository's URL, if it is not the clone's, or to
 #                 change the repository of a kiosk that is set up
 #   deploy_key    an SSH key with read access to the repository, for a

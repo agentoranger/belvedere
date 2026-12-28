@@ -215,7 +215,7 @@ Notes:
 
 ## One person, one account
 
-A user who exists in both Active Directory and Entra ID maps to one Belvedere account when the directories identify the user consistently. Belvedere links the two accounts by the best of three values ([DESIGN.md](DESIGN.md), "Staff access"):
+A user who exists in both Active Directory and Entra ID maps to one Belvedere account when the directories identify the user consistently. Belvedere links the two accounts by the best of three values ([staff-access.md](design/staff-access.md)):
 
 1. The security identifier, from the `onprem_sid` claim (step 6). It links the accounts at the user's first sign-in through Entra ID, even if every name differs. Only an Entra ID account synchronized from Active Directory has it.
 2. The user principal name. The same name in both directories links the accounts before the first sign-in.

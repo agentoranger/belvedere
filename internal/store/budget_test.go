@@ -7,7 +7,7 @@ package store
 // (5,000 visits over 250 days at 50 sites, 1,000 Hosts in each of two
 // directories), on disk with synchronous FULL, as the service runs. Each
 // budget is a few times the 99th percentile measured on the lab's builder
-// and far under the guide's 50 milliseconds for a whole request, so a lost
+// and far under the 50 milliseconds of docs/design/performance.md for a whole request, so a lost
 // index or a whole-record read fails it while the builder's noise does not.
 // It also bounds two counts no clock decides: the hot reads' allocations,
 // and the pages the idle per-minute job reads, which must not grow with the

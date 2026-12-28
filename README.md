@@ -10,7 +10,7 @@ Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, rea
 
 Belvedere is a single static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release of Belvedere and of Caddy from source, and rolls back to the previous build if the new one fails its health check.
 
-**Status.** Releases are numbered 0.x. What an organization settles before relying on a kiosk is listed under [Before production](docs/DECISIONS.md#before-production). Sign-in through Entra ID and Active Directory, email, Teams notifications, log forwarding and the SharePoint visitor log are tested in the lab against stand-ins, not yet against the real services: see [What the lab cannot show](docs/DECISIONS.md#what-the-lab-cannot-show).
+**Status.** Releases are numbered 0.x. What an organization settles before relying on a kiosk is listed under [Before production](docs/design/operations.md#before-production). Sign-in through Entra ID and Active Directory, email, Teams notifications, log forwarding and the SharePoint visitor log are tested in the lab against stand-ins, not yet against the real services: see [What the lab cannot show](docs/DECISIONS.md#what-the-lab-cannot-show).
 
 ## Requirements and limits
 
@@ -74,7 +74,7 @@ The workstation needs only git, a POSIX shell, SSH and curl. All builds and test
 | Command | Description |
 | --- | --- |
 | `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in headless browsers, the coverage floor, the time budgets of the handlers and of the store, the search for private keys and access tokens, the search for a newer release of any module, and a release build. About a minute. |
-| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot ("Lab test harness" in the design). About ten minutes. |
+| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot (`docs/design/lab.md`). About ten minutes. |
 | `sh scripts/lab/advisories` | Scans the service, Caddy and the Alpine Linux packages for published advisories, joins the findings with [the recorded assessments](security/assessments.json), and brings [SECURITY.md](SECURITY.md) up to date. Not part of the quality gate. About half a minute. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
 | `sh scripts/lab/mutate [PACKAGE...]` | Measures the tests: plants one small fault at a time and lists the faults no test noticed. Not part of the quality gate. About five minutes for every package; under a minute with `-since COMMIT`, which tries only the lines changed since that commit. |
@@ -83,8 +83,8 @@ The workstation needs only git, a POSIX shell, SSH and curl. All builds and test
 
 | To | Read |
 | --- | --- |
-| Understand the design | [docs/DESIGN.md](docs/DESIGN.md) |
-| Understand the design decisions, and what remains to be settled before production | [docs/DECISIONS.md](docs/DECISIONS.md) |
+| Understand the design and its decisions, one file per subject | [docs/design](docs/design/README.md) |
+| See what remains to be settled before production | [docs/design/operations.md](docs/design/operations.md#before-production) |
 | Operate a kiosk | [deploy/README.md](deploy/README.md) |
 | Review the security assessment and policy, or report a vulnerability | [SECURITY.md](SECURITY.md) |
 | Configure the tenant for Sign in with Microsoft | [docs/MICROSOFT365.md](docs/MICROSOFT365.md) |

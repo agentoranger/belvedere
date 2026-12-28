@@ -33,7 +33,7 @@ The logo and the mark each have a drawing for a light ground and one for a dark 
 
 ## How the pages use it
 
-The rules are in [DESIGN.md](../DESIGN.md), "Frontend rules". In short:
+The rules are in [frontend.md](../design/frontend.md). In short:
 
 - The logo, the mark and the picture are shown as drawn; no part of an installation's theme applies to them.
 - A mode set to light or dark shows that drawing of the logo; a mode that follows the device leaves the choice to the device.

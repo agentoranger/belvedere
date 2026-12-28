@@ -86,7 +86,7 @@ func TestImportDirection(t *testing.T) {
 	for _, dir := range dirs {
 		list, known := allowed[dir.Name()]
 		if !known {
-			t.Errorf("internal/%s is not in the guide's list of packages (the allowed map of this test)", dir.Name())
+			t.Errorf("internal/%s is not in the list of packages (the allowed map of this test)", dir.Name())
 			continue
 		}
 		delete(allowed, dir.Name())

@@ -33,7 +33,7 @@ import (
 // interrupted and restores them. A change that can shut a browser out keeps
 // its journal with a deadline: kept once a browser confirms it over a new
 // connection, undone at the first run after the deadline. Locally, deleting
-// the request file is the way back to the defaults (docs/DESIGN.md).
+// the request file is the way back to the defaults (docs/design/web-server.md).
 const (
 	stageDir    = "stage"
 	journalDir  = "journal"

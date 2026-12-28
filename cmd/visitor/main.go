@@ -1,6 +1,6 @@
 // Command visitor is the visitor check-in kiosk: one binary that serves the
 // kiosk page, the admin pages and the API, and owns the SQLite database. This
-// package only wires the parts together; the design is docs/DESIGN.md.
+// package only wires the parts together; the design is docs/design.
 package main
 
 import (

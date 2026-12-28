@@ -55,7 +55,7 @@ const (
 	cookieLife = 400 * 24 * time.Hour
 )
 
-// Rate limits from the interface specification in the guide.
+// Rate limits from docs/design/interface.md.
 const (
 	checkInsPerMinute    = 10
 	enrollmentsPerWindow = 5

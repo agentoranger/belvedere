@@ -13,11 +13,11 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// TestUpgradeAndRollBack is the guide's upgrade test: release N-1 writes,
+// TestUpgradeAndRollBack is the upgrade test of docs/design/README.md: release N-1 writes,
 // N migrates and writes, then N-1 (after a rollback) writes again, and each
 // step's chain verifies against the previous step's head.
 //
-// N-1 is this binary; N adds one migration of the only kind the guide
+// N-1 is this binary; N adds one migration of the only kind the design
 // allows: a nullable column on a table the older release writes, plus a
 // table and an index. It renames, drops and retypes nothing.
 func TestUpgradeAndRollBack(t *testing.T) {

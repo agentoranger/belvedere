@@ -25,7 +25,7 @@ started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 # Shellcheck and the search for newer modules need nothing from the other
 # steps, so they run beside them; each result is read at its own step.
 
-# Every module is at its newest release ("Baseline" in the design guide).
+# Every module is at its newest release ("Baseline" in docs/design/updates.md).
 # The update that brings them there, made on a copy of the tree, must leave
 # go.mod and go.sum as they are. An update that cannot be tried fails too:
 # then nothing is known.

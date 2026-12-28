@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// The length limits from the interface specification in docs/DESIGN.md.
+// The length limits from docs/design/interface.md.
 const (
 	MaxName    = 100
 	MaxPurpose = 200

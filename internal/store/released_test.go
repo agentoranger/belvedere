@@ -14,7 +14,7 @@ import (
 // in turn, in the form that each one's own statements wrote. A line holds what
 // the first release with that schema version, or with a new form of an event,
 // added; a release that has no line changed neither. The hashes are those of
-// the bytes that the design guide defines, computed outside this program as
+// the bytes that docs/design/record.md defines, computed outside this program as
 // those of TestGoldenHashes are. A line never changes. The release that brings
 // a migration adds a line, with a row for each new table and a value for each
 // new column.
