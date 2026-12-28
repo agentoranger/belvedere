@@ -84,10 +84,13 @@ func TestCatalogListsEveryProviderOnceForEachProgram(t *testing.T) {
 			t.Errorf("the provider %s is named %q, want %q", code, names[code], want)
 		}
 	}
+	// The page leaves out the second names of a variable, which the list
+	// itself keeps: the client accepts them.
 	cloudflare := found[slices.Index(codes, "cloudflare")]
-	if !slices.Equal(cloudflare.Variables, variables(legoSays["cloudflare"])) || len(cloudflare.Variables) < 5 ||
+	fields := slices.DeleteFunc(variables(legoSays["cloudflare"]), func(v system.Variable) bool { return strings.HasPrefix(v.About, "Alias to ") })
+	if !slices.Equal(cloudflare.Variables, fields) || len(fields) < 5 || !strings.Contains(b.read(b.catalogFile()), `"CLOUDFLARE_DNS_API_TOKEN"`) ||
 		!slices.ContainsFunc(cloudflare.Variables, func(v system.Variable) bool { return v.Name == "CF_DNS_API_TOKEN" && !v.Optional }) {
-		t.Errorf("the provider cloudflare has the variables %+v, want those the client prints for it", cloudflare.Variables)
+		t.Errorf("the provider cloudflare has the variables %+v, want those the client prints for it, less the aliases", cloudflare.Variables)
 	}
 	info, err := os.Lstat(b.catalogFile())
 	if err != nil || info.Mode() != 0o644 || len(b.leftovers()) != 0 {

@@ -317,6 +317,34 @@ func catalog(t *testing.T, providers ...Provider) []byte {
 	return text
 }
 
+// A variable that the client describes as an alias of another variable of
+// the same provider is not offered: the form would ask for one setting
+// twice. A description that names no variable of the provider is no alias,
+// and a value for an alias is refused like any name that is not listed.
+func TestDeskLeavesOutTheAliasesOfAVariable(t *testing.T) {
+	t.Parallel()
+	d := openDesk(t)
+	d.lists(t, catalog(t, Provider{Code: "cloudflare", Name: "Cloudflare", Variables: []Variable{
+		{Name: "CF_API_KEY", About: "API key"}, {Name: "CLOUDFLARE_API_KEY", About: "Alias to CF_API_KEY"},
+		{Name: "CLOUDFLARE_EMAIL", About: "Alias to CF_API_EMAIL"}, {Name: "CLOUDFLARE_TTL", About: "The TTL", Optional: true}}},
+		Provider{Code: "bare"}))
+	listed := d.Providers()
+	if len(listed) != 2 || len(listed[1].Variables) != 0 {
+		t.Fatalf("the desk read %+v, want the two providers, the second without a variable", listed)
+	}
+	var names []string
+	for _, variable := range listed[0].Variables {
+		names = append(names, variable.Name)
+	}
+	if got := strings.Join(names, " "); got != "CF_API_KEY CLOUDFLARE_EMAIL CLOUDFLARE_TTL" {
+		t.Errorf("the desk lists the variables %s; want CF_API_KEY, CLOUDFLARE_EMAIL, whose description names no variable of the provider, and CLOUDFLARE_TTL", got)
+	}
+	err := d.SaveCredentials("cloudflare", map[string]string{"CLOUDFLARE_API_KEY": "key"}, false)
+	if err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_KEY is not a variable of the DNS provider cloudflare.") {
+		t.Errorf("a value for the alias of a variable: %v, want it refused as no variable of the provider", err)
+	}
+}
+
 // The desk reads the list of DNS providers that the root job wrote, once for
 // each file: the list is in every TLS Certificate page. A file that is no
 // list, one over the size limit and a link out of root's folder give none.

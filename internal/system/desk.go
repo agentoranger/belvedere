@@ -197,7 +197,8 @@ func (d *Desk) Credentials() Credentials {
 
 // Providers returns the DNS providers that the root job listed from the
 // installed ACME client, or none until it has. The list is the caller's to
-// read, not to change. It is read again only when its file has changed.
+// read, not to change. It is read again only when its file has changed. A
+// variable that is an alias of another one is not in it.
 func (d *Desk) Providers() []Provider {
 	file, err := os.OpenInRoot(d.answers, ProvidersFile)
 	if err != nil {
@@ -216,9 +217,32 @@ func (d *Desk) Providers() []Provider {
 		if text, err := io.ReadAll(io.LimitReader(file, MaxFile)); err != nil || json.Unmarshal(text, &providers) != nil {
 			providers = nil
 		}
-		d.listed.written, d.listed.size, d.listed.providers = info.ModTime(), info.Size(), providers
+		d.listed.written, d.listed.size, d.listed.providers = info.ModTime(), info.Size(), withoutAliases(providers)
 	}
 	return d.listed.providers
+}
+
+// aliasOf begins the ACME client's description of a variable that is a
+// second name of another one, which it names next.
+const aliasOf = "Alias to "
+
+// withoutAliases leaves out every variable that the client describes as an
+// alias of another variable of the same provider: it is the same setting
+// under an older name, and a form with both would ask for it twice. The
+// file, and the root job's own list of what the client may be handed, keep
+// them.
+func withoutAliases(providers []Provider) []Provider {
+	for i, p := range providers {
+		var kept []Variable
+		for _, v := range p.Variables {
+			of, alias := strings.CutPrefix(v.About, aliasOf)
+			if !alias || !slices.ContainsFunc(p.Variables, func(other Variable) bool { return other.Name == of }) {
+				kept = append(kept, v)
+			}
+		}
+		providers[i].Variables = kept
+	}
+	return providers
 }
 
 // SaveCredentials stores values for variables of a DNS provider, of those
