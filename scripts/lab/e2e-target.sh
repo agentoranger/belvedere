@@ -35,8 +35,7 @@ rc-service --quiet samba restart
 
 # Pebble (Let's Encrypt's test CA) and BIND, offline. The validation zone
 # accepts TXT updates signed with one TSIG key; the hostname's zone only
-# local updates, where the run adds the kiosk's address for HTTP-01. The
-# CAA record names the lab's CA, which the kiosk checks before ordering.
+# local updates, where the run adds the kiosk's address for HTTP-01.
 apk add --quiet bind bind-tools pebble openssl curl
 address=$(ip -4 -o addr show eth0 | awk '{ split($4, a, "/"); print a[1]; exit }')
 mkdir -p /etc/pebble /var/bind/dyn
@@ -83,7 +82,6 @@ cat >/var/bind/dyn/example.net <<EOF2
 @ NS ns.example.net.
 ns A $address
 acme NS ns.example.net.
-kiosk CAA 0 issue "lab.example"
 _acme-challenge.kiosk CNAME kiosk.example.net.acme.example.net.
 EOF2
 cat >/var/bind/dyn/acme.example.net <<'EOF2'

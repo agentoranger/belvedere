@@ -1075,7 +1075,7 @@ story_web() {
   lab_ssh "$target" 'cat /etc/pebble/eab.key' | in_kiosk 'umask 077 && cat >/etc/visitor/acme/eab.key'
   in_kiosk "umask 077 && printf '%s\n' DNSUPDATE_NAMESERVER=$target:53 DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key \
     >/etc/visitor/acme/dnsupdate.env"
-  in_kiosk "printf '%s\n' RESOLVERS=$target:53 DIRECTORY=https://$target:14000/dir CAA=lab.example \
+  in_kiosk "printf '%s\n' RESOLVERS=$target:53 DIRECTORY=https://$target:14000/dir \
     TRUST=pebble-tls.pem ROOTS=pebble-root.pem >/etc/visitor/acme/acme.conf"
   lab_ssh "$target" "printf '%s\n' 'server 127.0.0.1' 'update add kiosk.example.net 60 A $kiosk' send | nsupdate" ||
     fail "the kiosk's address could not be added to the lab's DNS"

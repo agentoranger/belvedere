@@ -82,9 +82,9 @@ type acmeKept struct {
 }
 
 // acmeConfig is root's configuration, from acme.conf when there is one:
-// every setting is optional. RESOLVERS names the DNS servers the checks and
-// lego ask; the others name a CA other than Let's Encrypt, such as a private
-// one or the lab's.
+// every setting is optional. RESOLVERS names the DNS servers that lego and
+// the check of the challenge name ask; the others name a CA other than Let's
+// Encrypt, such as a private one or the lab's.
 type acmeConfig struct {
 	Resolvers []string
 	// Directory and Staging are the ACME directories of the two modes.
@@ -93,21 +93,18 @@ type acmeConfig struct {
 	// certificate chains to, and Roots one of those that an issued chain
 	// must chain to; without them, the system's are used.
 	Trust, Roots string
-	// Issuer is the CA's domain in CAA records, or empty for another CA
-	// unless acme.conf names one.
-	Issuer string
 	// Binding is the file of the external account binding, if root wrote
 	// one.
 	Binding string
 }
 
-var settingsACME = []string{"RESOLVERS", "DIRECTORY", "STAGING", "TRUST", "ROOTS", "CAA"}
+var settingsACME = []string{"RESOLVERS", "DIRECTORY", "STAGING", "TRUST", "ROOTS"}
 
 // readACMEConfig reads acme.conf, if root wrote one, and notes the account
 // binding beside it. It returns why the file cannot be used, worded for the
 // TLS Certificate page.
 func readACMEConfig(p Paths) (acmeConfig, string) {
-	c := acmeConfig{Directory: production, Staging: staging, Issuer: system.Issuer}
+	c := acmeConfig{Directory: production, Staging: staging}
 	if info, err := os.Lstat(filepath.Join(p.ACME, bindingFile)); err == nil && info.Mode().IsRegular() {
 		c.Binding = filepath.Join(p.ACME, bindingFile)
 	}
@@ -139,7 +136,7 @@ func readACMEConfig(p Paths) (acmeConfig, string) {
 		c.Resolvers = append(c.Resolvers, resolver)
 	}
 	if v := values["DIRECTORY"]; v != "" {
-		c.Directory, c.Staging, c.Issuer = v, v, values["CAA"]
+		c.Directory, c.Staging = v, v
 	}
 	if v := values["STAGING"]; v != "" {
 		c.Staging = v
@@ -500,7 +497,7 @@ func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Req
 	a := request.ACME
 	job := acme.Job{Mode: mode, Serial: request.Serial, Name: a.Name, Contact: a.Contact, Terms: a.Terms, Key: a.Key,
 		Method: a.Method, Provider: a.Provider, Directory: c.Directory, Trust: c.Trust, Binding: c.Binding,
-		Resolvers: c.Resolvers, Issuer: c.Issuer}
+		Resolvers: c.Resolvers}
 	if mode == acme.ModeTest {
 		job.Directory = c.Staging
 	}

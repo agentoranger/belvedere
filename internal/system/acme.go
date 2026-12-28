@@ -75,12 +75,6 @@ func (a ACME) DNSProvider() string {
 	return a.Provider
 }
 
-// Challenge returns the method's challenge type as ACME and CAA records
-// name it.
-func (a ACME) Challenge() string {
-	return map[string]string{"": "dns-01", MethodHTTP: "http-01", MethodPersist: "dns-persist-01"}[a.Method]
-}
-
 // ProviderCode reports whether code can be a DNS provider's code: lower-case
 // letters, digits, dots, hyphens and underscores, as lego's codes are, and
 // not the provider that needs a person at a terminal.
@@ -90,9 +84,6 @@ func ProviderCode(code string) bool {
 			return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("._-", c))
 		})
 }
-
-// Issuer is the domain by which a CAA record names Let's Encrypt.
-const Issuer = "letsencrypt.org"
 
 // Internal suffixes name networks that no public CA issues for: special-use
 // names (RFC 6761, RFC 6762, RFC 8375, RFC 9476) and the suffixes private

@@ -1126,7 +1126,7 @@ func letsEncrypt(admin *browser, kiosk string) {
 	card(2*time.Minute, "the first test did not report the CA's subscriber agreement within 2 minutes", func() bool {
 		return strings.Contains(p.body, `name="terms" value="`)
 	})
-	for _, step := range []string{"Hostname", "Credentials", "Challenge name", "Name server", "CAA"} {
+	for _, step := range []string{"Hostname", "Credentials", "Challenge name"} {
 		want(strings.Contains(p.body, "<span>"+step+": passed</span>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
 	}
 	// The client lists every provider it has, and root's binding is noted.
@@ -1161,14 +1161,15 @@ func letsEncrypt(admin *browser, kiosk string) {
 	want(slices.Equal(leaf.DNSNames, []string{acmeName}), "the served certificate names %v, want only %s", leaf.DNSNames, acmeName)
 
 	// HTTP-01: the CA asks at port 80, and Caddy passes that on to the client.
+	// The page shows the DNS-01 test until this one has ended, and only that
+	// one has the step of the challenge name.
 	form.Set("do", "test")
 	form.Set("method", "http")
 	admin.post("/admin/certificate/acme", form).shows("testing HTTP-01 validation", http.StatusOK)
 	card(3*time.Minute, "the HTTP-01 test did not finish within 3 minutes", func() bool {
-		return strings.Contains(p.body, "<span>Address: ") && strings.Contains(p.body, "<span>Test order: ")
+		return !strings.Contains(p.body, "<span>Challenge name: ") && strings.Contains(p.body, "<span>Test order: ")
 	})
-	want(strings.Contains(p.body, "<span>Address: passed</span>") && strings.Contains(p.body, "<span>Test order: passed</span>") &&
-		!strings.Contains(p.body, "<span>Challenge name: "), "the HTTP-01 test did not pass by its own steps:\n%s", p.body)
+	want(strings.Contains(p.body, "<span>Test order: passed</span>"), "the HTTP-01 test did not pass:\n%s", p.body)
 
 	admin.post("/admin/certificate/acme", url.Values{"do": {"renew"}}).shows("asking for a renewal when due", http.StatusOK)
 	admin.post("/admin/certificate/acme", url.Values{"do": {"pause"}}).shows("pausing automatic renewal", http.StatusOK)

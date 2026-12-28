@@ -4,55 +4,35 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	"github.com/agentoranger/belvedere/internal/dnsq"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// fakeDNS answers the checks' questions from fixed records, and notes the
-// resolvers the CAA check was given, and the name server and the name asked
-// about authority.
+// fakeDNS answers the check of the challenge name from fixed records, and
+// notes how often it was asked, and the servers and the name of the last
+// time.
 type fakeDNS struct {
-	cname, cnameErr string
-	txt             [][]string
-	caa             []dnsq.CAARecord
-	addresses       []netip.Addr
-	authority       error
-	asked           string
-	servers         []string
+	txt     []string
+	err     error
+	asked   int
+	servers []string
+	name    string
 }
 
-func (f *fakeDNS) CNAME(context.Context, []string, string) (string, error) {
-	if f.cnameErr != "" {
-		return "", errors.New(f.cnameErr)
-	}
-	return f.cname, nil
-}
-
-func (f *fakeDNS) TXT(context.Context, []string, string) ([][]string, error) { return f.txt, nil }
-
-func (f *fakeDNS) CAA(_ context.Context, servers []string, _ string) ([]dnsq.CAARecord, string, error) {
-	f.servers = servers
-	return f.caa, "example.net", nil
-}
-
-func (f *fakeDNS) Addresses(context.Context, []string, string) ([]netip.Addr, error) {
-	return f.addresses, nil
-}
-
-func (f *fakeDNS) Authority(_ context.Context, server, name string) error {
-	f.asked = server + " " + name
-	return f.authority
+func (f *fakeDNS) lookup(_ context.Context, servers []string, name string) ([]string, error) {
+	f.asked, f.servers, f.name = f.asked+1, servers, name
+	return f.txt, f.err
 }
 
 var now = time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
@@ -65,7 +45,7 @@ func job(t *testing.T, mode string) Job {
 	credentials := filepath.Join(t.TempDir(), "dnsupdate.env")
 	write(t, credentials, "# The validation zone's server.\nDNSUPDATE_NAMESERVER=192.0.2.53\nexport DNSUPDATE_TSIG_FILE=\"/etc/visitor/acme/tsig.key\"\n")
 	return Job{Mode: mode, Serial: 7, Name: "kiosk.example.net", Terms: terms, Directory: "https://ca.example.net/dir",
-		Credentials: credentials, Resolvers: []string{"192.0.2.53:53"}, Issuer: system.Issuer}
+		Credentials: credentials, Resolvers: []string{"192.0.2.53:53"}}
 }
 
 // write writes a file for a test, or for a case's change of a job, which
@@ -91,10 +71,9 @@ type ran struct {
 // lego issues a certificate, which each test then breaks in one place.
 func setup(t *testing.T) (tools, *fakeDNS, *string, *ran) {
 	home := t.TempDir()
-	dns := &fakeDNS{cname: "kiosk.example.net.acme.example.net", caa: []dnsq.CAARecord{{Tag: "issue", Value: "letsencrypt.org"}},
-		addresses: []netip.Addr{netip.MustParseAddr("192.0.2.80")}}
+	dns := &fakeDNS{}
 	said, got := "", &ran{}
-	return tools{lookup: dns,
+	return tools{txt: dns.lookup,
 		fetch: func(context.Context, string, string) (string, time.Time, error) {
 			return terms, now.Add(30 * time.Second), nil
 		},
@@ -130,16 +109,11 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 			t.Errorf("the step %s failed: %s", step.Name, step.Problem)
 		}
 	}
-	if want := []string{"Hostname", "Credentials", "Challenge name", "Name server", "CAA", "Certificate authority", "Test order"}; !slices.Equal(steps(r), want) {
+	if want := []string{"Hostname", "Credentials", "Challenge name", "Certificate authority", "Test order"}; !slices.Equal(steps(r), want) {
 		t.Errorf("steps %v, want %v", steps(r), want)
 	}
 	if r.Problem != "" || r.Terms != terms || r.Mode != ModeTest || r.Name != "kiosk.example.net" || r.Serial != 7 || !r.At.Equal(now) {
 		t.Errorf("result %+v", r)
-	}
-	// The name server is the provider's, with the DNS port, and it is asked
-	// about the name the challenge name points to.
-	if dns.asked != "192.0.2.53:53 kiosk.example.net.acme.example.net" {
-		t.Errorf("authority asked of %q", dns.asked)
 	}
 	if want := []string{"DNSUPDATE_NAMESERVER=192.0.2.53", "DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key"}; !slices.Equal(got.env, want) {
 		t.Errorf("lego's variables %q, want %q", got.env, want)
@@ -147,16 +121,16 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	if args := strings.Join(got.args, " "); !strings.Contains(args, "--dns dnsupdate --dns.resolvers 192.0.2.53:53 --renew-force") {
 		t.Errorf("lego's arguments %q", args)
 	}
-	// The checks ask the resolvers the job names, as lego will, and the
-	// system's only when it names none.
-	if want := []string{"192.0.2.53:53"}; !slices.Equal(dns.servers, want) {
-		t.Errorf("the checks asked the resolvers %q, want the job's %q", dns.servers, want)
+	// The check asks for the challenge name at the resolvers the job names,
+	// as lego will, and names none when the job names none.
+	if want := []string{"192.0.2.53:53"}; dns.asked != 1 || dns.name != "_acme-challenge.kiosk.example.net" || !slices.Equal(dns.servers, want) {
+		t.Errorf("the check asked %d times, last for %q at %q; want once for the challenge name at the job's %q", dns.asked, dns.name, dns.servers, want)
 	}
 	j := job(t, ModeTest)
 	j.Resolvers = nil
 	j.run(context.Background(), tl)
-	if want := dnsq.Resolvers(); !slices.Equal(dns.servers, want) {
-		t.Errorf("without resolvers of the job's, the checks asked %q, want the system's %q", dns.servers, want)
+	if dns.asked != 2 || len(dns.servers) != 0 {
+		t.Errorf("without resolvers of the job's, the check asked %d times, last at %q; want twice, last at none", dns.asked, dns.servers)
 	}
 }
 
@@ -236,8 +210,9 @@ func TestVariablesAreReadAsAShellWould(t *testing.T) {
 	}
 }
 
-// HTTP-01 checks an address; another DNS provider and DNS-PERSIST-01 check
-// only CAA and the CA; an account binding becomes lego's own variables.
+// Only an RFC 2136 update has a check in the DNS: HTTP-01, another DNS
+// provider and DNS-PERSIST-01 check the hostname, root's files and the CA.
+// An account binding becomes lego's own variables.
 func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 	t.Parallel()
 	binding := filepath.Join(t.TempDir(), "eab.key")
@@ -248,13 +223,13 @@ func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 		args                   string
 		env                    []string
 	}{
-		{"HTTP-01", system.MethodHTTP, "", []string{"Hostname", "Credentials", "Address", "CAA", "Certificate authority", "Order"},
+		{"HTTP-01", system.MethodHTTP, "", []string{"Hostname", "Credentials", "Certificate authority", "Order"},
 			"--http --http.address 127.0.0.1:81 --email it@example.net",
 			[]string{"LEGO_EAB=true", "LEGO_EAB_HMAC=c2VjcmV0", "LEGO_EAB_KID=kid-1"}},
-		{"a provider's API", "", "cloudflare", []string{"Hostname", "Credentials", "CAA", "Certificate authority", "Order"},
+		{"a provider's API", "", "cloudflare", []string{"Hostname", "Credentials", "Certificate authority", "Order"},
 			"--dns cloudflare --dns.resolvers 192.0.2.53:53 --email it@example.net",
 			[]string{"CF_DNS_API_TOKEN=token", "LEGO_EAB=true", "LEGO_EAB_HMAC=c2VjcmV0", "LEGO_EAB_KID=kid-1"}},
-		{"DNS-PERSIST-01", system.MethodPersist, "", []string{"Hostname", "Credentials", "CAA", "Certificate authority", "Order"},
+		{"DNS-PERSIST-01", system.MethodPersist, "", []string{"Hostname", "Credentials", "Certificate authority", "Order"},
 			"--dns-persist --dns-persist.resolvers 192.0.2.53:53 --email it@example.net",
 			[]string{"LEGO_EAB=true", "LEGO_EAB_HMAC=c2VjcmV0", "LEGO_EAB_KID=kid-1"}},
 	} {
@@ -265,22 +240,16 @@ func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 			j.Credentials = filepath.Join(t.TempDir(), "cloudflare.env")
 			write(t, j.Credentials, "CF_DNS_API_TOKEN=token\n")
 		}
-		// CAA allows the CA for this method only.
-		dns.caa = []dnsq.CAARecord{{Tag: "issue", Value: "letsencrypt.org; validationmethods=" + j.choices().Challenge()}}
 		r := j.run(context.Background(), tl)
-		if r.Problem != "" || !slices.Equal(steps(r), c.steps) || r.Method != c.method || r.Provider != c.provider {
-			t.Errorf("%s: steps %v with %q, as %q %q; want %v", c.name, steps(r), r.Problem, r.Method, r.Provider, c.steps)
+		if r.Problem != "" || !slices.Equal(steps(r), c.steps) || r.Method != c.method || r.Provider != c.provider || dns.asked != 0 {
+			t.Errorf("%s: steps %v with %q, as %q %q, after %d questions to the DNS; want %v and no question",
+				c.name, steps(r), r.Problem, r.Method, r.Provider, dns.asked, c.steps)
 		}
 		if args := strings.Join(got.args, " "); !strings.HasSuffix(args, "--no-random-sleep "+c.args) {
 			t.Errorf("%s: lego's arguments %q, want them to end in %q", c.name, args, c.args)
 		}
 		if !slices.Equal(got.env, c.env) {
 			t.Errorf("%s: lego's variables %q, want %q", c.name, got.env, c.env)
-		}
-		// The CAA record of another method does not allow this one.
-		dns.caa = []dnsq.CAARecord{{Tag: "issue", Value: "letsencrypt.org; validationmethods=tls-alpn-01"}}
-		if r := j.run(context.Background(), tl); !strings.Contains(r.Problem, "do not allow letsencrypt.org") {
-			t.Errorf("%s: a CAA record for another method gave %q", c.name, r.Problem)
 		}
 	}
 }
@@ -312,20 +281,17 @@ func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 			j.Binding = filepath.Join(filepath.Dir(j.Credentials), "eab.key")
 			write(nil, j.Binding, "KID=a\nHMAC=b\nKID=c\n")
 		}},
-		{"unresolved", "Challenge name", "could not be resolved: timeout", func(_ *Job, _ *tools, d *fakeDNS) { d.cnameErr = "timeout" }},
-		{"foreign TXT", "Challenge name", "kiosk.example.net.acme.example.net holds a TXT record already, which an order would replace. If an order of this kiosk that was interrupted left it, delete it.",
-			func(_ *Job, _ *tools, d *fakeDNS) { d.txt = [][]string{{"other"}} }},
-		{"no name server", "Name server", "does not set DNSUPDATE_NAMESERVER", func(j *Job, _ *tools, _ *fakeDNS) {
+		{"no name server", "Credentials", "The file dnsupdate.env does not set DNSUPDATE_NAMESERVER.", func(j *Job, _ *tools, _ *fakeDNS) {
 			write(nil, j.Credentials, "DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key\n")
 		}},
-		{"server", "Name server", "The name server 192.0.2.53:53 does not answer for kiosk.example.net.acme.example.net: refused",
-			func(_ *Job, _ *tools, d *fakeDNS) { d.authority = errors.New("refused") }},
-		{"no address", "Address", "has no address record", func(j *Job, _ *tools, d *fakeDNS) {
-			j.Method, d.addresses = system.MethodHTTP, nil
+		{"a name server without a value", "Credentials", "The file dnsupdate.env does not set DNSUPDATE_NAMESERVER.", func(j *Job, _ *tools, _ *fakeDNS) {
+			write(nil, j.Credentials, "DNSUPDATE_NAMESERVER=\nDNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key\n")
 		}},
-		{"CAA", "CAA", "do not allow letsencrypt.org", func(_ *Job, _ *tools, d *fakeDNS) {
-			d.caa = []dnsq.CAARecord{{Tag: "issue", Value: "ca.example.org"}}
-		}},
+		{"unreadable TXT", "Challenge name", "The TXT records of _acme-challenge.kiosk.example.net could not be read: timeout",
+			func(_ *Job, _ *tools, d *fakeDNS) { d.err = errors.New("timeout") }},
+		{"foreign TXT", "Challenge name", "The name _acme-challenge.kiosk.example.net holds a TXT record already, directly or through its CNAME record, which an order would replace. " +
+			"If an order of this kiosk that was interrupted left it, delete it. Otherwise point _acme-challenge.kiosk.example.net with a CNAME record at a name that nothing else uses.",
+			func(_ *Job, _ *tools, d *fakeDNS) { d.txt = []string{"other"} }},
 		{"CA down", "Certificate authority", "could not be reached", func(_ *Job, t *tools, _ *fakeDNS) {
 			t.fetch = func(context.Context, string, string) (string, time.Time, error) {
 				return "", time.Time{}, errors.New("no route")
@@ -359,14 +325,119 @@ func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 			t.Errorf("%s: the problem shows a value: %q", c.name, r.Problem)
 		}
 	}
-	// Without an issuer, as for a CA that CAA records do not name, the CAA
-	// step passes without asking.
-	tl, dns, _, _ := setup(t)
-	dns.caa = []dnsq.CAARecord{{Tag: "issue", Value: "ca.example.org"}}
-	j := job(t, ModeOrder)
-	j.Issuer = ""
-	if r := j.run(context.Background(), tl); r.Problem != "" {
-		t.Errorf("a CA without an issuer name: %s", r.Problem)
+}
+
+// nameServer is a DNS server on a UDP port of the loopback address, which
+// notes the names it was asked for.
+type nameServer struct {
+	address string
+	mu      sync.Mutex
+	asked   []string
+}
+
+func (s *nameServer) names() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.asked)
+}
+
+// serveDNS starts a name server that answers every question with the
+// response code and one TXT record for each text.
+func serveDNS(t *testing.T, code byte, texts ...string) *nameServer {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	s := &nameServer{address: conn.LocalAddr().String()}
+	go func() {
+		query := make([]byte, 512)
+		for {
+			n, from, err := conn.ReadFrom(query)
+			if err != nil {
+				return
+			}
+			// After the header of 12 bytes, the question: the name's labels,
+			// each after its length, an empty label, the type and the class.
+			name, end := "", 12
+			for end < n && query[end] != 0 && end+1+int(query[end]) <= n {
+				name += string(query[end+1:end+1+int(query[end])]) + "."
+				end += 1 + int(query[end])
+			}
+			if end += 5; end > n {
+				continue
+			}
+			s.mu.Lock()
+			s.asked = append(s.asked, name)
+			s.mu.Unlock()
+			// The query's ID; the flags of a response from a server that
+			// resolves, with the code; one question, and the answers.
+			answer := append([]byte{query[0], query[1], 0x81, 0x80 | code, 0, 1, 0, byte(len(texts)), 0, 0, 0, 0}, query[12:end]...)
+			for _, text := range texts {
+				// The question's name by its place in the message, the type
+				// TXT, the class IN, 60 seconds, and the text after its length.
+				answer = append(answer, 0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 60, 0, byte(len(text)+1), byte(len(text)))
+				answer = append(answer, text...)
+			}
+			_, _ = conn.WriteTo(answer, from)
+		}
+	}()
+	return s
+}
+
+// The response codes of a name server (RFC 1035, section 4.1.1).
+const (
+	found    = 0
+	failed   = 2
+	noDomain = 3
+)
+
+// The real lookup asks the servers the job names and no other, for the
+// absolute name and nothing else. A name without TXT records, or one that
+// does not exist, holds no records and is no error; a server that fails is
+// followed by the job's next, and named by no error.
+func TestLookupAsksTheJobsServers(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	const name = "_acme-challenge.kiosk.example.net"
+	once := []string{name + "."}
+	texts := []string{"left by another client", "and by a third"}
+
+	holds := serveDNS(t, found, texts...)
+	if got, err := lookupTXT(ctx, []string{holds.address}, name); err != nil || !slices.Equal(got, texts) {
+		t.Errorf("a name with TXT records: %q and %v, want %q", got, err, texts)
+	}
+	if asked := holds.names(); !slices.Equal(asked, once) {
+		t.Errorf("the job's server was asked for %q, want %q", asked, once)
+	}
+
+	for what, code := range map[string]byte{"a name without TXT records": found, "a name that does not exist": noDomain} {
+		none := serveDNS(t, code)
+		if got, err := lookupTXT(ctx, []string{none.address}, name); err != nil || len(got) != 0 {
+			t.Errorf("%s: %q and %v, want no records and no error", what, got, err)
+		}
+		// A name that were not absolute would be asked for again within the
+		// search domain, if the system has one.
+		if asked := none.names(); !slices.Equal(asked, once) {
+			t.Errorf("%s: the job's server was asked for %q, want %q", what, asked, once)
+		}
+	}
+
+	fails := serveDNS(t, failed)
+	if got, err := lookupTXT(ctx, []string{fails.address, holds.address}, name); err != nil || !slices.Equal(got, texts) {
+		t.Errorf("after a server that failed: %q and %v, want the next server's %q", got, err, texts)
+	}
+	if asked := fails.names(); !slices.Equal(asked, once) {
+		t.Errorf("the job's first server was asked for %q, want %q", asked, once)
+	}
+	if got, err := lookupTXT(ctx, []string{fails.address}, name); err == nil || err.Error() != "server misbehaving" {
+		t.Errorf("a server that fails: %q and the error %v, want the error to say only that the server is misbehaving", got, err)
+	}
+
+	if resolver(nil) != net.DefaultResolver {
+		t.Error("a job without servers does not ask the system's resolver")
 	}
 }
 

@@ -216,8 +216,8 @@ Write the secrets readable by root only (`chmod 600`). Within a minute the root 
 
 | Setting in `acme.conf` | Meaning |
 | --- | --- |
-| `RESOLVERS` | Resolvers for the checks' and lego's queries, separated by spaces, as `host` or `host:port`. Default: the container's own. |
-| `DIRECTORY`, `STAGING`, `CAA`, `TRUST`, `ROOTS` | An ACME CA other than Let's Encrypt: its directory and its directory for tests (`https://` only), its domain for CAA records, and the names of two PEM files beside `acme.conf`: the CAs that its directory's certificate chains to, and the roots an issued certificate must chain to. Leave them out for Let's Encrypt. |
+| `RESOLVERS` | Resolvers for lego's queries and for the check of the challenge name, separated by spaces, as `host` or `host:port`. Default: the container's own. |
+| `DIRECTORY`, `STAGING`, `TRUST`, `ROOTS` | An ACME CA other than Let's Encrypt: its directory and its directory for tests (`https://` only), and the names of two PEM files beside `acme.conf`: the CAs that its directory's certificate chains to, and the roots an issued certificate must chain to. Leave them out for Let's Encrypt. |
 
 ### DNS-01 through RFC 2136
 
@@ -260,7 +260,7 @@ Save and test shows a TXT record on the page, at `_validation-persist.<hostname>
 
 ### On the TLS Certificate page
 
-Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, what the method needs (the challenge name and the name server for `dnsupdate`, the address for HTTP-01), CAA and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks as an imported one, without a confirmation. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
+Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, for `dnsupdate` that the challenge name holds no TXT record, and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. The order itself shows what the CA and the name server judge: the hostname's address record, the domain's CAA records, and whether the name server takes the update. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks as an imported one, without a confirmation. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
 
 If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname or the domain. A record with `validationmethods` must name the method chosen.
 
@@ -277,14 +277,11 @@ The page names the step of the last test or order that failed, and what the CA o
 | Finding | Next step |
 | --- | --- |
 | Not configured, or a credential file refused | Write the file the page names, readable by root only. |
-| A line of `acme.conf` refused | Only the six settings are allowed, and for `TRUST` and `ROOTS` a file name, never a path. |
-| Credentials failed | A line of the file sets nothing, or sets a variable it may not; the page names the line. `eab.key` must set `KID` and `HMAC`. |
-| Challenge name failed | A TXT record that the kiosk did not write is at the challenge name: another client may be validating the same name. Remove it. |
-| Name server failed | The name server does not answer for the zone with authority. Check `DNSUPDATE_NAMESERVER` and the firewall for TCP and UDP 53. |
-| Address failed | The hostname has no A or AAAA record. HTTP-01 needs one, pointing at the kiosk. |
-| CAA failed | A CAA record of the domain allows other CAs and not this one, or not by the method chosen. |
+| A line of `acme.conf` refused | Only the five settings are allowed, and for `TRUST` and `ROOTS` a file name, never a path. |
+| Credentials failed | A line of the file sets nothing, or sets a variable it may not; the page names the line. `dnsupdate.env` must set `DNSUPDATE_NAMESERVER`, and `eab.key` must set `KID` and `HMAC`. |
+| Challenge name failed | A TXT record that the kiosk did not write is at the challenge name, or at the name its CNAME record points to: another client may be validating the same name. Remove it, or point the challenge name at a name that nothing else uses. If the records could not be read, check `RESOLVERS` and the container's resolver. |
 | Certificate authority failed | The container cannot reach the CA over HTTPS, the agreement changed (accept it again), or the container's clock is more than five minutes off. |
-| The order fails after the checks passed | DNS-01: usually the provider refused the update (for RFC 2136, `REFUSED` or `NOTAUTH`: the key's name or secret differs from the name server's, or its policy does not allow TXT in the zone), or the client waited a minute in vain for the record at the zone's name servers, which it reaches by their host names through the container's resolver. HTTP-01: the CA could not reach port 80 at the hostname's address. DNS-PERSIST-01: the record is not published yet, or the CA does not offer the method. |
+| The order fails after the checks passed | DNS-01: usually the provider refused the update (for RFC 2136, `REFUSED` or `NOTAUTH`: the key's name or secret differs from the name server's, its policy does not allow TXT in the zone, or `DNSUPDATE_NAMESERVER` names a server that does not hold the zone; without an answer, check the firewall for TCP and UDP 53), or the client waited a minute in vain for the record at the zone's name servers, which it reaches by their host names through the container's resolver. HTTP-01: the hostname has no A or AAAA record that points at the kiosk, or the CA could not reach port 80 there. DNS-PERSIST-01: the record is not published yet, or the CA does not offer the method. Every method: a CAA record of the domain allows other CAs and not this one, or not by the method chosen. |
 | `acme_failed` | Orders have failed for a day, nothing could be ordered for a day while the client is turned on (the TLS Certificate page says what is missing), or a certificate from the CA failed the root job's checks and is retried every hour. The certificate in force is unchanged. |
 
 To see a run in full, as root: `cat /var/lib/visitor-acme/result.json`. lego's own folders are `/var/lib/visitor-acme/staging/` and `production/`. Neither holds a credential, and the page and the logs never show one.

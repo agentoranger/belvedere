@@ -12,7 +12,6 @@
 package acme
 
 import (
-	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -22,7 +21,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,11 +28,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
-	"github.com/agentoranger/belvedere/internal/dnsq"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
@@ -82,12 +80,11 @@ type Job struct {
 	Trust     string `json:"trust,omitempty"`
 	// Credentials (the DNS provider's variables) and Binding (the external
 	// account binding) are root's files, readable by the ACME user.
-	Credentials string   `json:"credentials,omitempty"`
-	Binding     string   `json:"binding,omitempty"`
-	Resolvers   []string `json:"resolvers,omitempty"`
-	// Issuer is the CA's domain as CAA records name it, or empty to skip
-	// the CAA check for a CA that has none.
-	Issuer string `json:"issuer,omitempty"`
+	Credentials string `json:"credentials,omitempty"`
+	Binding     string `json:"binding,omitempty"`
+	// Resolvers are the DNS servers to ask, each with its port, or none
+	// for the system's.
+	Resolvers []string `json:"resolvers,omitempty"`
 }
 
 func (j Job) choices() system.ACME {
@@ -138,7 +135,7 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("no job to run: %w", err)
 	}
-	result := job.run(ctx, tools{lookup: dnsLookup{}, fetch: fetch, lego: lego, now: time.Now})
+	result := job.run(ctx, tools{txt: lookupTXT, fetch: fetch, lego: lego, now: time.Now})
 	return atomicfile.WriteJSON(home, ResultFile, result)
 }
 
@@ -159,18 +156,10 @@ func Running(home *os.Root) bool {
 
 // tools let tests stand in for the DNS, the CA and lego.
 type tools struct {
-	lookup lookup
-	fetch  func(ctx context.Context, directory, trust string) (terms string, date time.Time, err error)
-	lego   func(ctx context.Context, job Job, env []string) (output string, err error)
-	now    func() time.Time
-}
-
-type lookup interface {
-	CNAME(ctx context.Context, servers []string, name string) (string, error)
-	TXT(ctx context.Context, servers []string, name string) ([][]string, error)
-	CAA(ctx context.Context, servers []string, name string) ([]dnsq.CAARecord, string, error)
-	Addresses(ctx context.Context, servers []string, name string) ([]netip.Addr, error)
-	Authority(ctx context.Context, server, name string) error
+	txt   func(ctx context.Context, servers []string, name string) ([]string, error)
+	fetch func(ctx context.Context, directory, trust string) (terms string, date time.Time, err error)
+	lego  func(ctx context.Context, job Job, env []string) (output string, err error)
+	now   func() time.Time
 }
 
 // A check is one step before the order; run returns why it failed, or
@@ -181,13 +170,11 @@ type check struct {
 }
 
 // run stops at the first check that fails, so lego runs only when every
-// check passed.
+// check passed. What the CA or lego reports by itself in the test order has
+// no check here: a missing address record, a CAA record that forbids the CA,
+// a name server without authority.
 func (j Job) run(ctx context.Context, t tools) Result {
 	r := Result{Mode: j.Mode, ACMERun: j.choices().For(t.now().Round(0), j.Serial)}
-	resolvers := j.Resolvers
-	if len(resolvers) == 0 {
-		resolvers = dnsq.Resolvers()
-	}
 	// The credentials are read first: a file root has not written is no
 	// use to any step.
 	env, problem := j.environment()
@@ -195,34 +182,23 @@ func (j Job) run(ctx context.Context, t tools) Result {
 	if j.Credentials != "" || j.Binding != "" {
 		checks = append(checks, check{"Credentials", func() string { return problem }})
 	}
-	switch a := j.choices(); {
-	case a.Method == system.MethodHTTP:
-		checks = append(checks, check{"Address", func() string {
-			addresses, err := t.lookup.Addresses(ctx, resolvers, j.Name)
+	if j.choices().DNSProvider() == system.DefaultProvider {
+		// An RFC 2136 update replaces every TXT record at the challenge
+		// name, so an order would destroy somebody else's without a word.
+		checks = append(checks, check{"Challenge name", func() string {
+			name := "_acme-challenge." + j.Name
+			records, err := t.txt(ctx, j.Resolvers, name)
 			if err != nil {
-				return "The addresses of " + j.Name + " could not be read: " + err.Error()
+				return "The TXT records of " + name + " could not be read: " + err.Error()
 			}
-			if len(addresses) == 0 {
-				return "The name " + j.Name + " has no address record. Point it at the address where port 80 of this kiosk is reached."
+			if len(records) > 0 {
+				return "The name " + name + " holds a TXT record already, directly or through its CNAME record, which an order would replace. " +
+					"If an order of this kiosk that was interrupted left it, delete it. Otherwise point " + name + " with a CNAME record at a name that nothing else uses."
 			}
 			return ""
 		}})
-	case a.DNSProvider() == system.DefaultProvider:
-		checks = append(checks, j.updateChecks(ctx, t, resolvers, env)...)
 	}
-	checks = append(checks, check{"CAA", func() string {
-		if j.Issuer == "" {
-			return ""
-		}
-		records, at, err := t.lookup.CAA(ctx, resolvers, j.Name)
-		if err != nil {
-			return "The CAA records of " + j.Name + " could not be read: " + err.Error()
-		}
-		if ok, why := dnsq.Permits(records, j.Issuer, j.choices().Challenge()); !ok {
-			return "The CAA records at " + at + " do not allow " + j.Issuer + " to issue: " + why
-		}
-		return ""
-	}}, check{"Certificate authority", func() string {
+	checks = append(checks, check{"Certificate authority", func() string {
 		terms, date, err := t.fetch(ctx, j.Directory, j.Trust)
 		if err != nil {
 			return "The certificate authority could not be reached: " + err.Error()
@@ -256,47 +232,6 @@ func (j Job) run(ctx context.Context, t tools) Result {
 	return r
 }
 
-// updateChecks are the checks of an RFC 2136 update. lego replaces every
-// TXT record at the challenge name, so it must hold nobody else's, and the
-// named server must be authoritative for it. Both follow the usual CNAME
-// into a zone kept for validation.
-func (j Job) updateChecks(ctx context.Context, t tools, resolvers, env []string) []check {
-	target := "_acme-challenge." + j.Name
-	server := ""
-	for _, variable := range env {
-		if value, ok := strings.CutPrefix(variable, "DNSUPDATE_NAMESERVER="); ok {
-			server = value
-		}
-	}
-	if _, _, err := net.SplitHostPort(server); err != nil && server != "" {
-		server = net.JoinHostPort(server, "53")
-	}
-	return []check{{"Challenge name", func() string {
-		alias, err := t.lookup.CNAME(ctx, resolvers, target)
-		if err != nil {
-			return "The name " + target + " could not be resolved: " + err.Error()
-		}
-		target = cmp.Or(alias, target)
-		records, err := t.lookup.TXT(ctx, resolvers, target)
-		if err != nil {
-			return "The TXT records of " + target + " could not be read: " + err.Error()
-		}
-		if len(records) > 0 {
-			return "The name " + target + " holds a TXT record already, which an order would replace. If an order of this kiosk that was " +
-				"interrupted left it, delete it. Otherwise point _acme-challenge." + j.Name + " with a CNAME record at a name that nothing else uses."
-		}
-		return ""
-	}}, {"Name server", func() string {
-		if server == "" {
-			return "The file " + filepath.Base(j.Credentials) + " does not set DNSUPDATE_NAMESERVER."
-		}
-		if err := t.lookup.Authority(ctx, server, target); err != nil {
-			return "The name server " + server + " does not answer for " + target + ": " + err.Error()
-		}
-		return ""
-	}}}
-}
-
 // environment reads the variables lego needs from root's files: the DNS
 // provider's credentials, and the account binding as lego's own variables.
 // It returns why a file cannot be used, without its content.
@@ -310,6 +245,14 @@ func (j Job) environment() ([]string, string) {
 		})
 		if err != nil {
 			return nil, "The file " + filepath.Base(j.Credentials) + " cannot be used: " + err.Error()
+		}
+		// lego would name the missing variable only in the order, which
+		// follows the subscriber agreement; this step comes before it.
+		if j.choices().DNSProvider() == system.DefaultProvider && !slices.ContainsFunc(values, func(variable string) bool {
+			server, ok := strings.CutPrefix(variable, "DNSUPDATE_NAMESERVER=")
+			return ok && server != ""
+		}) {
+			return nil, "The file " + filepath.Base(j.Credentials) + " does not set DNSUPDATE_NAMESERVER."
 		}
 		env = append(env, values...)
 	}
@@ -503,35 +446,37 @@ func fetch(ctx context.Context, directory, trust string) (string, time.Time, err
 	return dir.Meta.Terms, date, nil
 }
 
-type dnsLookup struct{}
-
-func (dnsLookup) CNAME(ctx context.Context, servers []string, name string) (string, error) {
-	return dnsq.CNAME(ctx, servers, name)
-}
-
-func (dnsLookup) TXT(ctx context.Context, servers []string, name string) ([][]string, error) {
-	return dnsq.TXT(ctx, servers, name)
-}
-
-func (dnsLookup) CAA(ctx context.Context, servers []string, name string) ([]dnsq.CAARecord, string, error) {
-	return dnsq.CAA(ctx, servers, name)
-}
-
-func (dnsLookup) Addresses(ctx context.Context, servers []string, name string) ([]netip.Addr, error) {
-	return dnsq.Addresses(ctx, servers, name)
-}
-
-// Authority asks for the SOA record at name: a server that holds the zone
-// answers with authority even for a challenge name with no records yet.
-func (dnsLookup) Authority(ctx context.Context, server, name string) error {
-	answer, err := dnsq.Query(ctx, server, name, dnsq.TypeSOA)
-	if err != nil {
-		return err
+// lookupTXT returns the TXT records at name, also those its CNAME record
+// leads to, as a resolver follows it. It asks the job's servers, as lego
+// will, or the system's when the job names none.
+func lookupTXT(ctx context.Context, servers []string, name string) ([]string, error) {
+	// The final dot makes the name absolute: without it the resolver would
+	// also ask for the name within the container's search domain.
+	records, err := resolver(servers).LookupTXT(ctx, name+".")
+	if failed := (*net.DNSError)(nil); errors.As(err, &failed) {
+		if failed.IsNotFound {
+			return nil, nil
+		}
+		// The whole error names one of the system's servers, which a job
+		// with servers of its own never asked.
+		return nil, errors.New(failed.Err)
 	}
-	if !answer.Authoritative || answer.RCode != dnsq.RCodeSuccess && answer.RCode != dnsq.RCodeNXDomain {
-		return errors.New("it is not authoritative for the zone that holds it")
+	return records, err
+}
+
+// resolver returns the system's resolver for no servers, and otherwise one
+// that asks only those.
+func resolver(servers []string) *net.Resolver {
+	if len(servers) == 0 {
+		return net.DefaultResolver
 	}
-	return nil
+	var tries atomic.Uint32
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		// The address given is one of the system's servers, each tried in
+		// turn: every try goes to the next of the job's instead.
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, network, servers[int(tries.Add(1)-1)%len(servers)])
+	}}
 }
 
 func lockFile(file *os.File) error {
