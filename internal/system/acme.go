@@ -176,17 +176,9 @@ type ACMEState struct {
 	// cannot be used, a file in /etc/visitor/acme it cannot use, port 80
 	// closed for HTTP-01, or an ACME client it cannot install.
 	Ready string `json:"ready,omitempty"`
-	// Client is the ACME client's version, and Providers the codes of the
-	// DNS providers it supports, in its order.
-	Client    string   `json:"client,omitempty"`
-	Providers []string `json:"providers,omitempty"`
-	// Variables are the variables of the DNS provider Listed that an
-	// Administrator can set, as the client lists them: the page has a field
-	// for each, and the root job takes no other. A state that holds only
-	// their names, under other keys, is not read as this list, or the
-	// client would never be asked for it.
-	Variables []Variable `json:"provider_variables,omitempty"`
-	Listed    string     `json:"provider_listed,omitempty"`
+	// Client is the ACME client's version. Its DNS providers are in a file
+	// of their own, ProvidersFile.
+	Client string `json:"client,omitempty"`
 	// Binding marks an external account binding that root provisioned, which
 	// some CAs require.
 	Binding bool `json:"binding,omitempty"`
@@ -258,6 +250,21 @@ func (a ACME) For(at time.Time, serial int64) ACMERun {
 func (s ACMEState) Failed(now time.Time) bool {
 	late := func(since time.Time) bool { return !since.IsZero() && now.Sub(since) >= 24*time.Hour }
 	return late(s.Failing) || late(s.Held) || s.Uninstalled != ""
+}
+
+// ProvidersFile is root's answer that lists every DNS provider of the
+// installed ACME client, as JSON: a list of Provider in the client's order.
+// The root job writes it once for each program of the client, so the TLS
+// Certificate page offers the providers and their fields before anything is
+// saved.
+const ProvidersFile = "acme-providers.json"
+
+// Provider is one DNS provider of the ACME client: its code, its name as the
+// client gives it, and the variables that an Administrator can set for it.
+type Provider struct {
+	Code      string     `json:"code"`
+	Name      string     `json:"name,omitempty"`
+	Variables []Variable `json:"variables,omitempty"`
 }
 
 // Variable is one environment variable that the ACME client lists for a DNS

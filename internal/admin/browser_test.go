@@ -1077,12 +1077,13 @@ func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
 		document.querySelector('#answer').textContent.includes('Failed to keep the change.') && document.querySelector('select[name=delay]').value === '0'`, patience)
 }
 
-// The Let's Encrypt form while the ACME client runs its first test. What is
-// typed meanwhile stays, also when somebody else saves the form, and the DNS
-// providers, the fields of the provider's credentials, the result, the
-// agreement and what the client lacks appear around it. Another change is
-// shown as soon as it is made, not only after the test. A refused form
-// beside it keeps what was typed as well.
+// The Let's Encrypt form while the ACME client is installed and runs its
+// first test. What is typed meanwhile stays, also when somebody else saves
+// the form, and the DNS providers with the fields of the chosen one, the
+// result, the agreement with the button that turns on, and what the client
+// lacks appear in it and around it. Another change is shown as soon as it is
+// made, not only after the test. A refused form beside it keeps what was
+// typed as well.
 func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1103,28 +1104,34 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	open()
-	providers := []string{"cloudflare", "route53"}
-	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}})
-	b.Wait("the ACME client to run, and its providers", `document.querySelector('#renewal dd').textContent === 'Running' && !document.querySelector('#answer[data-live]') &&
-		[...document.querySelectorAll('select[name=provider] option')].map((option) => option.value).includes('route53')`, patience)
+	if waits := b.Do(`!!document.querySelector('#provider[data-live]') && !document.querySelector('.acme form [name^="var."], .acme form [name=preview], .acme form [name=terms]') &&
+		document.querySelector('#agreement button.primary').value === 'test' && document.querySelectorAll('#agreement button').length === 1`); waits != true {
+		t.Error("before the ACME client is installed, the part of the DNS provider is not followed, has a field or a preview, or the form offers more than a test")
+	}
+	f.rootLists(cloudflareLists, updateLists)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
+	b.Wait("the ACME client to run, and its providers with the fields of the chosen one", `document.querySelector('#renewal dd').textContent === 'Running' && !document.querySelector('#answer[data-live]') &&
+		[...document.querySelectorAll('select[name=provider][data-now] option')].map((option) => option.value).join() === 'cloudflare,dnsupdate' && !document.querySelector('#provider[data-live]') &&
+		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' && window.kept === true &&
+		document.querySelector('#tested').textContent.includes('The steps of the test that was asked for are shown here when it ends.')`, patience)
 
 	if err := f.system.SaveWeb(system.Defaults().Web); err != nil {
 		t.Fatal(err)
 	}
 	open()
 	f.rootServes(served)
-	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
 	b.Wait("the certificate that is active now, while the ACME client runs", `!!document.querySelector('#renewal[data-live]') && document.querySelector('.served').textContent.includes('Self-signed')`, patience)
 
 	if err := f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "other@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "The credentials are missing.", Terms: "https://ca.example.net/terms.pdf", Providers: providers,
-		Variables: []system.Variable{{Name: "DNSUPDATE_NAMESERVER"}}, Listed: system.DefaultProvider,
-		Tested: &system.ACMERun{At: f.now, Steps: []system.Step{{Name: "Order", Problem: "refused"}}}}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "The credentials are missing.", Terms: "https://ca.example.net/terms.pdf",
+		Tested: &system.ACMERun{At: f.now, Serial: f.system.Request().Serial, Steps: []system.Step{{Name: "Order", Problem: "refused"}}}}})
 	b.Wait("the result of the test", `!document.querySelector('[data-live]') && window.kept === true && document.querySelector('.acme').textContent.includes('The credentials are missing.') &&
 		document.querySelector('.acme form .steps')?.textContent === 'Order: refused' && !!document.querySelector('.acme form input[name=terms]') &&
-		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password'`, patience)
+		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' &&
+		document.querySelector('#agreement button.primary').value === 'on' && document.querySelectorAll('#agreement button').length === 2`, patience)
 	if contact, asks := b.Do(`document.querySelector('input[name=contact]').value`), b.Do(asksFirst); contact != "new@example.com" || asks != true {
 		t.Errorf("the contact address typed during the test is now %q, asked about before the page is left: %v; want new@example.com and true", contact, asks)
 	}
@@ -1135,7 +1142,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	}
 	open()
 	b.Click("input[name=terms]")
-	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: "https://ca.example.net/terms-2.pdf", Providers: providers}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: "https://ca.example.net/terms-2.pdf"}})
 	b.Wait("the result of the next test", `!document.querySelector('[data-live]') && window.kept === true`, patience)
 	if ticked := b.Do(`document.querySelector('input[name=terms]:checked')?.value`); ticked != "https://ca.example.net/terms.pdf" {
 		t.Errorf("the agreement ticked before the CA named a newer one is now %v, want the one that was shown", ticked)
@@ -1143,25 +1150,103 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 
 	// A change that waits for its confirmation is followed to its end, also
 	// while the ACME client runs.
-	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}, Web: system.WebState{Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}, Web: system.WebState{Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
 	b.Open(server.URL + "/admin/certificate")
 	b.Wait("the box that asks for the confirmation, while the ACME client runs", loaded+` && !!document.querySelector('form.notice') && !!document.querySelector('#renewal[data-live]')`, patience)
-	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}, Problem: "Failed to keep the change."})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}, Problem: "Failed to keep the change."})
 	b.Wait("the end of the change, while the ACME client still runs", `!document.querySelector('form.notice') && !!document.querySelector('#renewal[data-live]') &&
 		document.querySelector('#answer').textContent.includes('Failed to keep the change.')`, patience)
 
 	for _, way := range []string{".request", ".self"} {
-		f.rootStatus(system.Status{ACME: system.ACMEState{Running: true, Providers: providers}})
+		f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
 		b.Open(server.URL + "/admin/certificate")
 		b.Wait("the TLS Certificate page, while the ACME client runs", loaded+` && !!document.querySelector('#renewal[data-live]')`, patience)
 		b.Do(typed(way+" textarea", "refused_name"))
 		b.Click(way + " form button")
 		b.Wait("the refusal", `document.querySelector('.problem[role]').textContent.includes('refused_name')`, patience)
-		f.rootStatus(system.Status{ACME: system.ACMEState{Providers: providers}})
+		f.rootStatus(system.Status{ACME: system.ACMEState{}})
 		b.Wait("the end of the run", `!document.querySelector('[data-live]')`, patience)
 		if names, asks := b.Do(`document.querySelector('`+way+` textarea').value`), b.Do(asksFirst); names != "refused_name" || asks != true {
 			t.Errorf("after the run, the refused form %s holds %q, asked about before the page is left: %v; want refused_name and true", way, names, asks)
 		}
+	}
+}
+
+// Choosing a DNS provider on the Let's Encrypt form shows its fields at once:
+// the script asks for the preview that the Show fields button asks for
+// without it. What was typed into the rest of the form stays, nothing is
+// saved, and the form still holds unsaved input. Enter in a field saves and
+// tests, as the form's own button does, although the button of the
+// provider's part comes before it.
+func TestLetsEncryptProviderShowsItsFieldsInABrowser(t *testing.T) {
+	t.Parallel()
+	browsertest.Each(t, providerFields)
+}
+
+func providerFields(t *testing.T, b *browsertest.Browser) {
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(cloudflareLists, updateLists, bareLists)
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+	shown := func(selector string) bool {
+		return b.Do(`document.querySelector('`+selector+`').getClientRects().length > 0`) == true
+	}
+	said := func(words string) string {
+		return `document.querySelector('body > .ok').textContent.startsWith('` + words + `') && !document.querySelector('form[aria-busy]')`
+	}
+	b.Open(server.URL + "/admin/certificate")
+	b.Wait("the TLS Certificate page of a new installation", loaded+` && !!document.querySelector('select[name=provider][data-now]')`, patience)
+	b.Click(`.segmented input[value="acme"]`)
+	if !shown(`input[name="var.DNSUPDATE_NAMESERVER"]`) || !shown(`input[name="var.DNSUPDATE_TSIG_SECRET"]`) || shown("button[name=preview]") || shown(".acme form > button[hidden]") {
+		t.Error("the form does not open on the default provider's fields, the additional ones too, or shows a button that is for a browser without the script, or the hidden one")
+	}
+	// Without the script, the button is what shows another provider's fields.
+	b.Do(`document.documentElement.classList.remove('scripted')`)
+	if !shown("button[name=preview]") || shown(".acme form > button[hidden]") {
+		t.Error("without the script, the Show fields button is hidden, or the hidden button shows")
+	}
+	b.Do(`document.documentElement.classList.add('scripted')`)
+
+	choose := func(code string) {
+		t.Helper()
+		b.Do(`(() => { const list = document.querySelector('select[name=provider]'); list.value = '` + code + `';
+			for (const kind of ['input', 'change']) list.dispatchEvent(new Event(kind, { bubbles: true })); })()`)
+	}
+	b.Do(typed("input[name=name]", "typed.example.com") + `; ` + typed(`input[name="var.DNSUPDATE_NAMESERVER"]`, "192.0.2.53") + `; window.kept = true`)
+	b.Click(`input[name="key"][value="rsa"]`)
+	choose("cloudflare")
+	b.Wait("the fields of the chosen provider", said("Successfully listed the fields of Cloudflare without saving the settings.")+` &&
+		!!document.querySelector('input[name="var.CLOUDFLARE_DNS_API_TOKEN"]') && !document.querySelector('[name^="var.DNSUPDATE"]') && window.kept === true`, patience)
+	form := `(() => { const form = document.querySelector('.acme form'); return [form.elements.name.value, form.querySelector('select').value, form.elements.key.value,
+		form.elements['var.CLOUDFLARE_DNS_API_TOKEN'].value, form.querySelector('details').open, document.querySelector('.replace > .acme').getClientRects().length > 0].join(); })()`
+	if got, asks := b.Do(form), b.Do(asksFirst); got != "typed.example.com,cloudflare,rsa,,false,true" || asks != true {
+		t.Errorf("after another provider was chosen, the hostname, provider, key, token, unfolded and shown are %v, asked about before the page is left: %v; "+
+			"want what was typed with the provider's empty fields, and true", got, asks)
+	}
+	if request, kept := f.system.Request(), f.system.Credentials(); request.Serial != 0 || kept.Provider != "" {
+		t.Errorf("choosing a provider saved the request %d or credentials of %q, want nothing saved", request.Serial, kept.Provider)
+	}
+	// A provider chosen next is shown as well: the list is the page's new one.
+	choose("bare")
+	b.Wait("the note of a provider without fields", said("Successfully listed the fields of bare")+` && !document.querySelector('[name^="var."]') &&
+		document.querySelector('select[name=provider]').value === 'bare' && document.querySelector('input[name=name]').value === 'typed.example.com'`, patience)
+	choose("cloudflare")
+	b.Wait("the fields of the provider chosen again", said("Successfully listed the fields of Cloudflare")+` && !!document.querySelector('input[name="var.CLOUDFLARE_EMAIL"]')`, patience)
+
+	// Enter in a field is the form's own button, not the first one shown.
+	b.Do(typed(`input[name="var.CLOUDFLARE_DNS_API_TOKEN"]`, "token-of-the-provider") + `; document.querySelector('input[name=name]').focus()`)
+	b.Enter()
+	b.Wait("the answer to Enter in the hostname field", said("Successfully saved the settings. The test starts"), patience)
+	request, kept := f.system.Request(), f.system.Credentials()
+	if a := request.ACME; a.Name != "typed.example.com" || a.Provider != "cloudflare" || a.Key != system.KeyRSA || a.Test != request.Serial || a.On ||
+		kept.Provider != "cloudflare" || kept.Values["CLOUDFLARE_DNS_API_TOKEN"] != "token-of-the-provider" {
+		t.Errorf("Enter in the hostname field saved %+v with the credentials of %q, want the form saved and its test asked for", a, kept.Provider)
+	}
+	if asks, token := b.Do(asksFirst), b.Do(`document.querySelector('input[name="var.CLOUDFLARE_DNS_API_TOKEN"]').value`); asks != false || token != "" {
+		t.Errorf("after the form was saved, the page asks before it is left: %v, and the token's field holds %q; want false and an empty field", asks, token)
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"math/big"
 	"os"
 	"os/user"
@@ -126,10 +128,24 @@ func listed() int {
 }
 
 // enter stores credentials as the TLS Certificate page does, for variables
-// that the client lists for the provider.
+// that the client lists for the provider. Before the root job's first run,
+// the list of them is written here as that run writes it.
 func (b *box) enter(provider string, values map[string]string) {
 	b.t.Helper()
-	if err := b.desk.SaveCredentials(provider, variables(legoSays[provider]), values, false); err != nil {
+	if b.desk.Providers() == nil {
+		var listed []system.Provider
+		for _, code := range slices.Sorted(maps.Keys(legoSays)) {
+			if system.ProviderCode(code) {
+				listed = append(listed, system.Provider{Code: code, Name: named(legoSays[code]), Variables: variables(legoSays[code])})
+			}
+		}
+		text, err := json.Marshal(listed)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		b.write(filepath.Join(b.paths.Answers, system.ProvidersFile), string(text))
+	}
+	if err := b.desk.SaveCredentials(provider, values, false); err != nil {
 		b.t.Fatal(err)
 	}
 }
@@ -140,7 +156,6 @@ func (b *box) enter(provider string, values map[string]string) {
 func acmeBox(t *testing.T) (*box, *testCA) {
 	t.Helper()
 	b := newBox(t)
-	folder := filepath.Dir(b.paths.Data)
 	// The ACME user's group stands for the test's own, which put can give a
 	// file to without being root.
 	me, err := user.Current()
@@ -151,8 +166,11 @@ func acmeBox(t *testing.T) (*box, *testCA) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.paths.ACME, b.paths.ACMEHome, b.paths.ACMEUser = filepath.Join(folder, "etc", "acme"), filepath.Join(folder, "acme"), group.Name
-	b.paths.Lego, b.paths.Binary = filepath.Join(folder, "bin", "lego"), "/usr/local/bin/visitor"
+	b.paths.ACMEUser, b.paths.Binary = group.Name, "/usr/local/bin/visitor"
+	// A kiosk before its first minute: the client is not installed.
+	if err := errors.Join(os.Remove(b.paths.Lego), os.Remove(b.paths.ACMEHome)); err != nil {
+		t.Fatal(err)
+	}
 	ca := newCA(t, "Test Intermediate")
 	b.write(filepath.Join(b.paths.ACME, acmeConf), "# The lab's CA\n"+
 		"DIRECTORY=https://ca.example.net/dir\nSTAGING=https://ca.example.net/staging\nROOTS=roots.pem\nRESOLVERS=192.0.2.53:53\n")
@@ -206,27 +224,34 @@ func (b *box) job() acme.Job {
 
 const startedRun = "started su -s /bin/sh "
 
-// The whole way, as an Administrator takes it: a test first, from the
-// staging directory, then the order, whose certificate is checked and
-// installed once, and the next order a day later.
+// The whole way, as an Administrator takes it: the client is there from the
+// kiosk's first minute, then a test, from the staging directory, then the
+// order, whose certificate is checked and installed once, and the next order
+// a day later.
 func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 	t.Parallel()
 	b, ca := acmeBox(t)
-	if b.run(noon); b.desk.Status().ACME.Ready != "" {
+	ran := b.run(noon)
+	if b.desk.Status().ACME.Ready != "" {
 		t.Fatalf("a configured kiosk is not ready: %s", b.desk.Status().ACME.Ready)
+	}
+	if want := "chown " + b.paths.ACMEUser + ":" + b.paths.ACMEUser + " " + b.paths.ACMEHome + ".new\napk add --quiet lego"; !strings.Contains(ran, want) ||
+		!strings.HasPrefix(b.client(), "lego --version\nlego dnshelp\n") {
+		t.Errorf("the first minute ran %q and asked the client %q; want %q, and the client asked for its version and its providers", ran, b.client(), want)
 	}
 	b.acme(system.ACME{Name: acmeName, Terms: "https://ca.example.net/terms"})
 	if err := b.desk.TestACME(); err != nil {
 		t.Fatal(err)
 	}
-	ran := b.run(noon.Add(time.Minute))
-	for _, want := range []string{"apk add --quiet lego", b.paths.Lego + " dnshelp\n", b.paths.Lego + " dnshelp --code dnsupdate",
-		"chown " + b.paths.ACMEUser + ":" + b.paths.ACMEUser + " " + b.paths.ACMEHome,
-		"chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, updateEnv),
+	ran = b.run(noon.Add(time.Minute))
+	for _, want := range []string{"chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, updateEnv),
 		startedRun + b.paths.ACMEUser + " -c exec /usr/local/bin/visitor acme"} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("the first test ran %q, want %q", ran, want)
 		}
+	}
+	if asked := b.client(); asked != "lego dnshelp --code dnsupdate\n" || strings.Contains(ran, "apk ") {
+		t.Errorf("the first test asked the client %q and ran %q; want one question, for the variables of the chosen provider, and nothing installed", asked, ran)
 	}
 	if info, err := os.Stat(filepath.Join(b.paths.ACME, updateEnv)); err != nil || info.Mode().Perm() != 0o640 ||
 		b.read(filepath.Join(b.paths.ACME, updateEnv)) != updateLines {
@@ -244,11 +269,13 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 			t.Errorf("%s is missing or holds the TSIG secret: %q", file, text)
 		}
 	}
-	status := b.desk.Status().ACME
-	if !status.Running || status.Client != "lego 5.5.2" || len(status.Providers) != listed() || status.Listed != system.DefaultProvider ||
-		len(status.Variables) != 13 || status.Variables[0] != (system.Variable{Name: "DNSUPDATE_NAMESERVER", About: `Network address in the form "host" or "host:port"`}) ||
-		status.Binding {
+	status, kept := b.desk.Status().ACME, b.kept()
+	if !status.Running || status.Client != "lego 5.5.2" || status.Binding {
 		t.Errorf("status while the test runs: %+v", status)
+	}
+	if len(kept.Providers) != listed() || kept.Listed != system.DefaultProvider || len(kept.Variables) != 13 ||
+		kept.Variables[0] != (system.Variable{Name: "DNSUPDATE_NAMESERVER", About: `Network address in the form "host" or "host:port"`}) {
+		t.Errorf("while the test runs, the root job keeps the providers %q and, for %q, the variables %+v", kept.Providers, kept.Listed, kept.Variables)
 	}
 
 	// The test passed. Nothing is ordered while the choices are off.
@@ -803,10 +830,12 @@ func TestACMELostRunsAndRenewalsInALoop(t *testing.T) {
 	}
 }
 
-// Turned off, the client is removed, and the certificate in force stays.
-// Removing the request file to end a lockout turns it off as the page does,
-// which the operator reference tells whoever runs the command.
-func TestACMETurnedOffRemovesTheClient(t *testing.T) {
+// Turned off, the client and its list of providers stay, for the next
+// Administrator who opens the page, and so does the certificate in force;
+// only the credentials that the client was handed go. Removing the request
+// file to end a lockout turns it off as the page does, which the operator
+// reference tells whoever runs the command.
+func TestACMETurnedOffKeepsTheClient(t *testing.T) {
 	t.Parallel()
 	for how, off := range map[string]func(*box){
 		"on the page": func(b *box) { b.acme(system.ACME{}) },
@@ -819,13 +848,23 @@ func TestACMETurnedOffRemovesTheClient(t *testing.T) {
 		b, _ := acmeBox(t)
 		b.acme(system.ACME{Name: acmeName})
 		b.run(noon)
-		first := b.read(b.paths.Certificate)
-		off(b)
-		if ran := b.run(noon.Add(time.Minute)); ran != "apk del --quiet lego" || b.read(b.paths.Certificate) != first {
-			t.Errorf("turned off %s, the run ran %q", how, ran)
+		first, listed := b.read(b.paths.Certificate), len(b.desk.Providers())
+		if _, err := os.Stat(filepath.Join(b.paths.ACME, updateEnv)); err != nil || listed == 0 {
+			t.Fatalf("before it is turned off %s, the client has the credentials: %v, and the page %d providers; want both", how, err, listed)
 		}
-		if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.desk.Status().ACME.Client != "" {
-			t.Errorf("after the client was removed, turned off %s, the run ran %q", how, ran)
+		off(b)
+		for minute := range 2 {
+			ran := b.run(noon.Add(time.Duration(1+minute) * time.Minute))
+			if ran != "" || b.client() != "" || b.read(b.paths.Certificate) != first {
+				t.Errorf("turned off %s, the run of minute %d ran %q and asked the client %q; want no program, and the certificate as it was", how, 1+minute, ran, b.client())
+			}
+		}
+		if _, err := os.Stat(b.paths.Lego); err != nil || b.desk.Status().ACME.Client != "lego 5.5.2" || len(b.desk.Providers()) != listed {
+			t.Errorf("turned off %s: the client's program: %v, reported as %q, with %d providers listed; want it kept, with its %d providers",
+				how, err, b.desk.Status().ACME.Client, len(b.desk.Providers()), listed)
+		}
+		if _, err := os.Stat(filepath.Join(b.paths.ACME, updateEnv)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("turned off %s, the client still has the credentials: %v", how, err)
 		}
 	}
 }
@@ -897,7 +936,7 @@ func TestACMEUserIsMadeOnlyWhereItIsMissing(t *testing.T) {
 			return other(ctx, name, args...)
 		}
 		var k acmeKept
-		problem := k.client(t.Context(), b.paths, tools)
+		problem := k.client(t.Context(), b.paths, tools, noon)
 		var made, want []string
 		for _, line := range b.ran {
 			if strings.HasPrefix(line, "addgroup ") || strings.HasPrefix(line, "adduser ") {
@@ -925,18 +964,18 @@ func TestACMEClientIsAskedAgainWhenItsProgramChanges(t *testing.T) {
 	b.acme(system.ACME{Name: acmeName})
 	b.run(noon)
 	b.write(b.paths.Lego, "a newer ACME client\n")
-	if ran := b.run(noon.Add(time.Minute)); strings.Contains(ran, "apk add") || !strings.Contains(ran, b.paths.Lego+" --version\n") ||
-		!strings.Contains(ran, b.paths.Lego+" dnshelp\n") {
-		t.Errorf("after the client's program was replaced, the run ran %q; want its version and its providers asked for, and nothing installed", ran)
+	if ran := b.run(noon.Add(time.Minute)); strings.Contains(ran, "apk add") || !strings.HasPrefix(b.client(), "lego --version\nlego dnshelp\n") {
+		t.Errorf("after the client's program was replaced, the run ran %q and asked the client %q; want its version and its providers asked for, and nothing installed",
+			ran, b.client())
 	}
-	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" {
-		t.Errorf("the minute after the replaced program was asked, the run ran %q, want no program", ran)
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.client() != "" {
+		t.Errorf("the minute after the replaced program was asked, the run ran %q and asked the client %q, want no program", ran, b.client())
 	}
 	if err := os.Remove(b.paths.Lego); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(noon.Add(3 * time.Minute)); !strings.Contains(ran, "apk add --quiet lego\n"+b.paths.Lego+" --version\n") {
-		t.Errorf("after the client's program was removed, the run ran %q; want it installed and asked for its version", ran)
+	if ran := b.run(noon.Add(3 * time.Minute)); !strings.Contains(ran, "apk add --quiet lego") || !strings.HasPrefix(b.client(), "lego --version\nlego dnshelp\n") {
+		t.Errorf("after the client's program was removed, the run ran %q and asked the client %q; want it installed and asked for its version", ran, b.client())
 	}
 }
 
@@ -978,13 +1017,18 @@ func TestACMEConfiguration(t *testing.T) {
 	if c, why := readACMEConfig(b.paths); why != "" || c.Directory != production || c.Staging != staging || c.Binding != filepath.Join(b.paths.ACME, bindingFile) {
 		t.Errorf("Let's Encrypt: %+v, %q", c, why)
 	}
-	// A kiosk whose configuration cannot be used starts nothing, whatever
-	// is asked.
+	// A kiosk whose configuration cannot be used starts no test and no
+	// order, whatever is asked, and hands no credentials to the client. The
+	// client itself is installed all the same: its providers are listed
+	// for the page.
 	b.write(conf, "PLUGIN=x\n")
 	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
 	_ = b.desk.TestACME()
-	if ran := b.run(noon); ran != "" || !strings.Contains(b.desk.Status().ACME.Ready, "PLUGIN") {
-		t.Errorf("with a configuration that cannot be used, the run ran %q", ran)
+	ran := b.run(noon)
+	if _, err := os.Stat(filepath.Join(b.paths.ACME, updateEnv)); strings.Contains(ran, "started") || !strings.Contains(b.desk.Status().ACME.Ready, "PLUGIN") ||
+		!errors.Is(err, fs.ErrNotExist) || len(b.desk.Providers()) != listed() {
+		t.Errorf("with a configuration that cannot be used, the run ran %q, reported %q, left the credentials file with %v and listed %d providers; "+
+			"want no run started, the reason, no file and every provider", ran, b.desk.Status().ACME.Ready, err, len(b.desk.Providers()))
 	}
 }
 
@@ -1028,7 +1072,7 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(b.paths.ACME, bindingFile))
 	const missing = "Not configured. Enter the credentials of the DNS provider %s on the TLS Certificate page, then select Save and test."
-	if err := b.desk.SaveCredentials(system.DefaultProvider, variables(legoSays[system.DefaultProvider]), nil, true); err != nil {
+	if err := b.desk.SaveCredentials(system.DefaultProvider, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if ran, ready := step(system.ACME{}); ready != fmt.Sprintf(missing, "dnsupdate") || strings.Contains(ran, startedRun) || held(updateEnv) {
@@ -1041,7 +1085,7 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 	if _, ready := step(system.ACME{Provider: "cloudflare"}); ready != fmt.Sprintf(missing, "cloudflare") {
 		t.Errorf("a provider without its credentials: %q", ready)
 	}
-	if s := b.desk.Status().ACME; s.Listed != "cloudflare" || len(s.Variables) != 13 || s.Variables[2].Name != "CF_DNS_API_TOKEN" || s.Variables[2].Optional ||
+	if s := b.kept(); s.Listed != "cloudflare" || len(s.Variables) != 13 || s.Variables[2].Name != "CF_DNS_API_TOKEN" || s.Variables[2].Optional ||
 		s.Variables[8].Name != "CLOUDFLARE_BASE_URL" || !s.Variables[8].Optional {
 		t.Errorf("the variables of another provider: %q for %+v", s.Listed, s.Variables)
 	}

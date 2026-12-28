@@ -1,11 +1,13 @@
 package system
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -289,10 +291,119 @@ func TestCredentialsFile(t *testing.T) {
 	}
 }
 
-// The desk keeps the credentials of one DNS provider: a field left empty
-// keeps its value, another provider's values and a replacement start from
-// nothing, what is refused changes nothing, and turning Let's Encrypt off
-// removes them. No value is in the request.
+// lists writes root's list of the ACME client's DNS providers as the root
+// job does, a new file in place of the last one, or any other text. Each
+// file is a second newer than the last, whatever the clock of the folder
+// counts in.
+func (d *Desk) lists(t *testing.T, text []byte) {
+	t.Helper()
+	file := filepath.Join(d.answers, ProvidersFile)
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if info, err := os.Stat(file); err == nil {
+		at = info.ModTime().Add(time.Second)
+	}
+	if err := errors.Join(os.WriteFile(file+".new", text, 0o644), os.Chtimes(file+".new", at, at), os.Rename(file+".new", file)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// catalog is the list of these providers as the root job writes it.
+func catalog(t *testing.T, providers ...Provider) []byte {
+	t.Helper()
+	text, err := json.Marshal(providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+// The desk reads the list of DNS providers that the root job wrote, once for
+// each file: the list is in every TLS Certificate page. A file that is no
+// list, one over the size limit and a link out of root's folder give none.
+func TestDeskReadsTheListOfDNSProvidersOnceForEachFile(t *testing.T) {
+	t.Parallel()
+	d := openDesk(t)
+	if got := d.Providers(); got != nil {
+		t.Errorf("before the root job listed any provider, the desk has %+v", got)
+	}
+	first := []Provider{{Code: "cloudflare", Name: "Cloudflare", Variables: []Variable{{Name: "CF_DNS_API_TOKEN", About: "API token"}}},
+		{Code: "dnsupdate", Name: "DNS Update (RFC2136)", Variables: declared}}
+	d.lists(t, catalog(t, first...))
+	got := d.Providers()
+	if !reflect.DeepEqual(got, first) {
+		t.Fatalf("the desk read %+v, want %+v", got, first)
+	}
+	if again := d.Providers(); len(again) != 2 || &again[0] != &got[0] {
+		t.Error("the same file was read a second time, want the list that was read from it")
+	}
+	// Another file is another list, also of the same size and also an older one.
+	second := []Provider{{Code: "cloudflare", Name: "Cloudflare", Variables: []Variable{{Name: "CF_DNS_API_TOKEN", About: "A token"}}},
+		{Code: "dnsupdate", Name: "DNS Update (RFC2136)", Variables: declared}}
+	d.lists(t, catalog(t, second...))
+	if got := d.Providers(); !reflect.DeepEqual(got, second) {
+		t.Errorf("after the root job wrote another list of the same size, the desk has %+v, want %+v", got, second)
+	}
+	file := filepath.Join(d.answers, ProvidersFile)
+	written, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(file, catalog(t, first[0]), 0o644), os.Chtimes(file, written.ModTime(), written.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Providers(); len(got) != 1 || got[0].Code != "cloudflare" {
+		t.Errorf("after a list of another size was written at the same time, the desk has %+v, want the one provider", got)
+	}
+	older := written.ModTime().Add(-time.Hour)
+	if err := errors.Join(os.WriteFile(file, catalog(t, first[1]), 0o644), os.Chtimes(file, older, older)); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Providers(); len(got) != 1 || got[0].Code != "dnsupdate" {
+		t.Errorf("after an older list was put in place, the desk has %+v, want that list", got)
+	}
+
+	for what, text := range map[string][]byte{
+		"a file cut short":         catalog(t, first...)[:40],
+		"a file that is no list":   []byte(`{"code": "cloudflare"}`),
+		"a file over the limit":    append(catalog(t, first...), bytes.Repeat([]byte(" "), MaxFile)...),
+		"an empty file":            nil,
+		"a list of something else": []byte(`[1, 2]`),
+	} {
+		d.lists(t, text)
+		if got := d.Providers(); got != nil {
+			t.Errorf("%s: the desk has %+v, want no provider", what, got)
+		}
+		d.lists(t, catalog(t, first...))
+		if got := d.Providers(); len(got) != 2 {
+			t.Errorf("after %s was replaced with a list, the desk has %+v", what, got)
+		}
+	}
+	// The largest file that is read.
+	full := catalog(t, first...)
+	d.lists(t, append(full, bytes.Repeat([]byte(" "), MaxFile-len(full))...))
+	if got := d.Providers(); len(got) != 2 {
+		t.Errorf("a list of exactly the size limit: the desk has %+v, want its two providers", got)
+	}
+	outside := filepath.Join(t.TempDir(), "list")
+	if err := errors.Join(os.WriteFile(outside, catalog(t, first...), 0o644), os.Remove(file), os.Symlink(outside, file)); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Providers(); got != nil {
+		t.Errorf("a link that leads out of root's folder: the desk has %+v, want no provider", got)
+	}
+	if err := errors.Join(os.Remove(file), os.Mkdir(file, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Providers(); got != nil {
+		t.Errorf("a folder in the file's place: the desk has %+v, want no provider", got)
+	}
+}
+
+// The desk keeps the credentials of one DNS provider, for the variables that
+// the root job listed for it: a field left empty keeps its value, another
+// provider's values and a replacement start from nothing, what is refused
+// changes nothing, and turning Let's Encrypt off removes them. No value is in
+// the request.
 func TestDeskKeepsTheCredentialsOfOneProvider(t *testing.T) {
 	t.Parallel()
 	d := openDesk(t)
@@ -303,7 +414,7 @@ func TestDeskKeepsTheCredentialsOfOneProvider(t *testing.T) {
 	}
 	save := func(provider string, values map[string]string, replace bool) {
 		t.Helper()
-		if err := d.SaveCredentials(provider, declared, values, replace); err != nil {
+		if err := d.SaveCredentials(provider, values, replace); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -314,6 +425,23 @@ func TestDeskKeepsTheCredentialsOfOneProvider(t *testing.T) {
 		}
 	}
 	none("before anything is entered")
+	// Until the root job has listed the providers, nothing says which
+	// variables one reads.
+	for provider, want := range map[string]string{"example": "The DNS providers are not listed yet. Enter the credentials once they are.", "Not A Code": "Unknown DNS provider."} {
+		if err := d.SaveCredentials(provider, map[string]string{"A_TOKEN": "t0ken"}, false); err == nil || err.Error() != want {
+			t.Errorf("values for %q before the providers are listed: %v, want %q", provider, err, want)
+		}
+	}
+	none("after values were sent before the providers were listed")
+	both := []Provider{{Code: "example", Name: "Example", Variables: declared}, {Code: "other", Variables: declared}}
+	d.lists(t, catalog(t, both...))
+	if _, problem := errors.AsType[web.Problem](d.SaveCredentials("another", map[string]string{"A_TOKEN": "t0ken"}, false)); !problem {
+		t.Error("values for a provider that the client does not list were not refused as a problem for the page")
+	}
+	if err := d.SaveCredentials("another", nil, true); err == nil || err.Error() != "The ACME client lists no DNS provider another." {
+		t.Errorf("a replacement for a provider that the client does not list: %v", err)
+	}
+	none("after values were sent for a provider that is not listed")
 	save("example", map[string]string{"A_TOKEN": ""}, false)
 	none("after only empty fields were sent")
 
@@ -334,19 +462,24 @@ func TestDeskKeepsTheCredentialsOfOneProvider(t *testing.T) {
 		"a variable that is not declared": {"A_TOKEN": "new", "B_TOKEN": "x"},
 	} {
 		for _, replace := range []bool{false, true} {
-			if _, problem := errors.AsType[web.Problem](d.SaveCredentials("example", declared, values, replace)); !problem || kept() != merged {
+			if _, problem := errors.AsType[web.Problem](d.SaveCredentials("example", values, replace)); !problem || kept() != merged {
 				t.Errorf("%s, replacing %v: refused as a problem for the page: %v, and the desk has %q; want it refused and nothing changed", what, replace, problem, kept())
 			}
 		}
 	}
-	if err := d.SaveCredentials("exec", declared, map[string]string{"A_TOKEN": "new"}, false); err == nil || kept() != merged {
+	// Not even a list that names it makes the provider that runs a program
+	// one whose values are stored.
+	d.lists(t, catalog(t, append(both, Provider{Code: "exec", Variables: declared})...))
+	if err := d.SaveCredentials("exec", map[string]string{"A_TOKEN": "new"}, false); err == nil || err.Error() != "Unknown DNS provider." || kept() != merged {
 		t.Errorf("values for the provider that runs a program: %v, and the desk has %q", err, kept())
 	}
 	// The client lists a variable no longer: its value goes with the next
 	// save, or the root job would refuse the whole file.
-	if err := d.SaveCredentials("example", declared[1:], map[string]string{"A_ZONE": ""}, false); err != nil || kept() != "example\nA_TTL=\"60\"\nA_ZONE=\"example.org\"\n" {
+	d.lists(t, catalog(t, Provider{Code: "example", Variables: declared[1:]}, both[1]))
+	if err := d.SaveCredentials("example", map[string]string{"A_ZONE": ""}, false); err != nil || kept() != "example\nA_TTL=\"60\"\nA_ZONE=\"example.org\"\n" {
 		t.Errorf("after the client listed A_TOKEN no longer: %v, %q", err, kept())
 	}
+	d.lists(t, catalog(t, both...))
 	save("example", map[string]string{"A_TOKEN": "other", "A_TTL": ""}, true)
 	if kept() != "example\nA_TOKEN=\"other\"\n" {
 		t.Errorf("after a replacement: %q, want the one value sent", kept())

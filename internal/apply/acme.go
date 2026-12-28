@@ -55,6 +55,11 @@ const (
 	// retryInstall is how long a certificate that could not be installed
 	// waits before it is tried again.
 	retryInstall = time.Hour
+	// retryClient is how long the client's package, when it could not be
+	// installed, waits before it is tried again: a kiosk that cannot reach
+	// the package repository would otherwise wait for it in every run, under
+	// the lock that every change needs.
+	retryClient = 10 * time.Minute
 )
 
 // acmeKept is what the root job keeps between runs about certificates from
@@ -65,11 +70,22 @@ type acmeKept struct {
 	// that were handled.
 	Test  int64 `json:"test_serial,omitempty"`
 	Renew int64 `json:"renew_serial,omitempty"`
-	// Package marks a client this job installed, and Program the size and
-	// time of the program whose version Client holds, and whose list of the
-	// provider Listed Variables holds.
-	Package bool   `json:"package,omitempty"`
-	Program string `json:"program,omitempty"`
+	// Program is the size and time of the program whose version Client
+	// holds. Providers are the codes of the DNS providers it has, in its
+	// order, and Variables the variables of the provider Listed that an
+	// Administrator can set, as it lists them: provision takes no other. A
+	// state that holds only their names, under other keys, is not read as
+	// this list, or the client would never be asked for it. Cataloged is the
+	// program whose providers the file for the page lists.
+	Program   string            `json:"program,omitempty"`
+	Providers []string          `json:"providers,omitempty"`
+	Variables []system.Variable `json:"provider_variables,omitempty"`
+	Listed    string            `json:"provider_listed,omitempty"`
+	Cataloged string            `json:"cataloged,omitempty"`
+	// Unfetched is why the client's package could not be installed, and
+	// Tried when that was last tried.
+	Unfetched string    `json:"client_unfetched,omitempty"`
+	Tried     time.Time `json:"client_tried,omitzero"`
 	// Waiting is the mode of a run that was started and has not reported,
 	// and Started when; Collected is the time of the last result taken.
 	Waiting   string    `json:"waiting,omitempty"`
@@ -205,10 +221,10 @@ func secure(ctx context.Context, p Paths, tools toolset) string {
 }
 
 // list asks the client which variables the DNS provider with this code
-// reads, once for each provider and program: the page has a field for each,
-// and provision takes no other name. It returns why they are not known. A
-// client that could not be asked is asked again by the next run, since
-// without its list no credentials can be entered.
+// reads, once for each provider and program: provision takes no other name,
+// whatever the file for the page lists. It returns why they are not known.
+// A client that could not be asked is asked again by the next run, since
+// without its list no credentials are handed on.
 func (k *acmeKept) list(ctx context.Context, p Paths, tools toolset, code string) string {
 	if code == "" || k.Listed == code {
 		return ""
@@ -310,9 +326,9 @@ func (k *acmeKept) ready(p Paths, request system.Request) string {
 }
 
 // providers returns the DNS provider codes that `lego dnshelp` lists, on
-// one line separated by commas, without the one that needs a terminal. A
-// list that does not look like one is nothing, and the page then takes the
-// code as typed.
+// one line separated by commas, without the one that needs a terminal and
+// the one that runs a program. A list that does not look like one is
+// nothing.
 func providers(out string) []string {
 	var codes []string
 	for line := range strings.Lines(out) {
@@ -338,9 +354,68 @@ func providers(out string) []string {
 var variableLine = regexp.MustCompile(`^\s*-\s*"([^"]*)":\s*(.*?)\s*$`)
 
 // aboutLength is the length, in characters, to which the client's
-// description of a variable is cut: the status carries every one of them to
-// the service.
-const aboutLength = 200
+// description of a variable is cut, and nameLength that for a provider's
+// name: the file for the page carries every one of them to the service.
+const (
+	aboutLength = 200
+	nameLength  = 80
+)
+
+// named returns a provider's name from the first line of its help, which
+// reads "Configuration for NAME.", or nothing if the help begins otherwise.
+func named(out string) string {
+	line, _, _ := strings.Cut(out, "\n")
+	name, found := strings.CutPrefix(strings.TrimSpace(line), "Configuration for ")
+	if !found {
+		return ""
+	}
+	letters := []rune(strings.TrimSuffix(name, "."))
+	return string(letters[:min(len(letters), nameLength)])
+}
+
+// catalog writes the file that lists every DNS provider of the client for
+// the TLS Certificate page, each with its name and its variables, once for
+// each program of the client and again when the file is gone. It asks the
+// client about one provider after the other, so it comes last in a run, and
+// gives up, to start again in the next run, when the client does not answer,
+// when its program changes meanwhile, or as soon as asked reports that a
+// request waits: an Administrator's change is not held up by a list. The
+// file is whole or not written.
+func (k *acmeKept) catalog(ctx context.Context, p Paths, tools toolset, save func() error, asked func() bool) {
+	stamp, file := stampOf(p.Lego), filepath.Join(p.Answers, system.ProvidersFile)
+	if stamp == "" || stamp != k.Program || k.Client == "" {
+		return
+	}
+	if info, err := os.Lstat(file); k.Cataloged == stamp && err == nil && info.Mode().IsRegular() {
+		return
+	}
+	// While the state cannot be saved, the client would be asked about every
+	// provider again each minute.
+	if save() != nil {
+		return
+	}
+	// A client that could not list its providers when its version was read
+	// is asked again.
+	if len(k.Providers) == 0 {
+		if out, err := tools.Run(ctx, p.Lego, "dnshelp"); err == nil {
+			k.Providers = providers(out)
+		}
+	}
+	listed := make([]system.Provider, 0, len(k.Providers))
+	for _, code := range k.Providers {
+		out, err := tools.Run(ctx, p.Lego, "dnshelp", "--code", code)
+		if err != nil || asked() {
+			return
+		}
+		listed = append(listed, system.Provider{Code: code, Name: named(out), Variables: variables(out)})
+	}
+	text, err := json.Marshal(listed)
+	if err != nil || len(listed) == 0 || stampOf(p.Lego) != stamp || put(file, append(text, '\n'), 0o644, "") != nil {
+		return
+	}
+	k.Cataloged = stamp
+	_ = save()
+}
 
 // variables returns the variables a provider's help lists that an
 // Administrator can set, in its order: those under Credentials, then those
@@ -392,17 +467,15 @@ func (st *state) acme(ctx context.Context, p Paths, data *os.Root, tools toolset
 		k.Next = now
 	}
 	c, why := readACMEConfig(p)
-	k.Ready, k.Binding = why, c.Binding != ""
+	// The client is installed on every kiosk, whether or not certificates
+	// from Let's Encrypt are set up: the TLS Certificate page lists its DNS
+	// providers before anything is saved.
+	k.Ready, k.Binding = cmp.Or(why, k.client(ctx, p, tools, now)), c.Binding != ""
 	if a.Name == "" {
-		// Turned off: the client goes with the credentials it was handed,
-		// and the certificate in force stays until another replaces it.
+		// Turned off: the credentials that the client was handed go, and
+		// the certificate in force stays until another replaces it.
 		k.Running = running(p)
 		k.Ready = cmp.Or(k.Ready, k.provision(data, p, ""))
-		if k.Package && !k.Running {
-			if _, err := tools.Run(ctx, "apk", "del", "--quiet", acmePackage); err == nil {
-				k.Package, k.Client, k.Program, k.Providers, k.Variables, k.Listed = false, "", "", nil, nil, ""
-			}
-		}
 		k.off()
 		k.Next, k.Waiting = time.Time{}, ""
 		return
@@ -410,7 +483,6 @@ func (st *state) acme(ctx context.Context, p Paths, data *os.Root, tools toolset
 	// The order matters: the client lists the variables that provision
 	// accepts, and secure gives the file that provision wrote to the client.
 	for _, problem := range []func() string{
-		func() string { return k.client(ctx, p, tools) },
 		func() string { return k.list(ctx, p, tools, a.DNSProvider()) },
 		func() string { return k.provision(data, p, a.DNSProvider()) },
 		func() string { return secure(ctx, p, tools) },
@@ -506,8 +578,9 @@ func running(p Paths) bool {
 // client makes sure the ACME user and its home exist, and that the client is
 // installed in a version this release knows. Each is done only when missing,
 // and the client is asked again only when its program changed, so a minute in
-// which all is in place runs no program.
-func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
+// which all is in place runs no program. Turning certificates from Let's
+// Encrypt off removes none of it.
+func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset, now time.Time) string {
 	if _, err := os.Stat(p.ACMEHome); err != nil {
 		if _, err := tools.Run(ctx, "id", "-u", p.ACMEUser); err != nil {
 			// A run stopped between the two has made the group already.
@@ -529,11 +602,17 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 		return ""
 	}
 	if stamp == "" {
-		if out, err := tools.Run(ctx, "apk", "add", "--quiet", acmePackage); err != nil {
-			return "Failed to install the ACME client: " + lastLine(out)
+		// A time of a clock that ran ahead holds nothing up.
+		if k.Unfetched != "" && !now.Before(k.Tried) && now.Sub(k.Tried) < retryClient {
+			return k.Unfetched
 		}
-		k.Package, stamp = true, stampOf(p.Lego)
+		if out, err := tools.Run(ctx, "apk", "add", "--quiet", acmePackage); err != nil {
+			k.Unfetched, k.Tried = "Failed to install the ACME client: "+lastLine(out), now
+			return k.Unfetched
+		}
+		stamp = stampOf(p.Lego)
 	}
+	k.Unfetched, k.Tried = "", time.Time{}
 	out, err := tools.Run(ctx, p.Lego, "--version")
 	k.Client, k.Program = "", ""
 	for field := range strings.FieldsSeq(out) {

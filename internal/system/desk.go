@@ -29,6 +29,15 @@ type Desk struct {
 	answers, installed string
 	// mu makes the read, serial increment and write of a change atomic.
 	mu sync.Mutex
+	// listed is the ACME client's list of DNS providers as last read, and
+	// the time and size of the file it was read from: every TLS Certificate
+	// page shows the list, and the file changes only with the client.
+	listed struct {
+		sync.Mutex
+		written   time.Time
+		size      int64
+		providers []Provider
+	}
 }
 
 // Open returns the service's side of the hand-over. root is the data
@@ -186,13 +195,50 @@ func (d *Desk) Credentials() Credentials {
 	return stored
 }
 
+// Providers returns the DNS providers that the root job listed from the
+// installed ACME client, or none until it has. The list is the caller's to
+// read, not to change. It is read again only when its file has changed.
+func (d *Desk) Providers() []Provider {
+	file, err := os.OpenInRoot(d.answers, ProvidersFile)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() > MaxFile {
+		return nil
+	}
+	d.listed.Lock()
+	defer d.listed.Unlock()
+	if !info.ModTime().Equal(d.listed.written) || info.Size() != d.listed.size {
+		var providers []Provider
+		// A file that does not parse counts as no list.
+		if text, err := io.ReadAll(io.LimitReader(file, MaxFile)); err != nil || json.Unmarshal(text, &providers) != nil {
+			providers = nil
+		}
+		d.listed.written, d.listed.size, d.listed.providers = info.ModTime(), info.Size(), providers
+	}
+	return d.listed.providers
+}
+
 // SaveCredentials stores values for variables of a DNS provider, of those
-// that the ACME client declared for it. An empty value keeps the one that is
+// that the ACME client lists for it. An empty value keeps the one that is
 // stored. With replace, or over the values of another provider, only the
-// values given are stored. A stored value of a variable that is declared no
+// values given are stored. A stored value of a variable that is listed no
 // longer is dropped, because the root job refuses a file that has one. The
 // file is removed with its last value.
-func (d *Desk) SaveCredentials(provider string, declared []Variable, values map[string]string, replace bool) error {
+func (d *Desk) SaveCredentials(provider string, values map[string]string, replace bool) error {
+	listed := d.Providers()
+	at := slices.IndexFunc(listed, func(p Provider) bool { return p.Code == provider })
+	switch {
+	case !ProviderCode(provider):
+		return web.Problem("Unknown DNS provider.")
+	case len(listed) == 0:
+		return web.Problem("The DNS providers are not listed yet. Enter the credentials once they are.")
+	case at < 0:
+		return web.Problem("The ACME client lists no DNS provider " + provider + ".")
+	}
+	declared := listed[at].Variables
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	kept := Credentials{Provider: provider, Values: map[string]string{}}

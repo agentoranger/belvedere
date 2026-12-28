@@ -8,7 +8,8 @@
 //   data-copy="id"   a button that copies the text of the element with that id
 //   data-guard       a form with unsaved changes is not left without confirmation;
 //                    it can name the action of another form that may go ahead
-//   data-now         a form that is submitted as soon as one of its fields changes
+//   data-now         a form, or one field, whose form is submitted as soon as a field of it
+//                    changes, by the form's preview button if it has one
 //   data-off="sel"   a choice disabled while a field of its form matching sel is checked
 //   data-plain       a form the browser submits itself, at once, and shows the answer
 
@@ -38,9 +39,10 @@ const unsent = (but) => [...document.forms].some((form) =>
   form !== but && guards(form) && form.dataset.guard !== but?.getAttribute('action'));
 addEventListener('beforeunload', (event) => (unsent() || unanswered > 1) && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
-// A data-now form's answer is a new page, whose refusals follow() applies.
-document.addEventListener('change', ({ target }) =>
-  target.form?.hasAttribute('data-now') ? target.form.requestSubmit() : refuse());
+// A data-now form's answer is a new page, whose refusals follow() applies. A
+// field that belongs to its form from outside it is that form's all the same.
+document.addEventListener('change', ({ target: { form, dataset } }) => ('now' in dataset
+  || form?.hasAttribute('data-now') ? form.requestSubmit(form.elements.preview) : refuse()));
 
 // A choice marked data-off="selector" is disabled, and so not sent, while a
 // field of its form matching the selector is checked: the server would refuse

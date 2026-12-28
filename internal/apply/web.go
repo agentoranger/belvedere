@@ -40,10 +40,11 @@ func taken(data *os.Root, offer []byte, unfit error, now time.Time) (*certs.Bund
 }
 
 // lastLine returns the last line of a program's output, which is where
-// Caddy reports what it rejects.
+// Caddy reports what it rejects, without the indent that a package manager
+// gives it.
 func lastLine(out string) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	line := lines[len(lines)-1]
+	line := strings.TrimSpace(lines[len(lines)-1])
 	if len(line) > 400 {
 		line = line[:400]
 	}

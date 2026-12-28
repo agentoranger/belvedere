@@ -393,7 +393,8 @@ func fingerprint(data *os.Root) string {
 // it, take or order a certificate from Let's Encrypt, prove what it serves,
 // copy the certificate for the service, delete the expired logs, write the
 // state for the next run and start the update run (after releasing the
-// lock), and write the status for the pages.
+// lock), write the status for the pages, and list the ACME client's DNS
+// providers for the TLS Certificate page, which nothing waits for.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -427,6 +428,8 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 
 	p = p.installed()
 	st, first := remembered(p)
+	// What the service asks for from here on is another run's to answer.
+	found := fingerprint(data)
 	request, asked, problem := readRequest(data)
 	copied := problem == "" && st.adopt(handOver(data), request)
 	program := st.CaddyFile
@@ -459,6 +462,7 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if failed != "" {
 		err = errors.Join(err, errors.New(failed))
 	}
+	st.ACME.catalog(ctx, p, tools, func() error { return st.remember(p) }, func() bool { return fingerprint(data) != found })
 	return err
 }
 

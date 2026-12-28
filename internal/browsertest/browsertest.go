@@ -408,6 +408,27 @@ func (b *Browser) Press(x, y float64) {
 	}}}, nil)
 }
 
+// Enter presses the Enter key and releases it, in the element that has the
+// focus. Unlike an event made by a script, it does what the browser does
+// for the key, such as submitting a field's form.
+func (b *Browser) Enter() {
+	b.t.Helper()
+	if b.session != "" {
+		for _, kind := range []string{"keyDown", "keyUp"} {
+			b.must("Input.dispatchKeyEvent", map[string]any{"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}, nil)
+		}
+		return
+	}
+	// WebDriver's code point for the Enter key.
+	const enter = "\uE007"
+	b.must("input.performActions", map[string]any{"context": b.context, "actions": []any{map[string]any{
+		"type": "key", "id": "keyboard", "actions": []any{
+			map[string]any{"type": "keyDown", "value": enter},
+			map[string]any{"type": "keyUp", "value": enter},
+		},
+	}}}, nil)
+}
+
 // Text returns the trimmed text of the first element that matches a
 // selector.
 func (b *Browser) Text(selector string) string {

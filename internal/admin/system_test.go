@@ -87,6 +87,33 @@ func (f *fixture) rootStatus(status system.Status) {
 	}
 }
 
+// rootLists writes the list of the ACME client's DNS providers as the root
+// job does, once it has installed the client.
+func (f *fixture) rootLists(providers ...system.Provider) {
+	f.t.Helper()
+	text, err := json.Marshal(providers)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.answers, system.ProvidersFile), text, 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// The DNS providers of the tests, as the ACME client lists them: one with
+// two credentials, whose additional variables stay folded; RFC 2136, whose
+// one credential is not all it needs; and one that names itself and its
+// variables nowhere.
+var (
+	cloudflareLists = system.Provider{Code: "cloudflare", Name: "Cloudflare", Variables: []system.Variable{
+		{Name: "CLOUDFLARE_EMAIL", About: "Account email"}, {Name: "CLOUDFLARE_DNS_API_TOKEN", About: "API token"},
+		{Name: "CLOUDFLARE_TTL", About: "The TTL of the TXT record", Optional: true}}}
+	updateLists = system.Provider{Code: "dnsupdate", Name: "DNS Update (RFC2136)", Variables: []system.Variable{
+		{Name: "DNSUPDATE_NAMESERVER", About: `Network address in the form "host" or "host:port"`},
+		{Name: "DNSUPDATE_TSIG_SECRET", About: "Secret key payload.", Optional: true}, {Name: "DNSUPDATE_TTL", Optional: true}}}
+	bareLists = system.Provider{Code: "bare"}
+)
+
 // offered returns the certificate waiting for the root job, and whether its
 // private key is in the same file.
 func (f *fixture) offered() (*x509.Certificate, bool) {
@@ -1597,10 +1624,29 @@ func TestLetsEncryptCard(t *testing.T) {
 	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "Not configured. Enter the credentials of the DNS provider dnsupdate on the TLS Certificate page."}})
 	if body := page(); !strings.Contains(body, "Not configured. Enter the credentials of the DNS provider dnsupdate") || !strings.Contains(body, "<dt>Method</dt><dd>Manual</dd>") ||
 		strings.Contains(body, `value="renew"`) || strings.Count(body, `class="problem"`) != 1 ||
-		!strings.Contains(body, "<option selected>dnsupdate</option>") || !strings.Contains(body, "All providers are listed") {
+		!strings.Contains(body, `<option value="dnsupdate" selected>dnsupdate</option>`) {
 		// The one problem is the layout's empty notice: an unused feature
 		// is no problem.
 		t.Error("an unconfigured kiosk's card")
+	}
+	// Until the CA has named its agreement there is one thing to do, a test,
+	// which Enter in a field asks for as well: the form's first button.
+	const first, only, on, second = `<button name="do" value="test" hidden></button>`, `<button class="primary" name="do" value="test">`,
+		`<button class="primary" name="do" value="on">`, `<button name="do" value="test"><svg`
+	buttons := func(what, body string, primary string) {
+		t.Helper()
+		form := body[strings.Index(body, `action="/admin/certificate/acme" class="stack wide"`):]
+		if !strings.Contains(form[:strings.Index(form, `<fieldset>`)], first) {
+			t.Errorf("%s: the form does not begin with the hidden button that makes Enter save and test", what)
+		}
+		if strings.Contains(form, only) != (primary == only) || strings.Contains(form, on) != (primary == on) || strings.Contains(form, second) != (primary == on) {
+			t.Errorf("%s: want the primary button %s, and Save and test beside it only where Turn on is the primary one: %s", what, primary, form)
+		}
+	}
+	if body := page(); !strings.Contains(body, "The first test stops at the CA's subscriber agreement, which is then shown here.") || strings.Contains(body, `name="terms"`) {
+		t.Error("before the CA named its agreement, the card does not say that the first test shows it, or has a box for it")
+	} else {
+		buttons("before the CA named its agreement", body, only)
 	}
 	for value, want := range map[[2]string]string{{"smtp", ""}: "Unknown validation method.", {"", "Not A Code"}: "Unknown DNS provider."} {
 		form := url.Values{"do": {"test"}, "name": {"kiosk.example.com"}, "method": {value[0]}, "provider": {value[1]}}
@@ -1611,7 +1657,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	// A rejected form comes back as it was sent, and the page does not show
 	// its hostname as one in use.
 	w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"test"}, "name": {"kiosk.local"}, "contact": {"it@example.com"}, "key": {"rsa"}, "method": {"http"}, "provider": {"route53"}})
-	for _, want := range []string{`name="name" value="kiosk.local"`, `name="contact" value="it@example.com"`, `name="key" value="rsa" checked`, `name="method" value="http" checked`, "<option selected>route53</option>", "<dt>Method</dt><dd>Manual</dd>"} {
+	for _, want := range []string{`name="name" value="kiosk.local"`, `name="contact" value="it@example.com"`, `name="key" value="rsa" checked`, `name="method" value="http" checked`, `<option value="route53" selected>route53</option>`, "<dt>Method</dt><dd>Manual</dd>"} {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("a rejected form: status %d, want 400 and %s", w.Code, want)
 		}
@@ -1619,8 +1665,17 @@ func TestLetsEncryptCard(t *testing.T) {
 	terms := "https://ca.example.net/terms.pdf"
 	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa"},
 		"method": {system.MethodPersist}, "provider": {"cloudflare"}}
-	if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. The test starts") {
+	w = f.request("POST", "/admin/certificate/acme", session, form)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. The test starts") {
 		t.Fatalf("save and test: %d %s", w.Code, w.Body)
+	}
+	// The agreement, the buttons below it and the steps of the test follow
+	// the test beside a form that is being filled in.
+	const pending = `<p class="note">The steps of the test that was asked for are shown here when it ends.</p>`
+	for _, want := range []string{`<div class="slot" id="agreement" data-live="2">`, `<div class="slot" id="tested" data-live="2">` + "\n  " + pending} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the answer to save and test lacks %s", want)
+		}
 	}
 	a := f.system.Request().ACME
 	if a.Name != "kiosk.example.com" || a.Contact != "it@example.com" || a.Key != system.KeyRSA || a.Test != f.system.Request().Serial || a.On || a.Terms != "" ||
@@ -1642,24 +1697,28 @@ func TestLetsEncryptCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.rootAnswers("", served)
+	f.rootLists(cloudflareLists, updateLists, bareLists)
 	at := f.now.Add(-time.Hour)
-	f.rootStatus(system.Status{ACME: system.ACMEState{Client: "lego 5.5.2", Terms: terms, Providers: []string{"cloudflare", "dnsupdate", "route53"},
-		Binding: true, Tested: &system.ACMERun{At: at, Name: a.Name, Key: a.Key, Method: a.Method,
+	f.rootStatus(system.Status{ACME: system.ACMEState{Client: "lego 5.5.2", Terms: terms,
+		Binding: true, Tested: &system.ACMERun{At: at, Serial: f.system.Request().Serial, Name: a.Name, Key: a.Key, Method: a.Method,
 			Record:  `_validation-persist.kiosk.example.com TXT "letsencrypt.org; accounturi=https://ca.example.net/acct/1"`,
 			Steps:   []system.Step{{Name: "Hostname"}, {Name: "Certificate authority", Problem: "Read it, and accept it on the TLS Certificate page."}},
 			Problem: "Read it, and accept it on the TLS Certificate page."}}})
 	body := page()
 	for _, want := range []string{`<code id="record">_validation-persist.kiosk.example.com TXT &#34;letsencrypt.org; accounturi=`,
 		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Certificate authority: Read it", `<li class="fail">`,
-		"<dd>lego 5.5.2</dd>", `value="rsa" checked`, "<option>cloudflare</option><option selected>dnsupdate</option><option>route53</option>",
-		"<dt>Account binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>"} {
+		"<dd>lego 5.5.2</dd>", `value="rsa" checked`,
+		`<option value="cloudflare">Cloudflare (cloudflare)</option><option value="dnsupdate" selected>DNS Update (RFC2136) (dnsupdate)</option><option value="bare">bare</option>`,
+		"<dt>Account binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>", `<div class="slot" id="agreement">`, `<div class="slot" id="tested">`, "<p class=\"note\">Last test, "} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "All providers are listed") {
-		t.Error("the card says the providers are not known yet")
+	if strings.Contains(body, "listed here once the ACME client is installed") || strings.Contains(body, "The first test stops at") {
+		t.Error("the card says the providers or the agreement are not known yet")
 	}
+	// The agreement is known: turning on is the next thing to do.
+	buttons("once the CA named its agreement", body, on)
 	// The served certificate is the self-signed one: Let's Encrypt installed
 	// none, and the card must not claim it.
 	if strings.Contains(body, "<dt>Installed</dt>") {
@@ -1674,6 +1733,12 @@ func TestLetsEncryptCard(t *testing.T) {
 	form = url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}, "key": {"rsa"}}
 	if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusOK || !f.system.Request().ACME.On || f.system.Request().ACME.Terms != terms {
 		t.Errorf("turning on: %d %+v", w.Code, f.system.Request().ACME)
+	} else {
+		buttons("once certificates are turned on", w.Body.String(), only)
+	}
+	if body := page(); !strings.Contains(body, `data-confirm="Turn off certificates from Let's Encrypt? The certificate in force stays until it expires or is replaced."`) ||
+		strings.Contains(body, "is removed") {
+		t.Errorf("the question before turning off does not say what stays, or says that the ACME client is removed: %s", body)
 	}
 
 	// Installed and served: the card says where the active certificate is from.
@@ -1701,6 +1766,21 @@ func TestLetsEncryptCard(t *testing.T) {
 	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: true, Tested: &passed}})
 	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>Running</dd>") {
 		t.Errorf("while the ACME client runs, the page is not refreshed, or does not say so: %s", body)
+	} else if !strings.Contains(body, `id="tested" data-live="2">`) || !strings.Contains(body, "Last test, ") || strings.Contains(body, pending) || strings.Contains(body, `id="agreement" data-live`) {
+		// An order follows the test that passed, whose steps stay. The
+		// agreement that is shown stays too: a tick on it would otherwise
+		// accept another one.
+		t.Errorf("while an order runs, the place of the last test is not followed or lacks the test that the order follows, or the agreement shown is followed: %s", body)
+	}
+	// A test that was asked for has not reported: the steps of the test
+	// before it are not shown as its own, running or not yet started.
+	earlier := passed
+	earlier.Serial = request.ACME.Test - 1
+	for _, running := range []bool{true, false} {
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: running, Tested: &earlier}})
+		if body := page(); !strings.Contains(body, pending) || strings.Contains(body, "Last test, ") || strings.Contains(body, `id="tested" data-live`) != running {
+			t.Errorf("while the test that was asked for has not reported (running: %t), the place of the last test does not say so, shows the test before it, or is followed only while nothing runs: %s", running, body)
+		}
 	}
 	// The order matters: resume ends the pause before it, and the cards below
 	// are those of a renewal that is not paused.
@@ -1763,20 +1843,16 @@ func TestLetsEncryptCard(t *testing.T) {
 }
 
 // An Administrator enters the DNS provider's credentials on the card, in the
-// fields that the ACME client lists for the saved provider. A value goes to
-// the service's own file and nowhere else: no page, log line or request to
-// the root job holds one.
+// fields that the ACME client lists for the provider that the list shows as
+// chosen. Every provider is there to choose from once the client is
+// installed, before anything is saved, and choosing one shows its fields
+// without saving. A value goes to the service's own file and nowhere else: no
+// page, log line or request to the root job holds one.
 func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	const post, server, secret, other = "/admin/certificate/acme", "ns.example.net:5353", "c2VjcmV0LXZhbHVlLW9mLXRoZS1rZXk=", "198.51.100.7:53"
-	update := []system.Variable{{Name: "DNSUPDATE_NAMESERVER", About: `Network address in the form "host" or "host:port"`},
-		{Name: "DNSUPDATE_TSIG_SECRET", About: "Secret key payload.", Optional: true}, {Name: "DNSUPDATE_TTL", Optional: true}}
-	lists := func(code string, variables []system.Variable) {
-		t.Helper()
-		f.rootStatus(system.Status{ACME: system.ACMEState{Client: "lego 5.5.2", Providers: []string{"cloudflare", "dnsupdate"}, Variables: variables, Listed: code}})
-	}
 	// Every answer and every page is searched for the values, so no step of
 	// the story can show one.
 	shown := func(what, body string) string {
@@ -1823,58 +1899,117 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 				provider, slices.Sorted(maps.Keys(values)))
 		}
 	}
-	const slot, live, later, soon = `id="credentials">`, `id="credentials" data-live="2">`, "entered here once it is saved.", "once the ACME client has listed them, within one minute."
-
-	// Nothing is saved, so the client is not installed and lists nothing.
-	if body := page(); !strings.Contains(body, slot) || !strings.Contains(body, later) || strings.Contains(body, `name="var.`) {
-		t.Errorf("the card of a kiosk without Let's Encrypt: want the slot of the credentials with the note %q and no field: %s", later, body)
+	// A preview answers with the form as it was sent and the fields of its
+	// provider. It saves nothing, asks the root job for nothing, and is no
+	// change for the log.
+	preview := func(what string, status int, want string, form url.Values) string {
+		t.Helper()
+		form.Set("preview", "provider")
+		request, kept, logged := f.system.Request(), f.system.Credentials(), strings.Count(f.logs.String(), `"changed"`)
+		w := f.request("POST", post, session, form)
+		if w.Code != status || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s: status %d, want %d and %q: %s", what, w.Code, status, want, w.Body)
+		}
+		if after, has := f.system.Request(), f.system.Credentials(); after.Serial != request.Serial || after.ACME != request.ACME ||
+			has.Provider != kept.Provider || !maps.Equal(has.Values, kept.Values) || strings.Count(f.logs.String(), `"changed"`) != logged {
+			t.Errorf("%s: the preview changed the request to the root job (%+v), the stored credentials (of %q) or the log; want nothing saved", what, after.ACME, has.Provider)
+		}
+		if !strings.Contains(w.Body.String(), `name="source" value="acme" checked`) {
+			t.Errorf("%s: the answer does not open on the form it answers", what)
+		}
+		return shown("the answer when "+what, w.Body.String())
 	}
-	send("values are sent before the provider's variables are listed", http.StatusBadRequest, "Save the DNS provider first, then enter its credentials.",
+	const part, live, soon = `<fieldset class="provider" id="provider">`, `<fieldset class="provider" id="provider" data-live="2">`,
+		"The DNS providers are listed here once the ACME client is installed, within one minute."
+	const options = `<option value="cloudflare">Cloudflare (cloudflare)</option><option value="dnsupdate" selected>DNS Update (RFC2136) (dnsupdate)</option><option value="bare">bare</option>`
+	const unlisted, fields = "Provider must be one of the listed DNS providers.", "Successfully listed the fields of "
+
+	// A kiosk before the root job's first minute: the client lists nothing
+	// yet. The part says so and is followed until it does.
+	if body := page(); !strings.Contains(body, live) || !strings.Contains(body, soon) || strings.Contains(body, `name="var.`) ||
+		strings.Contains(body, `name="preview"`) || strings.Contains(body, "data-now") ||
+		!strings.Contains(body, `<select name="provider" aria-describedby="provider-hint"><option value="dnsupdate" selected>dnsupdate</option></select>`) {
+		t.Errorf("the card before the client is installed: want the part followed, with the note %q, the default provider alone and no field or preview: %s", soon, body)
+	}
+	send("values are sent before the providers are listed", http.StatusBadRequest, "The DNS providers are not listed yet. Enter the credentials once they are.",
 		url.Values{"var.DNSUPDATE_NAMESERVER": {server}})
 	stored("a refused form", "", nil)
-	if body := send("the provider is saved", http.StatusOK, "Successfully saved the settings.", url.Values{}); !strings.Contains(body, live) ||
-		!strings.Contains(body, soon) || strings.Contains(body, `name="var.`) {
-		t.Errorf("the answer to the saved provider: want the slot followed until the variables are listed, with the note %q and no field: %s", soon, body)
-	}
-	// The list of another provider gives no fields: its names are not read
-	// by the chosen one.
-	lists("cloudflare", []system.Variable{{Name: "CLOUDFLARE_DNS_API_TOKEN"}})
-	if body := page(); strings.Contains(body, `name="var.`) || !strings.Contains(body, slot) || !strings.Contains(body, soon) {
-		t.Errorf("the card while the root job has listed another provider's variables: want no field, no followed slot and the note %q: %s", soon, body)
-	}
+	preview("a provider is chosen before the providers are listed", http.StatusBadRequest, unlisted, url.Values{"provider": {"cloudflare"}})
 
-	lists("dnsupdate", update)
+	// A new installation a minute later: every provider is there to choose
+	// from, with the fields of the default one, and nothing was saved for it.
+	f.rootLists(cloudflareLists, updateLists, bareLists)
 	body := page()
-	for _, want := range []string{slot, "<legend>Credentials</legend>", "The credentials of <code>dnsupdate</code>.",
+	for _, want := range []string{part, `<select name="provider" data-now>` + options + `</select>`,
+		`<button name="preview" value="provider" formnovalidate>`, "<span>Show fields</span></button>",
 		`<label>DNSUPDATE_NAMESERVER <input type="password" name="var.DNSUPDATE_NAMESERVER" maxlength="4096" autocomplete="new-password" aria-describedby="var-DNSUPDATE_NAMESERVER-hint"></label>`,
 		`<p class="note" id="var-DNSUPDATE_NAMESERVER-hint">Network address in the form &#34;host&#34; or &#34;host:port&#34;</p>`,
-		"<details>", "<summary>Additional configuration</summary>", `<p class="note" id="var-DNSUPDATE_TSIG_SECRET-hint">Secret key payload.</p>`,
-		`<label>DNSUPDATE_TTL <input type="password" name="var.DNSUPDATE_TTL" maxlength="4096" autocomplete="new-password"></label>`} {
+		"<summary>Additional configuration</summary>", `<p class="note" id="var-DNSUPDATE_TSIG_SECRET-hint">Secret key payload.</p>`,
+		`<label>DNSUPDATE_TTL <input type="password" name="var.DNSUPDATE_TTL" maxlength="4096" autocomplete="new-password"></label>`,
+		`name="source" value="import" checked`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the card with the listed variables lacks %s", want)
+			t.Errorf("the card of a new installation lacks %s", want)
 		}
 	}
-	if strings.Contains(body, "A value is saved") || strings.Contains(body, `name="replace"`) || strings.Contains(body, "DNSUPDATE_TTL-hint") {
-		t.Errorf("the card before any value is saved marks one as saved, offers to replace them, or has a hint for a variable without a description: %s", body)
+	if strings.Contains(body, "A value is saved") || strings.Contains(body, `name="replace"`) || strings.Contains(body, "DNSUPDATE_TTL-hint") ||
+		strings.Contains(body, soon) || strings.Contains(body, "CLOUDFLARE_") || f.system.Request().Serial != 0 {
+		t.Errorf("the card of a new installation marks a value as saved, offers to replace them, has a hint for a variable without a description, "+
+			"still waits for the list, shows another provider's fields, or something was saved for it: %s", body)
 	}
 	// The client's two groups: what it calls additional follows the summary.
-	if at := strings.Index(body, "<summary>Additional"); strings.Index(body, `name="var.DNSUPDATE_NAMESERVER"`) > at || strings.Index(body, `name="var.DNSUPDATE_TSIG_SECRET"`) < at {
-		t.Error("the credentials are not above the additional configuration, or an optional variable is not in it")
+	// For RFC 2136 that is the key, without which nothing can be entered, so
+	// a provider with fewer than two credentials shows them all.
+	if at := strings.Index(body, "<summary>Additional"); strings.Index(body, `name="var.DNSUPDATE_NAMESERVER"`) > at || strings.Index(body, `name="var.DNSUPDATE_TSIG_SECRET"`) < at ||
+		!strings.Contains(body, "<details open>") {
+		t.Error("the credentials are not above the additional configuration, an optional variable is not in it, or it is folded for a provider with one credential")
+	}
+
+	// Choosing another provider shows its fields. The rest of the form
+	// comes back as it was typed, without what was typed for the provider
+	// shown before; a provider with two credentials folds the rest.
+	body = preview("another provider is chosen", http.StatusOK, fields+"Cloudflare without saving the settings.",
+		url.Values{"provider": {"cloudflare"}, "name": {"typed.example.com"}, "contact": {"it@example.com"}, "key": {"rsa"}, "method": {""}, "do": {"on"},
+			"var.DNSUPDATE_NAMESERVER": {other}, "var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}, "replace": {"on"}})
+	for _, want := range []string{part, `name="name" value="typed.example.com"`, `name="contact" value="it@example.com"`, `name="key" value="rsa" checked`, `name="method" value="" checked`,
+		`<option value="cloudflare" selected>Cloudflare (cloudflare)</option><option value="dnsupdate">DNS Update (RFC2136) (dnsupdate)</option>`,
+		`name="var.CLOUDFLARE_EMAIL"`, `name="var.CLOUDFLARE_DNS_API_TOKEN"`, "<details>", `name="var.CLOUDFLARE_TTL"`, "<dt>Method</dt><dd>Manual</dd>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the answer to a chosen provider lacks %s", want)
+		}
+	}
+	if strings.Contains(body, "DNSUPDATE_") || strings.Contains(body, "A value is saved") || strings.Contains(body, `name="replace"`) || strings.Contains(body, "<details open>") {
+		t.Errorf("the answer to a chosen provider has a field of the provider shown before, marks a value as saved, or unfolds the additional configuration: %s", body)
+	}
+	if body := preview("a provider without variables is chosen", http.StatusOK, fields+"bare without saving the settings.", url.Values{"provider": {"bare"}, "method": {system.MethodHTTP}}); strings.Contains(body, `name="var.`) ||
+		!strings.Contains(body, "The ACME client lists no variable of this provider that can be entered here.") || !strings.Contains(body, `<option value="bare" selected>bare</option>`) ||
+		!strings.Contains(body, `name="method" value="http" checked`) || strings.Contains(body, "<details") {
+		t.Errorf("the answer to a chosen provider without variables: want it chosen, with a note and no field: %s", body)
+	}
+	for what, code := range map[string]string{"a provider that the client does not list": "zonomi", "something that is no code": "Not A Code", "the provider that runs a program": "exec"} {
+		if body := preview(what+" is chosen", http.StatusBadRequest, unlisted, url.Values{"provider": {code}}); strings.Contains(body, `name="var.`) ||
+			!strings.Contains(body, `<option value="`+code+`" selected>`+code+`</option><option value="cloudflare">`) || !strings.Contains(body, "The ACME client does not list this provider.") {
+			t.Errorf("the answer when %s is chosen: want it shown as chosen, before the listed ones, with a note and no field: %s", what, body)
+		}
 	}
 
 	send("values are sent", http.StatusOK, "Successfully saved the settings.", url.Values{"var.DNSUPDATE_NAMESERVER": {server}, "var.DNSUPDATE_TSIG_SECRET": {secret}, "var.DNSUPDATE_TTL": {""}})
 	stored("the first values", "dnsupdate", map[string]string{"DNSUPDATE_NAMESERVER": server, "DNSUPDATE_TSIG_SECRET": secret})
-	lists("dnsupdate", update)
 	body = page()
 	for _, want := range []string{`<p class="note" id="var-DNSUPDATE_NAMESERVER-hint">A value is saved. Leave blank to keep it. Network address`,
 		`<p class="note" id="var-DNSUPDATE_TSIG_SECRET-hint">A value is saved. Leave blank to keep it. Secret key payload.</p>`, `<input type="checkbox" name="replace">`,
-		"<details open>"} {
+		"<details open>", `name="source" value="acme" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card with two saved values lacks %s", want)
 		}
 	}
 	if strings.Count(body, "A value is saved") != 2 {
 		t.Errorf("the card marks %d variables as saved, want the 2 that have a value", strings.Count(body, "A value is saved"))
+	}
+	// The values are those of the saved provider: another one's fields show
+	// none as saved.
+	if body := preview("another provider is chosen beside saved values", http.StatusOK, fields+"Cloudflare", url.Values{"provider": {"cloudflare"}, "name": {"kiosk.example.com"}}); strings.Contains(body, "A value is saved") ||
+		strings.Contains(body, `name="replace"`) {
+		t.Errorf("the answer to another chosen provider marks a value as saved or offers to replace the saved ones: %s", body)
 	}
 
 	// A blank field keeps its value, and a variable alone is added to them.
@@ -1887,18 +2022,20 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		"a value has a tab":                     {url.Values{"var.DNSUPDATE_TSIG_SECRET": {"/etc/shadow\t"}}, "DNSUPDATE_TSIG_SECRET must be a single line without tabs or other control characters."},
-		"a variable names a file":               {url.Values{"var.DNSUPDATE_TSIG_FILE": {"/etc/shadow"}}, "Unknown variable of the DNS provider dnsupdate."},
-		"a variable is another provider's":      {url.Values{"var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}}, "CLOUDFLARE_DNS_API_TOKEN is not a variable of the DNS provider dnsupdate."},
-		"a variable is the program's own":       {url.Values{"var.LEGO_PATH": {"/etc/shadow"}}, "Unknown variable of the DNS provider dnsupdate."},
-		"the hostname is refused":               {url.Values{"name": {"kiosk.local"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "The hostname ends in .local"},
-		"the agreement is not accepted":         {url.Values{"do": {"on"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "Accept the subscriber agreement first."},
-		"another provider is chosen":            {url.Values{"provider": {"cloudflare"}, "var.DNSUPDATE_NAMESERVER": {other}}, "Save the DNS provider first, then enter its credentials."},
-		"another provider's values are dropped": {url.Values{"provider": {"cloudflare"}, "replace": {"on"}}, "Save the DNS provider first, then enter its credentials."},
-		"an unknown provider is chosen":         {url.Values{"provider": {"exec"}, "var.DNSUPDATE_NAMESERVER": {other}}, "Unknown DNS provider."},
+		"a value has a tab":                                     {url.Values{"var.DNSUPDATE_TSIG_SECRET": {"/etc/shadow\t"}}, "DNSUPDATE_TSIG_SECRET must be a single line without tabs or other control characters."},
+		"a variable names a file":                               {url.Values{"var.DNSUPDATE_TSIG_FILE": {"/etc/shadow"}}, "Unknown variable of the DNS provider dnsupdate."},
+		"a variable is another provider's":                      {url.Values{"var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}}, "CLOUDFLARE_DNS_API_TOKEN is not a variable of the DNS provider dnsupdate."},
+		"a variable is the program's own":                       {url.Values{"var.LEGO_PATH": {"/etc/shadow"}}, "Unknown variable of the DNS provider dnsupdate."},
+		"the hostname is refused":                               {url.Values{"name": {"kiosk.local"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "The hostname ends in .local"},
+		"the agreement is not accepted":                         {url.Values{"do": {"on"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "Accept the subscriber agreement first."},
+		"another provider is chosen with the first one's value": {url.Values{"provider": {"cloudflare"}, "var.DNSUPDATE_NAMESERVER": {other}}, "DNSUPDATE_NAMESERVER is not a variable of the DNS provider cloudflare."},
+		"an unlisted provider is chosen with a value":           {url.Values{"provider": {"zonomi"}, "var.DNSUPDATE_NAMESERVER": {other}}, "The ACME client lists no DNS provider zonomi."},
+		"an unknown provider is chosen":                         {url.Values{"provider": {"exec"}, "var.DNSUPDATE_NAMESERVER": {other}}, "Unknown DNS provider."},
 	} {
 		tt.form.Set("contact", "it@example.com")
-		send(what, http.StatusBadRequest, tt.want, tt.form)
+		if body := send(what, http.StatusBadRequest, tt.want, tt.form); !strings.Contains(body, `name="source" value="acme" checked`) {
+			t.Errorf("the answer when %s does not open on the form it answers", what)
+		}
 		stored("the refused form in which "+what, "dnsupdate", both)
 	}
 	if f.system.Request().ACME.Contact != "" {
@@ -1907,8 +2044,11 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 
 	// Another method does not use the fields, which a browser hides: what
 	// they hold is not stored, and the saved values stay for the way back.
-	if body := send("the method is HTTP-01", http.StatusOK, "Successfully saved", url.Values{"method": {system.MethodHTTP}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}); strings.Contains(body, `name="var.`) {
-		t.Errorf("the card with HTTP-01 chosen has the fields of a DNS provider: %s", body)
+	// The fields stay in the page, where a change back to DNS-01 shows them
+	// without a request.
+	if body := send("the method is HTTP-01", http.StatusOK, "Successfully saved", url.Values{"method": {system.MethodHTTP}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}); !strings.Contains(body, `name="var.DNSUPDATE_NAMESERVER"`) ||
+		strings.Count(body, "A value is saved") != 3 {
+		t.Errorf("the card with HTTP-01 chosen lacks the fields of the DNS provider, or does not mark its 3 saved values: %s", body)
 	}
 	stored("a form with HTTP-01", "dnsupdate", both)
 
@@ -1918,19 +2058,33 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 	stored("a replacement by nothing", "", nil)
 	send("a value is sent again", http.StatusOK, "Successfully saved", url.Values{"var.DNSUPDATE_NAMESERVER": {server}})
 
-	// Another provider is saved first, then its values: they take the place
-	// of the first provider's, which no page marks as saved for the second.
-	if body := send("another provider is saved", http.StatusOK, "Successfully saved", url.Values{"provider": {"cloudflare"}}); !strings.Contains(body, live) || strings.Contains(body, `name="var.`) {
-		t.Errorf("the answer to another saved provider: want the slot followed and no field of the first provider: %s", body)
-	}
-	lists("cloudflare", []system.Variable{{Name: "CLOUDFLARE_DNS_API_TOKEN", About: "API token"}})
-	if body := page(); !strings.Contains(body, `name="var.CLOUDFLARE_DNS_API_TOKEN"`) || strings.Contains(body, "A value is saved") || strings.Contains(body, `name="replace"`) ||
-		strings.Contains(body, "DNSUPDATE") || !strings.Contains(body, "The credentials of <code>cloudflare</code>.") {
-		t.Errorf("the card of the second provider: want its field alone and no value marked as saved: %s", body)
+	// Another provider is saved without a value: the first one's stay, and
+	// no page marks them as saved for the second.
+	if body := send("another provider is saved", http.StatusOK, "Successfully saved", url.Values{"provider": {"cloudflare"}}); !strings.Contains(body, `name="var.CLOUDFLARE_DNS_API_TOKEN"`) ||
+		strings.Contains(body, "A value is saved") || strings.Contains(body, `name="replace"`) || strings.Contains(body, "DNSUPDATE") ||
+		!strings.Contains(body, `<option value="cloudflare" selected>Cloudflare (cloudflare)</option>`) {
+		t.Errorf("the card of the second provider: want its fields alone and no value marked as saved: %s", body)
 	}
 	stored("another provider was saved", "dnsupdate", map[string]string{"DNSUPDATE_NAMESERVER": server})
-	send("the second provider's value is sent", http.StatusOK, "Successfully saved", url.Values{"provider": {"cloudflare"}, "var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}})
+	// Its values take the place of the first provider's. A saved credential
+	// leaves the additional configuration folded, and a saved value in it
+	// unfolds it.
+	if body := send("the second provider's value is sent", http.StatusOK, "Successfully saved", url.Values{"provider": {"cloudflare"}, "var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}}); !strings.Contains(body, "<details>") || strings.Count(body, "A value is saved") != 1 || !strings.Contains(body, `name="replace"`) {
+		t.Errorf("the card with one saved credential of the second provider: want it marked, the offer to replace it, and the additional configuration folded: %s", body)
+	}
 	stored("the second provider's value", "cloudflare", map[string]string{"CLOUDFLARE_DNS_API_TOKEN": "token-of-the-other-provider"})
+	if body := send("an additional value is sent", http.StatusOK, "Successfully saved", url.Values{"provider": {"cloudflare"}, "var.CLOUDFLARE_TTL": {"120"}}); !strings.Contains(body, "<details open>") || strings.Count(body, "A value is saved") != 2 {
+		t.Errorf("the card with a saved additional value: want the additional configuration unfolded and 2 values marked: %s", body)
+	}
+
+	// A provider that was saved and that the client lists no longer, as
+	// after an upgrade of the client: it shows as the chosen one, without
+	// fields.
+	if body := send("a provider that the client does not list is saved", http.StatusOK, "Successfully saved", url.Values{"provider": {"zonomi"}}); strings.Contains(body, `name="var.`) ||
+		!strings.Contains(body, `<option value="zonomi" selected>zonomi</option><option value="cloudflare">`) || !strings.Contains(body, "The ACME client does not list this provider.") ||
+		!strings.Contains(body, `<select name="provider" data-now aria-describedby="provider-hint">`) {
+		t.Errorf("the card of a saved provider that the client does not list: want it chosen, with a note and no field: %s", body)
+	}
 
 	// Neither the request to the root job nor the log holds a value, and a
 	// refusal names the variable only.
@@ -1947,5 +2101,59 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 	stored("turning off", "", nil)
 	if _, err := os.Lstat(filepath.Join(f.dir, system.Folder, system.CredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("after turning off, the file of the credentials: %v, want that it does not exist", err)
+	}
+}
+
+// Turning on does everything that remains. It saves the form with its
+// credentials, and asks for a test unless one has passed with exactly these
+// choices and nothing was entered since: the root job orders once that test
+// has passed, so no second step is needed. The notice says which it is.
+func TestLetsEncryptTurnOnTestsWhatIsUntested(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	const tests, orders = "A test starts within one minute, and a certificate is ordered and installed once it has passed.",
+		"A certificate is ordered within one minute and installed when it passes its checks."
+	passed := system.ACME{Name: "kiosk.example.com"}.For(time.Time{}, 1)
+	failed, other, rsa := passed, passed, passed
+	failed.Problem, other.Name, rsa.Key = "The name server refused the update.", "other.example.com", system.KeyRSA
+	for what, tt := range map[string]struct {
+		tested *system.ACMERun
+		form   url.Values
+		test   bool
+	}{
+		"no test ran":                               {nil, nil, true},
+		"the last test failed":                      {&failed, nil, true},
+		"the last test was of another hostname":     {&other, nil, true},
+		"the last test was of another key":          {&rsa, nil, true},
+		"a credential is entered with it":           {&passed, url.Values{"var.DNSUPDATE_NAMESERVER": {"192.0.2.53"}}, true},
+		"the saved values are replaced with it":     {&passed, url.Values{"replace": {"on"}}, true},
+		"a test of these choices passed":            {&passed, nil, false},
+		"a test passed and a field is sent blank":   {&passed, url.Values{"var.DNSUPDATE_NAMESERVER": {""}}, false},
+		"a test passed and another method is saved": {&passed, url.Values{"method": {system.MethodHTTP}}, true},
+	} {
+		f := setup(t)
+		session := f.signIn()
+		f.rootLists(updateLists)
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: tt.tested}})
+		form := url.Values{"do": {"on"}, "name": {"Kiosk.Example.com"}, "terms": {terms}}
+		maps.Copy(form, tt.form)
+		w := f.request("POST", "/admin/certificate/acme", session, form)
+		request, want := f.system.Request(), orders
+		if tt.test {
+			want = tests
+		}
+		if a := request.ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully turned on certificates from Let&#39;s Encrypt. "+want) ||
+			!a.On || a.Terms != terms || a.Name != "kiosk.example.com" {
+			t.Errorf("turning on when %s: status %d and the request %+v; want 200, the notice %q and the choices saved as turned on: %s", what, w.Code, a, want, w.Body)
+		}
+		if asked := request.ACME.Test != 0 && request.ACME.Test == request.Serial; asked != tt.test {
+			t.Errorf("turning on when %s asked for a test: %t (test %d of request %d), want %t", what, asked, request.ACME.Test, request.Serial, tt.test)
+		}
+		if sent, kept := form.Get("var.DNSUPDATE_NAMESERVER"), f.system.Credentials().Values["DNSUPDATE_NAMESERVER"]; kept != sent {
+			t.Errorf("turning on when %s: the credential is stored: %t, want it stored as sent with the form", what, kept != "")
+		}
+		if !strings.Contains(f.logs.String(), `"changed":"lets encrypt on"`) {
+			t.Errorf("turning on when %s is not recorded as that change", what)
+		}
 	}
 }

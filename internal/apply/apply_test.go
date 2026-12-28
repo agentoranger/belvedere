@@ -55,6 +55,12 @@ type box struct {
 	weak   bool
 	// rooted makes a change of owner fail, as for a run cut off before it.
 	rooted bool
+	// offline makes the installation of a package fail, and silent names
+	// the DNS provider about which the ACME client does not answer. during
+	// is called with each program before it runs.
+	offline bool
+	silent  string
+	during  func(line string)
 	// serves is the configuration that the web server started with, and mode
 	// its FIPS mode. Both are empty while it could not start.
 	serves, mode string
@@ -80,6 +86,9 @@ func newBox(t *testing.T) *box {
 		Update:      "visitor-update",
 		Log:         logfile.Log(filepath.Join(folder, "log", "visitor", "visitor.log")),
 		Runs:        logfile.Log(filepath.Join(folder, "log", "visitor-update.log")),
+		ACME:        filepath.Join(folder, "etc", "acme"),
+		ACMEHome:    filepath.Join(folder, "acme"),
+		Lego:        filepath.Join(folder, "bin", "lego"),
 	}, info: "go\tgo1.27.4\n"}
 	for _, dir := range []string{b.paths.Data, b.paths.Answers, filepath.Dir(b.paths.Certificate), filepath.Dir(b.paths.Caddy), filepath.Dir(string(b.paths.Log))} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -101,6 +110,12 @@ func newBox(t *testing.T) *box {
 	b.write(b.paths.Caddy, "the web server\n")
 	b.write(b.paths.Process, "41\n")
 	b.process("42", "41", b.paths.Caddy)
+	// The ACME client, which every kiosk has from its first minute, and its
+	// user's home. acmeBox takes both away again.
+	b.write(b.paths.Lego, "the ACME client\n")
+	if err := os.Mkdir(b.paths.ACMEHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return b
 }
 
@@ -148,6 +163,9 @@ func (b *box) tools() toolset {
 				line = question
 			}
 			b.ran = append(b.ran, line)
+			if b.during != nil {
+				b.during(line)
+			}
 			switch {
 			case line == "caddy version" || line == "caddy build-info":
 				if line == "caddy version" {
@@ -178,8 +196,14 @@ func (b *box) tools() toolset {
 			case name == "chown" && b.rooted:
 				return "", errors.New("exit status 1")
 			case name == "apk" && args[0] == "add":
+				if b.offline {
+					return "ERROR: unable to select packages:\n  lego (no such package)\n", errors.New("exit status 1")
+				}
 				b.write(b.paths.Lego, "the ACME client\n")
 			case name == b.paths.Lego && args[0] == "dnshelp":
+				if b.silent != "" && args[len(args)-1] == b.silent {
+					return "", errors.New("signal: killed")
+				}
 				return legoHelp(args[1:]), nil
 			case name == b.paths.Lego:
 				return "lego version v5.5.2 linux/amd64\n", nil
@@ -207,8 +231,9 @@ func (b *box) tools() toolset {
 }
 
 // run performs one run of the root job. It returns the programs that ran,
-// without the query for Caddy's version, which a run makes only for a
-// program it has not asked yet.
+// without the queries for Caddy's version and to the ACME client, which a
+// run makes only of a program it has not asked yet; asked returns those to
+// the client.
 func (b *box) run(now time.Time) string {
 	b.t.Helper()
 	b.ran = nil
@@ -217,11 +242,33 @@ func (b *box) run(now time.Time) string {
 	}
 	var ran []string
 	for _, line := range b.ran {
-		if !inventoried(line) {
+		if !inventoried(line) && !strings.HasPrefix(line, b.paths.Lego+" ") {
 			ran = append(ran, line)
 		}
 	}
 	return strings.Join(ran, "\n")
+}
+
+// client returns what the last run asked the ACME client, each question
+// without the program's folder and on a line of its own.
+func (b *box) client() string {
+	var asked strings.Builder
+	for _, line := range b.ran {
+		if question, found := strings.CutPrefix(line, b.paths.Lego+" "); found {
+			asked.WriteString("lego " + question + "\n")
+		}
+	}
+	return asked.String()
+}
+
+// kept returns what the root job keeps about the ACME client.
+func (b *box) kept() acmeKept {
+	b.t.Helper()
+	st, first := remembered(b.paths)
+	if first {
+		b.t.Fatal("the root job's state cannot be read")
+	}
+	return st.ACME
 }
 
 // announce stores the request again under the next serial, as Desk.Offer
@@ -1497,8 +1544,8 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	b.restless = true
 	b.run(noon)
 	b.ran = nil
-	// Without it, the watch's first run writes the status, which is the last
-	// thing a run does.
+	// Without it, the watch's first run writes the status, which a run does
+	// once it has done all that a request asks for.
 	if err := os.Remove(filepath.Join(b.paths.Answers, system.StatusFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -1894,11 +1941,12 @@ func inventoried(line string) bool {
 }
 
 // shown leaves out of a list of programs what the inventory runs besides
-// asking for the version, by which some tests count the runs.
+// asking for the version, by which some tests count the runs, and what a
+// kiosk's first run asks the ACME client.
 func shown(ran []string) []string {
 	var list []string
 	for _, line := range ran {
-		if line == "caddy version" || !inventoried(line) {
+		if line == "caddy version" || !inventoried(line) && !strings.Contains(line, "/bin/lego ") {
 			list = append(list, line)
 		}
 	}

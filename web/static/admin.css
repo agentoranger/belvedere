@@ -496,6 +496,20 @@ details.card {
   margin-block-end: var(--gap-fields);
 }
 
+/* The Let's Encrypt form is one column, as wide as a line of help text. A
+   provider's additional fields are as wide as its credentials above them. */
+.acme > form.stack {
+  max-inline-size: 46rem;
+}
+
+.provider > details > .stack {
+  max-inline-size: none;
+
+  & > label {
+    max-inline-size: 22rem;
+  }
+}
+
 .columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
@@ -644,10 +658,20 @@ body > .ok {
   display: contents;
 }
 
-/* A data-now form needs its submit button only without the script. A type
-   button (a list opener) stays. In a table row the submit button may be in
-   another cell, naming its form. */
-.scripted :is([data-now] > button:not([type="button"]), tr:has(form[data-now]) button[form]) {
+/* A data-now form needs its submit button only without the script, and a
+   data-now field the button beside it. A type button (a list opener) stays.
+   In a table row the submit button may be in another cell, naming its form. */
+.scripted :is(
+  [data-now] > button:not([type="button"]),
+  tr:has(form[data-now]) button[form],
+  label:has(> [data-now]) + button
+) {
+  display: none;
+}
+
+/* Enter in a field presses its form's first button. Where that would be a
+   button of a part, a hidden one before it stands for the form's own. */
+button[hidden] {
   display: none;
 }
 

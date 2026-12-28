@@ -98,6 +98,37 @@ Additional Configuration:
 
 More information: https://go-acme.github.io/lego/dns/gcloud
 `,
+	"acmedns": `Configuration for Joohoi's ACME-DNS.
+Code:   'acmedns'
+Since:  'v1.1.0'
+
+Credentials:
+  - "ACME_DNS_API_BASE":          The ACME-DNS API address
+  - "ACME_DNS_STORAGE_BASE_URL":  The ACME-DNS JSON account data server.
+  - "ACME_DNS_STORAGE_PATH":      The ACME-DNS JSON account data file. A per-domain account will be registered/persisted to this file and used for TXT updates.
+
+Additional Configuration:
+  - "ACME_DNS_ALLOWLIST":  Source networks using CIDR notation (multiple values should be separated with a comma).
+
+More information: https://go-acme.github.io/lego/dns/acmedns
+`,
+	"httpreq": `Configuration for HTTP request.
+Code:   'httpreq'
+Since:  'v2.0.0'
+
+Credentials:
+  - "HTTPREQ_ENDPOINT":  The URL of the server
+  - "HTTPREQ_MODE":      'RAW', none
+
+Additional Configuration:
+  - "HTTPREQ_HTTP_TIMEOUT":         API request timeout in seconds (Default: 30)
+  - "HTTPREQ_PASSWORD":             Basic authentication password
+  - "HTTPREQ_POLLING_INTERVAL":     Time between DNS propagation check in seconds (Default: 2)
+  - "HTTPREQ_PROPAGATION_TIMEOUT":  Maximum waiting time for DNS propagation in seconds (Default: 60)
+  - "HTTPREQ_USERNAME":             Basic authentication username
+
+More information: https://go-acme.github.io/lego/dns/httpreq
+`,
 	"exec": `Configuration for External program.
 Code:   'exec'
 Since:  'v0.5.0'
