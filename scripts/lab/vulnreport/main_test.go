@@ -756,3 +756,18 @@ func TestRepositoryCanBeRead(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// An age reads as a person writes it: one day, not "1 days".
+func TestAgeOfOneDayIsSingular(t *testing.T) {
+	t.Parallel()
+	scanned := time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)
+	for days, want := range map[int]string{
+		0: "January 15, 2027 (0 days before the scan)",
+		1: "January 14, 2027 (1 day before the scan)",
+		3: "January 12, 2027 (3 days before the scan)",
+	} {
+		if got := dated(scanned.AddDate(0, 0, -days), scanned); got != want {
+			t.Errorf("the age of what is %d days old: %q, want %q", days, got, want)
+		}
+	}
+}

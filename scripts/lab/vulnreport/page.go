@@ -172,7 +172,11 @@ func (s scan) age(at time.Time) string {
 func dated(of, scanned time.Time) string {
 	const day = 24 * time.Hour
 	days := int(scanned.UTC().Truncate(day).Sub(of.UTC().Truncate(day)) / day)
-	return fmt.Sprintf("%s (%d days before the scan)", of.UTC().Format("January 2, 2006"), days)
+	unit := "days"
+	if days == 1 {
+		unit = "day"
+	}
+	return fmt.Sprintf("%s (%d %s before the scan)", of.UTC().Format("January 2, 2006"), days, unit)
 }
 
 func head(b *strings.Builder, names ...string) {
