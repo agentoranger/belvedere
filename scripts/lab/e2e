@@ -1450,6 +1450,7 @@ while [ -z "$failed" ]; do
         heard="$heard $name"
         gone=$(($(date +%s) - began))
         say "the $name story finished ($((gone / 60)):$(printf '%02d' "$((gone % 60))"))"
+        echo "$name $gone" >>"$run/stories.txt"
         ;;
       esac
     fi
@@ -1472,7 +1473,9 @@ say "service: $(measured service_rss) kB resident memory at rest, $(measured col
 say "container: $(measured disk_used) of disk used"
 
 mkdir "$run/records"
-cp "$run"/*.log "$run/kiosk.txt" "$run/records/"
+# stories.txt has the second at which each story ended: the longest one is
+# the run's length.
+cp "$run"/*.log "$run/kiosk.txt" "$run/stories.txt" "$run/records/"
 printf '%s\n' "$previous" >"$run/records/previous.txt"
 # For scripts/lab/advisories, until the next run.
 cp "$run/kiosk.txt" "$LAB_STATE/kiosk.txt"
