@@ -693,14 +693,19 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 }
 
 // Two reports of one record are compared line by line, so the visits that
-// lost their details are listed in the order of their ids at every run.
+// lost their details are listed in the order of their ids at every run. A
+// map of eight or fewer is read in one of only eight orders, so that a
+// missing sort would pass one run in eight. Of forty, the report names the
+// first twenty.
 func TestVerifyListsMissingDetailsInOrder(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	var want []string
-	for n := 1; n <= 8; n++ {
+	for n := 1; n <= 2*maxProblems; n++ {
 		f.checkIn(t, n, "Jane Doe", t0)
-		want = append(want, "Visit "+storetest.VisitID(n)+": guest details missing without a purge event")
+		if n <= maxProblems {
+			want = append(want, "Visit "+storetest.VisitID(n)+": guest details missing without a purge event")
+		}
 	}
 	edit(t, "file:"+f.path, "DELETE FROM visitor_detail")
 	if report := f.verify(t, nil); !slices.Equal(report.Problems, want) {
