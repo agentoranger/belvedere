@@ -1801,7 +1801,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		Certificate: certs.Describe(served.Leaf, nil).Fingerprint, Uninstalled: "The issued certificate is not for kiosk.example.com alone."}
 	f.rootStatus(system.Status{ACME: installed})
 	body = page()
-	for _, want := range []string{"<dt>Installed</dt>", "<dt>Next attempt</dt>", `<li class="pass">`, "<span>Hostname: passed</span>", "<span>Test order: passed, ", "<span>Order: passed, ", "<span>Install: in force since ",
+	for _, want := range []string{"<dt>Installed</dt>", "<dt>Next attempt</dt>", `<li class="pass">`, "<span>Hostname: passed</span>", "<span>Test: passed, ", "<span>Order: passed, ", "<span>Install: in force since ",
 		"is not for kiosk.example.com alone", `value="renew"`, `name="terms" value="` + terms + `" checked>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card of an installed certificate lacks %q", want)
@@ -1832,8 +1832,8 @@ func TestLetsEncryptCard(t *testing.T) {
 	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: true, Started: began, Tested: &passed}})
 	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>Running</dd>") {
 		t.Errorf("while the ACME client runs, the page is not refreshed, or does not say so: %s", body)
-	} else if !strings.Contains(body, `id="progress" data-live="2">`) || !strings.Contains(body, "<span>Test order: passed, ") || !strings.Contains(body, "<span>Order: running for 1:23</span>") ||
-		strings.Contains(body, "<span>Test: ") || strings.Contains(body, `id="agreement" data-live`) {
+	} else if !strings.Contains(body, `id="progress" data-live="2">`) || !strings.Contains(body, "<span>Test: passed, ") || !strings.Contains(body, "<span>Order: running for 1:23</span>") ||
+		strings.Contains(body, "<span>Test: running") || strings.Contains(body, `id="agreement" data-live`) {
 		// An order follows the test that passed, whose steps stay. The
 		// agreement that is shown stays too: a tick on it would otherwise
 		// accept another one.
@@ -1857,7 +1857,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	earlier.Serial = request.ACME.Test - 1
 	for running, want := range map[bool]string{true: "<span>Test: running for 1:23</span>", false: starting} {
 		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: running, Started: began, Tested: &earlier}})
-		if body := page(); !strings.Contains(body, want) || strings.Contains(body, "<span>Test order: passed") || !strings.Contains(body, `id="progress" data-live="2">`) ||
+		if body := page(); !strings.Contains(body, want) || strings.Contains(body, "<span>Test: passed") || !strings.Contains(body, `id="progress" data-live="2">`) ||
 			!strings.Contains(body, "<span>Order: after a test that passes</span>") || !strings.Contains(body, "<span>Install: when an order brings a certificate</span>") {
 			t.Errorf("while the test that was asked for has not reported (running: %t), the progress lacks %s or the order that waits for it, shows the test before it, or is not followed: %s", running, want, body)
 		}

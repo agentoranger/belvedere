@@ -168,8 +168,9 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 		for i, step := range c.Tested.Steps {
 			switch {
 			case step.Problem == "" && i == len(c.Tested.Steps)-1:
-				// A test that passed carries its time, as the order does.
-				add("pass", step.Name+": passed, "+c.Tested.When)
+				// The last step of a test that passed is the test's own
+				// line, with its time as on the order's.
+				add("pass", "Test: passed, "+c.Tested.When)
 			case step.Problem == "":
 				add("pass", step.Name+": passed")
 			case step.Problem == system.Unaccepted(s.Terms):
