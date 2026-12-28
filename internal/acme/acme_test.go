@@ -43,7 +43,7 @@ const terms = "https://ca.example.net/terms.pdf"
 // credentials file is in a folder of the test's.
 func job(t *testing.T, mode string) Job {
 	credentials := filepath.Join(t.TempDir(), "dnsupdate.env")
-	write(t, credentials, "# The validation zone's server.\nDNSUPDATE_NAMESERVER=192.0.2.53\nexport DNSUPDATE_TSIG_FILE=\"/etc/visitor/acme/tsig.key\"\n")
+	write(t, credentials, "# The validation zone's server.\nDNSUPDATE_NAMESERVER=192.0.2.53\nexport DNSUPDATE_TSIG_KEY=\"kiosk-acme\"\n")
 	return Job{Mode: mode, Serial: 7, Name: "kiosk.example.net", Terms: terms, Directory: "https://ca.example.net/dir",
 		Credentials: credentials, Resolvers: []string{"192.0.2.53:53"}}
 }
@@ -115,7 +115,7 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	if r.Problem != "" || r.Terms != terms || r.Mode != ModeTest || r.Name != "kiosk.example.net" || r.Serial != 7 || !r.At.Equal(now) {
 		t.Errorf("result %+v", r)
 	}
-	if want := []string{"DNSUPDATE_NAMESERVER=192.0.2.53", "DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key"}; !slices.Equal(got.env, want) {
+	if want := []string{"DNSUPDATE_NAMESERVER=192.0.2.53", "DNSUPDATE_TSIG_KEY=kiosk-acme"}; !slices.Equal(got.env, want) {
 		t.Errorf("lego's variables %q, want %q", got.env, want)
 	}
 	if args := strings.Join(got.args, " "); !strings.Contains(args, "--dns dnsupdate --dns.resolvers 192.0.2.53:53 --renew-force") {
@@ -210,6 +210,63 @@ func TestVariablesAreReadAsAShellWould(t *testing.T) {
 	}
 }
 
+// What an Administrator entered reaches lego as it was entered: the root job
+// writes the file with system.Credentials.File, and every value that the
+// page accepts comes out of it whole, also one in quotes of its own, and
+// also in the largest file that is accepted.
+func TestEnteredCredentialsReachLegoAsEntered(t *testing.T) {
+	t.Parallel()
+	values := map[string]string{
+		"A_PLAIN": "t0ken", "B_DOUBLE": `"quoted"`, "C_SINGLE": `'quoted'`, "D_ONE_QUOTE": `"`, "E_INSIDE": `a"b'c`, "F_MIXED": `"a'`,
+		"G_SIGNS": `p@ss=word #no comment $HOME \n \\`, "H_SPACE": "two words", "I_EXPORT": "export X=1", "J_TEXT": "clé", "K_EQUALS": "=",
+	}
+	var declared []system.Variable
+	var want []string
+	for name, value := range values {
+		declared, want = append(declared, system.Variable{Name: name}), append(want, name+"="+value)
+	}
+	slices.Sort(want)
+	entered := system.Credentials{Provider: "cloudflare", Values: values}
+	if err := entered.Check(declared); err != nil {
+		t.Fatalf("the page refuses a value of this test: %v", err)
+	}
+	j := Job{Provider: "cloudflare", Credentials: filepath.Join(t.TempDir(), "cloudflare.env")}
+	write(t, j.Credentials, string(entered.File()))
+	if env, problem := j.environment(); problem != "" || !slices.Equal(env, want) {
+		t.Errorf("lego's variables %q with the problem %q, want %q", env, problem, want)
+	}
+
+	longest := strings.Repeat("x", system.MaxValue)
+	full := system.Credentials{Provider: "cloudflare", Values: map[string]string{"A": longest, "B": longest, "C": longest, "D": ""}}
+	full.Values["D"] = strings.Repeat("x", system.MaxCredentials-len(full.File()))
+	if err := full.Check([]system.Variable{{Name: "A"}, {Name: "B"}, {Name: "C"}, {Name: "D"}}); err != nil || len(full.File()) != system.MaxCredentials {
+		t.Fatalf("the largest credentials have %d bytes and the page says %v, want %d bytes accepted", len(full.File()), err, system.MaxCredentials)
+	}
+	write(t, j.Credentials, string(full.File()))
+	if env, problem := j.environment(); problem != "" || len(env) != 4 || env[0] != "A="+full.Values["A"] {
+		t.Errorf("the largest credentials that the page accepts: %d variables with the problem %q, want 4 and none", len(env), problem)
+	}
+}
+
+// A variable that the run refuses in a provider's file is none that the page
+// offers a field for, or an Administrator could enter what stops every order.
+func TestVariablesTheRunRefusesAreNotOffered(t *testing.T) {
+	t.Parallel()
+	j := Job{Provider: "cloudflare", Credentials: filepath.Join(t.TempDir(), "cloudflare.env")}
+	for name, taken := range map[string]bool{"CF_DNS_API_TOKEN": true, "PATHS": true, "HOMEPAGE": true, "LD": true, "LEGO": true,
+		"PATH": false, "HOME": false, "LD_PRELOAD": false, "LD_LIBRARY_PATH": false, "LEGO_SERVER": false, "LEGO_EAB": false, "token": false, "A-B": false,
+		strings.Repeat("A", 64): true, strings.Repeat("A", 65): false} {
+		write(t, j.Credentials, string(system.Credentials{Values: map[string]string{name: "x"}}.File()))
+		_, problem := j.environment()
+		if (problem == "") != taken {
+			t.Errorf("the run takes the variable %s: %v, with the problem %q; want %v", name, problem == "", problem, taken)
+		}
+		if system.Settable(name) != taken {
+			t.Errorf("the page offers the variable %s: %v, while the run takes it: %v", name, system.Settable(name), taken)
+		}
+	}
+}
+
 // Only an RFC 2136 update has a check in the DNS: HTTP-01, another DNS
 // provider and DNS-PERSIST-01 check the hostname, root's files and the CA.
 // An account binding becomes lego's own variables.
@@ -282,10 +339,10 @@ func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 			write(nil, j.Binding, "KID=a\nHMAC=b\nKID=c\n")
 		}},
 		{"no name server", "Credentials", "The file dnsupdate.env does not set DNSUPDATE_NAMESERVER.", func(j *Job, _ *tools, _ *fakeDNS) {
-			write(nil, j.Credentials, "DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key\n")
+			write(nil, j.Credentials, "DNSUPDATE_TSIG_KEY=kiosk-acme\n")
 		}},
 		{"a name server without a value", "Credentials", "The file dnsupdate.env does not set DNSUPDATE_NAMESERVER.", func(j *Job, _ *tools, _ *fakeDNS) {
-			write(nil, j.Credentials, "DNSUPDATE_NAMESERVER=\nDNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key\n")
+			write(nil, j.Credentials, "DNSUPDATE_NAMESERVER=\nDNSUPDATE_TSIG_KEY=kiosk-acme\n")
 		}},
 		{"unreadable TXT", "Challenge name", "The TXT records of _acme-challenge.kiosk.example.net could not be read: timeout",
 			func(_ *Job, _ *tools, d *fakeDNS) { d.err = errors.New("timeout") }},

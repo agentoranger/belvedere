@@ -156,9 +156,11 @@ func (d *Desk) Confirm(serial int64) error {
 
 // SaveACME saves the choices for certificates from Let's Encrypt. The
 // requests to test and to renew stay as they were, except when the choices
-// are cleared, which turns the feature off and forgets them too.
+// are cleared, which turns the feature off and forgets them too, with the
+// DNS provider's credentials: nothing on the page would remove a secret
+// that nothing reads.
 func (d *Desk) SaveACME(a ACME) error {
-	return d.change(func(r *Request) error {
+	err := d.change(func(r *Request) error {
 		a.Test, a.Renew = 0, 0
 		if a.Name != "" {
 			a.Test, a.Renew = r.ACME.Test, r.ACME.Renew
@@ -166,6 +168,60 @@ func (d *Desk) SaveACME(a ACME) error {
 		r.ACME = a
 		return nil
 	})
+	if saved, _ := a.Clean(); err != nil || saved.Name != "" {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.dropCredentials()
+}
+
+// Credentials returns the DNS provider's credentials that are stored, or the
+// zero value for none.
+func (d *Desk) Credentials() Credentials {
+	var stored Credentials
+	if _, err := atomicfile.ReadJSON(d.root, filepath.Join(Folder, CredentialsFile), &stored); err != nil {
+		return Credentials{}
+	}
+	return stored
+}
+
+// SaveCredentials stores values for variables of a DNS provider, of those
+// that the ACME client declared for it. An empty value keeps the one that is
+// stored. With replace, or over the values of another provider, only the
+// values given are stored. A stored value of a variable that is declared no
+// longer is dropped, because the root job refuses a file that has one. The
+// file is removed with its last value.
+func (d *Desk) SaveCredentials(provider string, declared []Variable, values map[string]string, replace bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	kept := Credentials{Provider: provider, Values: map[string]string{}}
+	if stored := d.Credentials(); stored.Provider == provider && !replace {
+		for _, variable := range declared {
+			if value, ok := stored.Values[variable.Name]; ok {
+				kept.Values[variable.Name] = value
+			}
+		}
+	}
+	for name, value := range values {
+		if value != "" {
+			kept.Values[name] = value
+		}
+	}
+	if err := kept.Check(declared); err != nil {
+		return err
+	}
+	if len(kept.Values) == 0 {
+		return d.dropCredentials()
+	}
+	return atomicfile.WriteJSON(d.root, filepath.Join(Folder, CredentialsFile), kept)
+}
+
+func (d *Desk) dropCredentials() error {
+	if err := d.root.Remove(filepath.Join(Folder, CredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // TestACME asks the root job to test the configuration for Let's Encrypt

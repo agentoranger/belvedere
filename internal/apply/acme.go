@@ -2,6 +2,7 @@ package apply
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/rsa"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -38,7 +40,8 @@ const (
 	// acmeConf is root's optional file of settings in Paths.ACME, for a CA
 	// other than Let's Encrypt and for the resolvers; bindingFile holds an
 	// external account binding. A DNS provider's credentials are in a file
-	// named after its code, with providerFile's ending.
+	// named after its code, with providerFile's ending, which this job
+	// writes from what an Administrator entered.
 	acmeConf     = "acme.conf"
 	bindingFile  = "eab.key"
 	providerFile = ".env"
@@ -63,11 +66,10 @@ type acmeKept struct {
 	Test  int64 `json:"test_serial,omitempty"`
 	Renew int64 `json:"renew_serial,omitempty"`
 	// Package marks a client this job installed, and Program the size and
-	// time of the program whose version Client holds. Listed is the provider
-	// whose variables Variables holds, for that program.
+	// time of the program whose version Client holds, and whose list of the
+	// provider Listed Variables holds.
 	Package bool   `json:"package,omitempty"`
 	Program string `json:"program,omitempty"`
-	Listed  string `json:"listed,omitempty"`
 	// Waiting is the mode of a run that was started and has not reported,
 	// and Started when; Collected is the time of the last result taken.
 	Waiting   string    `json:"waiting,omitempty"`
@@ -159,15 +161,16 @@ func readACMEConfig(p Paths) (acmeConfig, string) {
 }
 
 // secret reports whether a file in Paths.ACME holds a credential: a DNS
-// provider's variables, a key such as a TSIG key, or the account binding.
+// provider's variables, or a key such as the account binding.
 func secret(name string) bool {
 	return strings.HasSuffix(name, providerFile) || strings.HasSuffix(name, ".key")
 }
 
 // secure makes every credential file in Paths.ACME readable by the ACME user
-// and nobody else (root:ACMEUser, 0640). The operator leaves each readable
-// by root only; one that every user can read is refused, as its secret may
-// already be known. A minute in which all is in place changes nothing.
+// and nobody else (root:ACMEUser, 0640). This job and the operator leave
+// each readable by root only; one that every user can read is refused, as
+// its secret may already be known. A minute in which all is in place changes
+// nothing.
 func secure(ctx context.Context, p Paths, tools toolset) string {
 	entries, err := os.ReadDir(p.ACME)
 	if err != nil {
@@ -201,11 +204,94 @@ func secure(ctx context.Context, p Paths, tools toolset) string {
 	return ""
 }
 
+// list asks the client which variables the DNS provider with this code
+// reads, once for each provider and program: the page has a field for each,
+// and provision takes no other name. It returns why they are not known. A
+// client that could not be asked is asked again by the next run, since
+// without its list no credentials can be entered.
+func (k *acmeKept) list(ctx context.Context, p Paths, tools toolset, code string) string {
+	if code == "" || k.Listed == code {
+		return ""
+	}
+	if len(k.Providers) > 0 && !slices.Contains(k.Providers, code) {
+		return k.Client + " has no DNS provider named " + code + "."
+	}
+	out, err := tools.Run(ctx, p.Lego, "dnshelp", "--code", code)
+	if err != nil {
+		k.Variables, k.Listed = nil, ""
+		return "Failed to list the variables of the DNS provider " + code + ": " + reason(errors.New(cmp.Or(lastLine(out), err.Error())))
+	}
+	k.Variables, k.Listed = variables(out), code
+	return ""
+}
+
+// provision hands the credentials that an Administrator entered for the DNS
+// provider with this code to the ACME client, as the provider's file in
+// Paths.ACME, and removes every other provider's, so that a secret stays
+// there only while orders use it. Without a code nothing is handed on. The
+// file is written only when it changes: secure runs a program for a new one.
+// It returns why the credentials cannot be used.
+func (k *acmeKept) provision(data *os.Root, p Paths, code string) string {
+	var body []byte
+	problem := ""
+	if code != "" {
+		body, problem = k.entered(data, code)
+	}
+	entries, _ := os.ReadDir(p.ACME)
+	for _, entry := range entries {
+		// A put that was cut off leaves its copy, which holds the values too.
+		name := strings.TrimSuffix(entry.Name(), ".new")
+		if !strings.HasSuffix(name, providerFile) || body != nil && entry.Name() == code+providerFile {
+			continue
+		}
+		if err := os.Remove(filepath.Join(p.ACME, entry.Name())); err != nil && problem == "" {
+			problem = "Failed to remove the credential file " + entry.Name() + ": " + reason(err)
+		}
+	}
+	if body == nil {
+		return problem
+	}
+	if err := keep(filepath.Join(p.ACME, code+providerFile), body, 0o600); err != nil {
+		return "Failed to write the credential file " + code + providerFile + ": " + reason(err)
+	}
+	return problem
+}
+
+// entered returns the content of the provider's file for the credentials
+// that the service keeps, or nothing if it keeps none for this provider, and
+// why what it keeps cannot be used. The service wrote the file, so it is
+// read like a request and checked again here, against the variables that
+// the client itself listed for the provider: a name of the service's choice
+// would otherwise reach the environment of the ACME client.
+func (k *acmeKept) entered(data *os.Root, code string) ([]byte, string) {
+	text, err := handed(data, filepath.Join(system.Folder, system.CredentialsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ""
+	}
+	var kept system.Credentials
+	// The error of a file that does not parse can quote it, and so a value.
+	if err == nil && json.Unmarshal(text, &kept) != nil {
+		err = errors.New("the file is not valid")
+	}
+	if err == nil && kept.Provider != code {
+		return nil, ""
+	}
+	if err == nil {
+		err = kept.Check(k.Variables)
+	}
+	if err != nil {
+		return nil, "Failed to use the saved credentials: " + reason(err)
+	}
+	if len(kept.Values) == 0 {
+		return nil, ""
+	}
+	return kept.File(), ""
+}
+
 // ready returns why the method chosen cannot be used yet, or nothing: a DNS
-// provider the client does not know, or whose credentials root has not
-// written, or HTTP-01 with port 80 closed. DNS-PERSIST-01 needs nothing of
-// root's.
-func (k *acmeKept) ready(ctx context.Context, p Paths, tools toolset, request system.Request) string {
+// provider whose credentials nobody has entered, or HTTP-01 with port 80
+// closed. DNS-PERSIST-01 needs nothing here.
+func (k *acmeKept) ready(p Paths, request system.Request) string {
 	a := request.ACME
 	if a.Method == system.MethodHTTP && request.Web.HTTP == system.HTTPOff {
 		return "Port 80 is closed on the Web Server page. HTTP-01 validation needs it open."
@@ -214,26 +300,13 @@ func (k *acmeKept) ready(ctx context.Context, p Paths, tools toolset, request sy
 	if code == "" {
 		return ""
 	}
-	if len(k.Providers) > 0 && !slices.Contains(k.Providers, code) {
-		return k.Client + " has no DNS provider named " + code + "."
-	}
-	if k.Listed != code {
-		out, err := tools.Run(ctx, p.Lego, "dnshelp", "--code", code)
-		k.Variables, k.Listed = nil, code
-		if err == nil {
-			k.Variables = credentials(out)
-		}
-	}
-	file := filepath.Join(p.ACME, code+providerFile)
-	if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(filepath.Join(p.ACME, code+providerFile)); err == nil && info.Mode().IsRegular() {
 		return ""
 	}
-	needs := ""
-	if len(k.Variables) > 0 {
-		needs = ": " + strings.Join(k.Variables, ", ")
+	if len(k.Variables) == 0 {
+		return k.Client + " lists no variables for the DNS provider " + code + ", so its credentials cannot be entered."
 	}
-	return "Not configured. As root, write " + file + " with the credentials of lego's " + code + " provider" + needs +
-		", as the operator's guide describes under \"Certificates from Let's Encrypt\"."
+	return "Not configured. Enter the credentials of the DNS provider " + code + " on the TLS Certificate page, then select Save and test."
 }
 
 // providers returns the DNS provider codes that `lego dnshelp` lists, on
@@ -259,34 +332,45 @@ func providers(out string) []string {
 	return codes
 }
 
-// credentialLine matches a line of the Credentials section of `lego dnshelp
-// --code`: - "NAME":<tab>description.
-var credentialLine = regexp.MustCompile(`^\s*-\s*"([A-Z][A-Z0-9_]*)":`)
+// variableLine matches a line of a section of `lego dnshelp --code`, a name
+// in quotes and its description: - "NAME":  description. A section also
+// lists what is no variable, in the same form.
+var variableLine = regexp.MustCompile(`^\s*-\s*"([^"]*)":\s*(.*?)\s*$`)
 
-// credentials returns the names of the variables a provider's help lists
-// under Credentials, in its order.
-func credentials(out string) []string {
-	var names []string
-	in := false
+// aboutLength is the length, in characters, to which the client's
+// description of a variable is cut: the status carries every one of them to
+// the service.
+const aboutLength = 200
+
+// variables returns the variables a provider's help lists that an
+// Administrator can set, in its order: those under Credentials, then those
+// under Additional Configuration, which are optional.
+func variables(out string) []system.Variable {
+	var listed []system.Variable
+	in, optional := false, false
 	for line := range strings.Lines(out) {
-		switch m := credentialLine.FindStringSubmatch(line); {
-		case strings.TrimSpace(line) == "Credentials:":
-			in = true
-		case in && m != nil:
-			names = append(names, m[1])
-		case in && len(names) == 0 && strings.TrimSpace(line) == "":
-		case in:
-			return names
+		text := strings.TrimSpace(line)
+		m := variableLine.FindStringSubmatch(text)
+		switch {
+		case text == "Credentials:" || text == "Additional Configuration:":
+			in, optional = true, text != "Credentials:"
+		case !in || text == "":
+		case m == nil:
+			in = false
+		case system.Settable(m[1]) && !slices.ContainsFunc(listed, func(v system.Variable) bool { return v.Name == m[1] }):
+			about := []rune(m[2])
+			listed = append(listed, system.Variable{Name: m[1], About: string(about[:min(len(about), aboutLength)]), Optional: optional})
 		}
 	}
-	return names
+	return listed
 }
 
-// acme is the step of certificates from Let's Encrypt. It collects what a
-// finished run found, installs a certificate that an order left and that is
-// not installed yet, and starts a test or an order when one is due. It never
-// waits for the CA or the DNS: the run does, detached, as its own user.
-func (st *state) acme(ctx context.Context, p Paths, tools toolset, request system.Request, unread bool, now time.Time) {
+// acme is the step of certificates from Let's Encrypt. It hands the DNS
+// provider's credentials to the client, collects what a finished run found,
+// installs a certificate that an order left and that is not installed yet,
+// and starts a test or an order when one is due. It never waits for the CA
+// or the DNS: the run does, detached, as its own user.
+func (st *state) acme(ctx context.Context, p Paths, data *os.Root, tools toolset, request system.Request, unread bool, now time.Time) {
 	if unread {
 		return
 	}
@@ -310,9 +394,10 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 	c, why := readACMEConfig(p)
 	k.Ready, k.Binding = why, c.Binding != ""
 	if a.Name == "" {
-		// Turned off: the client goes, and the certificate in force stays
-		// until another replaces it.
+		// Turned off: the client goes with the credentials it was handed,
+		// and the certificate in force stays until another replaces it.
 		k.Running = running(p)
+		k.Ready = cmp.Or(k.Ready, k.provision(data, p, ""))
 		if k.Package && !k.Running {
 			if _, err := tools.Run(ctx, "apk", "del", "--quiet", acmePackage); err == nil {
 				k.Package, k.Client, k.Program, k.Providers, k.Variables, k.Listed = false, "", "", nil, nil, ""
@@ -322,10 +407,14 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 		k.Next, k.Waiting = time.Time{}, ""
 		return
 	}
+	// The order matters: the client lists the variables that provision
+	// accepts, and secure gives the file that provision wrote to the client.
 	for _, problem := range []func() string{
 		func() string { return k.client(ctx, p, tools) },
+		func() string { return k.list(ctx, p, tools, a.DNSProvider()) },
+		func() string { return k.provision(data, p, a.DNSProvider()) },
 		func() string { return secure(ctx, p, tools) },
-		func() string { return k.ready(ctx, p, tools, request) },
+		func() string { return k.ready(p, request) },
 	} {
 		if k.Ready == "" {
 			k.Ready = problem()
@@ -456,7 +545,7 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 		return "The installed ACME client is not lego " + legoMajor + "x, whose command line this release uses."
 	}
 	out, err = tools.Run(ctx, p.Lego, "dnshelp")
-	k.Providers, k.Listed = nil, ""
+	k.Providers, k.Variables, k.Listed = nil, nil, ""
 	if err == nil {
 		k.Providers = providers(out)
 	}

@@ -1,8 +1,12 @@
 package system
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -10,9 +14,10 @@ import (
 )
 
 // ACME holds an Administrator's choices for certificates from Let's Encrypt,
-// issued over the ACME protocol. The credentials of a DNS provider and an
-// account binding are not among them: root provisions those in
-// /etc/visitor/acme, so that no credential passes through the service.
+// issued over the ACME protocol. The credentials of a DNS provider are not
+// among them: the service keeps those in a file of its own (Credentials), so
+// that no request holds a secret. An account binding is root's file in
+// /etc/visitor/acme.
 type ACME struct {
 	// Method is how the CA validates the hostname: empty for DNS-01 through
 	// Provider, MethodHTTP or MethodPersist.
@@ -60,8 +65,13 @@ const (
 const DefaultProvider = "dnsupdate"
 
 // manualProvider is lego's provider that asks a person at a terminal to
-// create the record, which an unattended run cannot answer.
-const manualProvider = "manual"
+// create the record, which an unattended run cannot answer. execProvider
+// runs a program that one of its variables names, and nothing entered on a
+// page may name a program.
+const (
+	manualProvider = "manual"
+	execProvider   = "exec"
+)
 
 // DNSProvider returns the DNS-01 provider's code, or nothing for the other
 // methods.
@@ -77,9 +87,10 @@ func (a ACME) DNSProvider() string {
 
 // ProviderCode reports whether code can be a DNS provider's code: lower-case
 // letters, digits, dots, hyphens and underscores, as lego's codes are, and
-// not the provider that needs a person at a terminal.
+// neither the provider that needs a person at a terminal nor the one that
+// runs a program.
 func ProviderCode(code string) bool {
-	return code != "" && len(code) <= 64 && code != manualProvider && code[0] != '.' && code[0] != '-' &&
+	return code != "" && len(code) <= 64 && code != manualProvider && code != execProvider && code[0] != '.' && code[0] != '-' &&
 		!strings.ContainsFunc(code, func(c rune) bool {
 			return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("._-", c))
 		})
@@ -161,17 +172,21 @@ func PublicName(name string) string {
 // ACMEState is the root job's report on certificates from Let's Encrypt.
 type ACMEState struct {
 	// Ready is why the root job cannot order certificates with the method
-	// chosen, or empty: a provider's credentials that root has not written,
-	// a file in /etc/visitor/acme it cannot use, port 80 closed for HTTP-01,
-	// or an ACME client it cannot install.
+	// chosen, or empty: a provider's credentials that are not entered or
+	// cannot be used, a file in /etc/visitor/acme it cannot use, port 80
+	// closed for HTTP-01, or an ACME client it cannot install.
 	Ready string `json:"ready,omitempty"`
 	// Client is the ACME client's version, and Providers the codes of the
 	// DNS providers it supports, in its order.
 	Client    string   `json:"client,omitempty"`
 	Providers []string `json:"providers,omitempty"`
-	// Variables are the names of the credentials the chosen DNS provider
-	// reads, as the client lists them, for the page to say what root writes.
-	Variables []string `json:"variables,omitempty"`
+	// Variables are the variables of the DNS provider Listed that an
+	// Administrator can set, as the client lists them: the page has a field
+	// for each, and the root job takes no other. A state that holds only
+	// their names, under other keys, is not read as this list, or the
+	// client would never be asked for it.
+	Variables []Variable `json:"provider_variables,omitempty"`
+	Listed    string     `json:"provider_listed,omitempty"`
 	// Binding marks an external account binding that root provisioned, which
 	// some CAs require.
 	Binding bool `json:"binding,omitempty"`
@@ -243,6 +258,91 @@ func (a ACME) For(at time.Time, serial int64) ACMERun {
 func (s ACMEState) Failed(now time.Time) bool {
 	late := func(since time.Time) bool { return !since.IsZero() && now.Sub(since) >= 24*time.Hour }
 	return late(s.Failing) || late(s.Held) || s.Uninstalled != ""
+}
+
+// Variable is one environment variable that the ACME client lists for a DNS
+// provider.
+type Variable struct {
+	Name string `json:"name"`
+	// About is the client's own description of it.
+	About string `json:"about,omitempty"`
+	// Optional marks one that the client lists as additional configuration,
+	// not as a credential.
+	Optional bool `json:"optional,omitempty"`
+}
+
+// Settable reports whether a variable that the client lists is one an
+// Administrator can set: a name that the ACME client's run takes from its
+// file (internal/acme refuses PATH, HOME, LD_* and LEGO_*, which change what
+// runs), and not one that names a file, which a page cannot provide.
+func Settable(name string) bool {
+	return name != "" && len(name) <= 64 && name[0] >= 'A' && name[0] <= 'Z' &&
+		name != "PATH" && name != "HOME" && !strings.HasPrefix(name, "LD_") && !strings.HasPrefix(name, "LEGO_") &&
+		!strings.HasSuffix(name, "_FILE") && !strings.HasSuffix(name, "_PATH") &&
+		!strings.ContainsFunc(name, func(c rune) bool { return !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') })
+}
+
+// CredentialsFile is the service's file in Folder that holds the Credentials.
+// MaxValue is the longest value of a variable, in bytes, and MaxCredentials
+// the largest file of them that the ACME client's run reads.
+const (
+	CredentialsFile = "acme-credentials.json"
+	MaxValue        = 4096
+	MaxCredentials  = 16 << 10
+)
+
+// Credentials are the values that an Administrator entered for the variables
+// of one DNS provider. The service keeps them and the root job hands them to
+// the ACME client; no page, request, status or log line holds a value.
+type Credentials struct {
+	Provider string            `json:"provider"`
+	Values   map[string]string `json:"values"`
+}
+
+// Check reports why the credentials cannot be used, worded for the page and
+// without any value. The service asks before it stores them, and the root
+// job again before it hands them on, each against the variables that the
+// client declared for the provider. A value is one line, so that it cannot
+// add a line of its own to the file that the root job writes.
+func (c Credentials) Check(declared []Variable) error {
+	if !ProviderCode(c.Provider) {
+		return web.Problem("Unknown DNS provider.")
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Values)) {
+		value := c.Values[name]
+		switch {
+		case !Settable(name):
+			// A name of any other form is not shown again: it is no
+			// variable's, and whoever sent it chose its text.
+			return web.Problem("Unknown variable of the DNS provider " + c.Provider + ".")
+		case !slices.ContainsFunc(declared, func(v Variable) bool { return v.Name == name }):
+			return web.Problem(name + " is not a variable of the DNS provider " + c.Provider + ".")
+		case value == "":
+			return web.Problem(name + " must not be empty.")
+		case len(value) > MaxValue:
+			return web.Problem(name + " must be at most 4,096 bytes.")
+		case !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl):
+			return web.Problem(name + " must be a single line without tabs or other control characters.")
+		case value != strings.TrimSpace(value):
+			return web.Problem(name + " must not begin or end with a space.")
+		}
+	}
+	if len(c.File()) > MaxCredentials {
+		return web.Problem("The values of a DNS provider's variables must be at most 16 KB in total.")
+	}
+	return nil
+}
+
+// File returns the credentials as the file that the ACME client's run reads:
+// a line NAME="value" for each variable, sorted. The reader takes exactly one
+// pair of quotes off a value, so one that itself begins and ends with a quote
+// arrives whole only because every value is written in quotes.
+func (c Credentials) File() []byte {
+	var lines strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(c.Values)) {
+		lines.WriteString(name + `="` + c.Values[name] + "\"\n")
+	}
+	return []byte(lines.String())
 }
 
 // on reports whether any choice is set, which needs request format 1.

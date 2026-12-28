@@ -446,7 +446,7 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	}
 	st.repair(ctx, p, tools, request, problem != "")
 	st.webServer(ctx, p, data, tools, request, asked, !asked || copied, problem, now)
-	st.acme(ctx, p, tools, request, problem != "", now)
+	st.acme(ctx, p, data, tools, request, problem != "", now)
 	st.check(ctx, p, tools, now)
 	served(p)
 	left := st.expire(p, request, now)

@@ -2,11 +2,15 @@ package system
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // A public CA issues only for a public DNS name of two labels or more.
@@ -81,6 +85,9 @@ func TestACMEClean(t *testing.T) {
 		{ACME{Name: "kiosk.example.com", Provider: strings.Repeat("a", 64)}, ""},
 		{ACME{Name: "kiosk.example.com", Provider: strings.Repeat("a", 65)}, "Unknown DNS provider."},
 		{ACME{Name: "kiosk.example.com", Provider: "manual"}, "Unknown DNS provider."},
+		// A provider that runs a program named by one of its variables.
+		{ACME{Name: "kiosk.example.com", Provider: "exec"}, "Unknown DNS provider."},
+		{ACME{Name: "kiosk.example.com", Provider: "exec2"}, ""},
 		{ACME{Name: "kiosk.example.com", Provider: ".example"}, "Unknown DNS provider."},
 		{ACME{Name: "kiosk.example.com", Provider: "-example"}, "Unknown DNS provider."},
 		{ACME{Name: "kiosk.example.com", Provider: "Example"}, "Unknown DNS provider."},
@@ -176,5 +183,222 @@ func TestACMEFailed(t *testing.T) {
 	if !run.Passed(ACME{Name: "kiosk.example.com"}) || run.Passed(ACME{Name: "kiosk.example.com", Key: KeyRSA}) ||
 		(*ACMERun)(nil).Passed(ACME{}) {
 		t.Error("Passed")
+	}
+}
+
+// declared stands for the variables that the ACME client lists for a DNS
+// provider.
+var declared = []Variable{{Name: "A_TOKEN", About: "API token"}, {Name: "A_ZONE"}, {Name: "A_TTL", Optional: true}, {Name: "A_MORE", Optional: true}}
+
+// A variable can be set on the page only if the ACME client's run takes it
+// from its file, and if it does not name a file.
+func TestSettableVariables(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"A": true, "A_TOKEN": true, "A1_TOKEN_2": true, "PATHS": true, "HOME_ZONE": true, "A_FILES": true, "LD": true, "LEGO": true,
+		"Z": true, "ZA09_AZ_90": true,
+		strings.Repeat("A", 64): true, strings.Repeat("A", 65): false,
+		"": false, "a_token": false, "A_token": false, "1A": false, "_A": false, "A-TOKEN": false, "A TOKEN": false, "A.TOKEN": false, "A=B": false,
+		"A\nB": false, "Ä_TOKEN": false, "A@": false, "A[": false, "A`": false, "A{": false, "A/": false, "A:": false,
+		"PATH": false, "HOME": false, "LD_PRELOAD": false, "LD_": false, "LEGO_SERVER": false, "LEGO_": false,
+		"A_KEY_FILE": false, "A_STORAGE_PATH": false, "_FILE": false,
+	} {
+		if got := Settable(name); got != want {
+			t.Errorf("%q: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// Each reason for which credentials are refused, worded for the page with
+// the variable's name and never its value.
+func TestCredentialsAreChecked(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cret-of-the-provider"
+	line := "must be a single line without tabs or other control characters."
+	for _, c := range []struct {
+		what   string
+		in     Credentials
+		listed []Variable
+		want   string
+	}{
+		{"no value", Credentials{Provider: "example"}, declared, ""},
+		{"declared variables", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": secret, "A_TTL": "60"}}, declared, ""},
+		{"a value of quotes, signs and a space inside", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": `"a b"='c' #$\é`}}, declared, ""},
+		{"the longest value", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": strings.Repeat("x", MaxValue)}}, declared, ""},
+		{"a value one byte longer", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": strings.Repeat("x", MaxValue+1)}}, declared,
+			"A_TOKEN must be at most 4,096 bytes."},
+		{"no provider", Credentials{Values: map[string]string{"A_TOKEN": secret}}, declared, "Unknown DNS provider."},
+		{"the provider that runs a program", Credentials{Provider: "exec"}, declared, "Unknown DNS provider."},
+		{"the provider that needs a terminal", Credentials{Provider: "manual"}, declared, "Unknown DNS provider."},
+		{"a variable of another provider", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": secret, "B_TOKEN": secret}}, declared,
+			"B_TOKEN is not a variable of the DNS provider example."},
+		{"a variable while none is declared", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": secret}}, nil,
+			"A_TOKEN is not a variable of the DNS provider example."},
+		{"a declared variable that names a file", Credentials{Provider: "example", Values: map[string]string{"A_KEY_FILE": secret}}, []Variable{{Name: "A_KEY_FILE"}},
+			"Unknown variable of the DNS provider example."},
+		{"a name that is no variable's", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN=x\nLD_PRELOAD": secret}}, declared,
+			"Unknown variable of the DNS provider example."},
+		{"an empty value", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": ""}}, declared, "A_TOKEN must not be empty."},
+		{"a line feed", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": secret + "\nA_ZONE=x"}}, declared, "A_TOKEN " + line},
+		{"a carriage return", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": secret + "\r"}}, declared, "A_TOKEN " + line},
+		{"a tab", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": "a\tb"}}, declared, "A_TOKEN " + line},
+		{"a NUL", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": "a\x00b"}}, declared, "A_TOKEN " + line},
+		{"a delete character", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": "a\x7fb"}}, declared, "A_TOKEN " + line},
+		{"a control character past ASCII", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": "a\u0085b"}}, declared, "A_TOKEN " + line},
+		{"bytes that are no text", Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": "a\xffb"}}, declared, "A_TOKEN " + line},
+		{"a space before", Credentials{Provider: "example", Values: map[string]string{"A_ZONE": " " + secret}}, declared, "A_ZONE must not begin or end with a space."},
+		{"a space after", Credentials{Provider: "example", Values: map[string]string{"A_ZONE": secret + " "}}, declared, "A_ZONE must not begin or end with a space."},
+		{"a no-break space after", Credentials{Provider: "example", Values: map[string]string{"A_ZONE": secret + "\u00a0"}}, declared, "A_ZONE must not begin or end with a space."},
+		// The first refusal in the order of the names, so that the page says
+		// the same each time.
+		{"two refusals", Credentials{Provider: "example", Values: map[string]string{"A_ZONE": "", "A_TOKEN": "", "A_TTL": ""}}, declared, "A_TOKEN must not be empty."},
+	} {
+		err := c.in.Check(c.listed)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) {
+			t.Errorf("%s: %v, want %q", c.what, err, c.want)
+		}
+		if _, problem := errors.AsType[web.Problem](err); err != nil && (!problem || strings.Contains(err.Error(), secret)) {
+			t.Errorf("%s: the error %v is not worded for a page, or holds the value", c.what, err)
+		}
+	}
+	// The file of them is as large as the ACME client's run reads, and no
+	// larger.
+	full := Credentials{Provider: "example", Values: map[string]string{"A_TOKEN": strings.Repeat("x", MaxValue), "A_ZONE": strings.Repeat("y", MaxValue),
+		"A_TTL": strings.Repeat("z", MaxValue), "A_MORE": ""}}
+	rest := MaxCredentials - len(full.File())
+	full.Values["A_MORE"] = strings.Repeat("m", rest)
+	if err := full.Check(declared); err != nil || len(full.File()) != MaxCredentials || rest < 1 {
+		t.Errorf("credentials whose file has %d bytes: %v, want them accepted at %d", len(full.File()), err, MaxCredentials)
+	}
+	full.Values["A_MORE"] += "m"
+	if err := full.Check(declared); err == nil || err.Error() != "The values of a DNS provider's variables must be at most 16 KB in total." {
+		t.Errorf("credentials whose file has %d bytes: %v, want them refused", len(full.File()), err)
+	}
+}
+
+// The file for the ACME client has a line for each variable, in the order of
+// the names, each value in quotes.
+func TestCredentialsFile(t *testing.T) {
+	t.Parallel()
+	c := Credentials{Provider: "example", Values: map[string]string{"B_ZONE": "example.net", "A_TOKEN": `"quoted"`, "C_TTL": "60"}}
+	if got, want := string(c.File()), "A_TOKEN=\"\"quoted\"\"\nB_ZONE=\"example.net\"\nC_TTL=\"60\"\n"; got != want {
+		t.Errorf("the file %q, want %q", got, want)
+	}
+	if got := (Credentials{Provider: "example"}).File(); len(got) != 0 {
+		t.Errorf("the file of no value: %q", got)
+	}
+}
+
+// The desk keeps the credentials of one DNS provider: a field left empty
+// keeps its value, another provider's values and a replacement start from
+// nothing, what is refused changes nothing, and turning Let's Encrypt off
+// removes them. No value is in the request.
+func TestDeskKeepsTheCredentialsOfOneProvider(t *testing.T) {
+	t.Parallel()
+	d := openDesk(t)
+	file := filepath.Join(Folder, CredentialsFile)
+	kept := func() string {
+		c := d.Credentials()
+		return c.Provider + "\n" + string(c.File())
+	}
+	save := func(provider string, values map[string]string, replace bool) {
+		t.Helper()
+		if err := d.SaveCredentials(provider, declared, values, replace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := func(what string) {
+		t.Helper()
+		if _, err := d.root.Lstat(file); !errors.Is(err, fs.ErrNotExist) || kept() != "\n" || d.Credentials().Values != nil {
+			t.Errorf("%s: the file's error is %v and the desk has %q, want no file and nothing", what, err, kept())
+		}
+	}
+	none("before anything is entered")
+	save("example", map[string]string{"A_TOKEN": ""}, false)
+	none("after only empty fields were sent")
+
+	save("example", map[string]string{"A_TOKEN": "t0ken", "A_ZONE": "example.net"}, false)
+	if info, err := d.root.Lstat(file); err != nil || info.Mode() != 0o600 || kept() != "example\nA_TOKEN=\"t0ken\"\nA_ZONE=\"example.net\"\n" {
+		t.Fatalf("the first values: %q in %v, %v; want them in a file of mode 0600", kept(), info, err)
+	}
+	if _, err := d.root.Lstat(file + ".new"); err == nil {
+		t.Error("the copy that the file was written through is left")
+	}
+	save("example", map[string]string{"A_TOKEN": "", "A_ZONE": "example.org", "A_TTL": "60"}, false)
+	merged := "example\nA_TOKEN=\"t0ken\"\nA_TTL=\"60\"\nA_ZONE=\"example.org\"\n"
+	if kept() != merged {
+		t.Errorf("after an empty field, a new value and another variable: %q, want %q", kept(), merged)
+	}
+	for what, values := range map[string]map[string]string{
+		"a value of two lines":            {"A_TOKEN": "new", "A_ZONE": "two\nlines"},
+		"a variable that is not declared": {"A_TOKEN": "new", "B_TOKEN": "x"},
+	} {
+		for _, replace := range []bool{false, true} {
+			if _, problem := errors.AsType[web.Problem](d.SaveCredentials("example", declared, values, replace)); !problem || kept() != merged {
+				t.Errorf("%s, replacing %v: refused as a problem for the page: %v, and the desk has %q; want it refused and nothing changed", what, replace, problem, kept())
+			}
+		}
+	}
+	if err := d.SaveCredentials("exec", declared, map[string]string{"A_TOKEN": "new"}, false); err == nil || kept() != merged {
+		t.Errorf("values for the provider that runs a program: %v, and the desk has %q", err, kept())
+	}
+	// The client lists a variable no longer: its value goes with the next
+	// save, or the root job would refuse the whole file.
+	if err := d.SaveCredentials("example", declared[1:], map[string]string{"A_ZONE": ""}, false); err != nil || kept() != "example\nA_TTL=\"60\"\nA_ZONE=\"example.org\"\n" {
+		t.Errorf("after the client listed A_TOKEN no longer: %v, %q", err, kept())
+	}
+	save("example", map[string]string{"A_TOKEN": "other", "A_TTL": ""}, true)
+	if kept() != "example\nA_TOKEN=\"other\"\n" {
+		t.Errorf("after a replacement: %q, want the one value sent", kept())
+	}
+	save("other", map[string]string{"A_TTL": "30"}, false)
+	if kept() != "other\nA_TTL=\"30\"\n" {
+		t.Errorf("after values for another provider: %q, want those alone", kept())
+	}
+	save("other", map[string]string{"A_TTL": ""}, true)
+	none("after a replacement by nothing")
+
+	// The choices are saved beside them, without them.
+	save("example", map[string]string{"A_TOKEN": "t0ken"}, false)
+	if err := errors.Join(d.SaveACME(ACME{Name: "kiosk.example.com"}), d.TestACME(), d.SaveACME(ACME{Name: "kiosk.example.com", Paused: true})); err != nil {
+		t.Fatal(err)
+	}
+	if request, err := d.read(RequestFile); err != nil || strings.Contains(string(request), "t0ken") || kept() != "example\nA_TOKEN=\"t0ken\"\n" {
+		t.Errorf("the request %q, read with %v, beside %q; want no value in it and the credentials kept", request, err, kept())
+	}
+	if err := d.SaveACME(ACME{Name: "kiosk"}); err == nil || kept() != "example\nA_TOKEN=\"t0ken\"\n" {
+		t.Errorf("choices that were refused: %v, and the desk has %q; want the credentials kept", err, kept())
+	}
+	if err := d.SaveACME(ACME{}); err != nil {
+		t.Fatal(err)
+	}
+	none("after Let's Encrypt was turned off")
+	if err := d.SaveACME(ACME{}); err != nil {
+		t.Errorf("turning off again, with nothing to remove: %v", err)
+	}
+	// A hostname that is cleaned to none turns it off as well.
+	save("example", map[string]string{"A_TOKEN": "t0ken"}, false)
+	if err := d.SaveACME(ACME{Name: " . "}); err != nil || d.Request().ACME.Name != "" {
+		t.Fatalf("a hostname of a dot: %v, saved as %q", err, d.Request().ACME.Name)
+	}
+	none("after a hostname that is none was saved")
+	// A file that cannot be read as credentials counts as none.
+	if err := d.write(CredentialsFile, []byte(`{"provider": "example", "values": {"A_TOKEN": "t0`)); err != nil {
+		t.Fatal(err)
+	}
+	if kept() != "\n" {
+		t.Errorf("a file cut short reads as %q", kept())
+	}
+	save("example", map[string]string{"A_ZONE": "example.net"}, false)
+	if kept() != "example\nA_ZONE=\"example.net\"\n" {
+		t.Errorf("after a save over a file cut short: %q", kept())
+	}
+	// What cannot be removed is reported: turning off must not say that a
+	// secret is gone while it is still there.
+	if err := errors.Join(d.root.Remove(file), d.root.MkdirAll(filepath.Join(file, "kept"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SaveACME(ACME{}); err == nil {
+		t.Error("turning off while the credentials cannot be removed reports no error")
 	}
 }
