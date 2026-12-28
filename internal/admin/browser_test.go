@@ -1099,7 +1099,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 		b.Wait("the TLS Certificate page, waiting for the root job", loaded+` && !!document.querySelector('#answer[data-live]')`, patience)
 		b.Do(typed("input[name=contact]", "new@example.com") + `; window.kept = true`)
 	}
-	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, f.now)
+	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, "", f.now)
 	if err = errors.Join(err, f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "old@example.com"}), f.system.TestACME()); err != nil {
 		t.Fatal(err)
 	}
@@ -1125,7 +1125,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 
 	// When the run ends, the whole page is current: a certificate that the
 	// run brought shows as the active one without a reload.
-	brought, err := certs.SelfSigned([]string{"brought.example.com"}, f.now)
+	brought, err := certs.SelfSigned([]string{"brought.example.com"}, "", f.now)
 	if err = errors.Join(err, f.system.SaveACME(system.ACME{Name: "kiosk.example.com", Contact: "other@example.com"})); err != nil {
 		t.Fatal(err)
 	}
@@ -1224,13 +1224,13 @@ func providerFields(t *testing.T, b *browsertest.Browser) {
 			for (const kind of ['input', 'change']) list.dispatchEvent(new Event(kind, { bubbles: true })); })()`)
 	}
 	b.Do(typed("input[name=name]", "typed.example.com") + `; ` + typed(`input[name="var.DNSUPDATE_NAMESERVER"]`, "192.0.2.53") + `; window.kept = true`)
-	b.Click(`input[name="key"][value="rsa"]`)
+	b.Click(`input[name="key"][value="rsa3072"]`)
 	choose("cloudflare")
 	b.Wait("the fields of the chosen provider", said("Successfully listed the fields of Cloudflare without saving the settings.")+` &&
 		!!document.querySelector('input[name="var.CLOUDFLARE_DNS_API_TOKEN"]') && !document.querySelector('[name^="var.DNSUPDATE"]') && window.kept === true`, patience)
 	form := `(() => { const form = document.querySelector('.acme form'); return [form.elements.name.value, form.querySelector('select').value, form.elements.key.value,
 		form.elements['var.CLOUDFLARE_DNS_API_TOKEN'].value, form.querySelector('details').open, document.querySelector('.replace > .acme').getClientRects().length > 0].join(); })()`
-	if got, asks := b.Do(form), b.Do(asksFirst); got != "typed.example.com,cloudflare,rsa,,false,true" || asks != true {
+	if got, asks := b.Do(form), b.Do(asksFirst); got != "typed.example.com,cloudflare,rsa3072,,false,true" || asks != true {
 		t.Errorf("after another provider was chosen, the hostname, provider, key, token, unfolded and shown are %v, asked about before the page is left: %v; "+
 			"want what was typed with the provider's empty fields, and true", got, asks)
 	}
@@ -1249,7 +1249,7 @@ func providerFields(t *testing.T, b *browsertest.Browser) {
 	b.Enter()
 	b.Wait("the answer to Enter in the hostname field", said("Successfully saved the settings. The test starts"), patience)
 	request, kept := f.system.Request(), f.system.Credentials()
-	if a := request.ACME; a.Name != "typed.example.com" || a.Provider != "cloudflare" || a.Key != system.KeyRSA || a.Test != request.Serial || a.On ||
+	if a := request.ACME; a.Name != "typed.example.com" || a.Provider != "cloudflare" || a.Key != certs.KeyRSA || a.Test != request.Serial || a.On ||
 		kept.Provider != "cloudflare" || kept.Values["CLOUDFLARE_DNS_API_TOKEN"] != "token-of-the-provider" {
 		t.Errorf("Enter in the hostname field saved %+v with the credentials of %q, want the form saved and its test asked for", a, kept.Provider)
 	}
@@ -1265,7 +1265,7 @@ func providerFields(t *testing.T, b *browsertest.Browser) {
 func TestCertificatePageInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	served, err := certs.SelfSigned([]string{"visitor.example.com", "192.0.2.10"}, f.now)
+	served, err := certs.SelfSigned([]string{"visitor.example.com", "192.0.2.10"}, "", f.now)
 	if err != nil {
 		t.Fatal(err)
 	}

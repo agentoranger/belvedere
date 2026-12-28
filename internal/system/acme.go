@@ -37,7 +37,8 @@ type ACME struct {
 	// Administrator accepted. The root job orders nothing while the CA names
 	// another agreement.
 	Terms string `json:"terms,omitempty"`
-	// Key is the certificate key's type: empty for ECDSA P-256, or RSA.
+	// Key is the certificate key's algorithm, as the Value of one of
+	// certs.Keys: empty for the default.
 	Key string `json:"key,omitempty"`
 	// Paused turns automatic renewal off. Renew when due still works.
 	Paused bool `json:"paused,omitempty"`
@@ -48,9 +49,6 @@ type ACME struct {
 	Test  int64 `json:"test,omitempty"`
 	Renew int64 `json:"renew,omitempty"`
 }
-
-// KeyRSA is ACME.Key for an RSA key of 3,072 bits.
-const KeyRSA = "rsa"
 
 // The validation methods besides DNS-01, which is the empty Method. TLS-ALPN-01
 // is not offered: the CA would have to reach port 443, which Caddy holds.
@@ -107,7 +105,7 @@ var internalSuffixes = []string{"local", "localhost", "localdomain", "internal",
 func (a ACME) Clean() (ACME, error) {
 	a.Name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(a.Name)), ".")
 	a.Contact = strings.TrimSpace(a.Contact)
-	if a.Key != "" && a.Key != KeyRSA {
+	if _, known := certs.KeyFor(a.Key); !known {
 		return a, web.Problem("Unknown key type.")
 	}
 	if a.Method != "" && a.Method != MethodHTTP && a.Method != MethodPersist {

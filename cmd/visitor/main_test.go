@@ -1300,7 +1300,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	// A syslog client certificate with 20 days left matters only where it is
 	// presented, which is over TLS.
 	const presented = "check whether the syslog client certificate is about to expire"
-	client, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now().AddDate(-2, 0, 20))
+	client, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now().AddDate(-2, 0, 20))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1368,7 +1368,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		}
 	}
 	// The same job deletes a signing request whose certificate is in force.
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, now)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,6 +48,8 @@ const (
 	// handshake, which would cut off the tablets and the staff pages,
 	// including the page that replaces the certificate.
 	minRSABits = 2048
+	// AcceptedKeys names those keys in a problem.
+	AcceptedKeys = "ECDSA (NIST P-256), ECDSA (NIST P-384) or RSA (2048-bit or larger)"
 	// Expiring is how close to its expiry a certificate must be before the
 	// pages and the alert warn about it, unless its lifetime is short
 	// (Warning).
@@ -240,10 +242,10 @@ func (b *Bundle) check(purpose Purpose, now time.Time) ([]string, error) {
 		}
 	case *ecdsa.PublicKey:
 		if key.Curve != elliptic.P256() && key.Curve != elliptic.P384() {
-			return nil, web.Problem("The certificate's public key uses an unsupported curve. Use ECDSA on P-256 or P-384, or RSA.")
+			return nil, web.Problem("The certificate's public key uses an unsupported curve. Use " + AcceptedKeys + ".")
 		}
 	default:
-		return nil, web.Problem("The certificate's public key type is not supported. Use RSA of 2,048 bits or more, or ECDSA on P-256 or P-384.")
+		return nil, web.Problem("The certificate's public key type is not supported. Use " + AcceptedKeys + ".")
 	}
 	switch leaf.SignatureAlgorithm {
 	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
@@ -582,9 +584,9 @@ func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 func keyWords(key crypto.PublicKey) string {
 	switch key := key.(type) {
 	case *rsa.PublicKey:
-		return fmt.Sprintf("RSA (%d bits)", key.N.BitLen())
+		return fmt.Sprintf("RSA (%d-bit)", key.N.BitLen())
 	case *ecdsa.PublicKey:
-		return "ECDSA (" + key.Curve.Params().Name + ")"
+		return "ECDSA (NIST " + key.Curve.Params().Name + ")"
 	case ed25519.PublicKey:
 		return "Ed25519"
 	}
@@ -597,20 +599,54 @@ func Covers(cert *x509.Certificate, host string) bool {
 	return cert.VerifyHostname(host) == nil
 }
 
-// The two key types this installation can generate.
-const (
-	KeyECDSA = "ecdsa"
-	KeyRSA   = "rsa"
-)
+// Key is a key algorithm that this installation generates a certificate's
+// key with. Value is its word in a form and in the settings: empty for the
+// default, as a setting that is left out, and otherwise the ACME client's
+// name for the algorithm in lower case. Label is what a page shows, in the
+// words that Describe has for a key of the algorithm.
+type Key struct{ Value, Label string }
+
+// KeyRSA is the algorithm of a key that no browser connects with.
+const KeyRSA = "rsa3072"
+
+// Keys are the algorithms, the default first: those of the keys a
+// certificate is accepted with, in the sizes that Let's Encrypt issues for.
+var Keys = []Key{
+	{"", "ECDSA (NIST P-256)"},
+	{"ec384", "ECDSA (NIST P-384)"},
+	{"rsa2048", "RSA (2048-bit)"},
+	{KeyRSA, "RSA (3072-bit)"},
+	{"rsa4096", "RSA (4096-bit)"},
+}
+
+// KeyFor returns the algorithm with that word.
+func KeyFor(value string) (Key, bool) {
+	i := slices.IndexFunc(Keys, func(k Key) bool { return k.Value == value })
+	if i < 0 {
+		return Key{}, false
+	}
+	return Keys[i], true
+}
+
+// Is reports whether a public key is of the algorithm.
+func (k Key) Is(public crypto.PublicKey) bool {
+	return keyWords(public) == k.Label
+}
 
 func newKey(kind string) (crypto.Signer, error) {
 	switch kind {
-	case KeyECDSA:
+	case "":
 		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case "ec384":
+		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	case "rsa2048":
+		return rsa.GenerateKey(rand.Reader, 2048)
 	case KeyRSA:
 		return rsa.GenerateKey(rand.Reader, 3072)
+	case "rsa4096":
+		return rsa.GenerateKey(rand.Reader, 4096)
 	}
-	return nil, web.Problem("The private key type must be ECDSA or RSA.")
+	return nil, web.Problem("Unknown key type.")
 }
 
 // splitHosts splits the names an Administrator entered for a certificate into
@@ -674,8 +710,8 @@ func ValidName(host string) bool {
 }
 
 // SelfSigned generates the self-signed certificate an installation serves
-// until it is given one issued by a CA.
-func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
+// until it is given one issued by a CA, with a key of that algorithm.
+func SelfSigned(hosts []string, kind string, now time.Time) (*Bundle, error) {
 	names, addresses, err := splitHosts(hosts)
 	if err != nil {
 		return nil, err
@@ -684,7 +720,7 @@ func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	if len(names) > 0 {
 		subject = names[0]
 	}
-	return vouch(KeyECDSA, &x509.Certificate{
+	return vouch(kind, &x509.Certificate{
 		Subject: pkix.Name{CommonName: subject}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames: names, IPAddresses: addresses,
 	}, now)

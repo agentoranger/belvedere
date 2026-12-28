@@ -241,11 +241,8 @@ func (c *acmeCard) fill(form system.ACME) {
 
 // posted returns the choices with the fields of the form as they were sent.
 func posted(r *http.Request, a system.ACME) system.ACME {
-	a.Name, a.Contact, a.Key = formValue(r, "name"), formValue(r, "contact"), ""
+	a.Name, a.Contact, a.Key = formValue(r, "name"), formValue(r, "contact"), r.PostFormValue("key")
 	a.Method, a.Provider = r.PostFormValue("method"), r.PostFormValue("provider")
-	if r.PostFormValue("key") == system.KeyRSA {
-		a.Key = system.KeyRSA
-	}
 	return a
 }
 

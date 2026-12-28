@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -291,7 +292,7 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 			}
 		}
 		if leaf != nil && !fipsKey(leaf) {
-			return e, web.Problem("FIPS mode does not allow the certificate's key. It requires RSA of 2,048 bits or more, or ECDSA on P-256 or P-384.")
+			return e, web.Problem("FIPS mode does not allow the certificate's key. It requires " + certs.AcceptedKeys + ".")
 		}
 	}
 	if w.TLS12 && leaf != nil && !slices.ContainsFunc(e.Suites, func(s string) bool { return SuiteFits(s, leaf) }) {

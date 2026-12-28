@@ -198,7 +198,7 @@ func TestAuditingPageClientCertificate(t *testing.T) {
 	}
 
 	authority, sign := newAuthority(t, f.now)
-	key, _, err := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	key, _, err := certs.Request([]string{"visitor.example.com"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestClientCertificateSettlesItsAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	authority, sign := newAuthority(t, f.now)
-	key, _, err := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	key, _, err := certs.Request([]string{"visitor.example.com"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

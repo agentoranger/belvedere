@@ -138,11 +138,7 @@ one that shows only lists a provider's fields. */ -}}
       {{if .Kept}}<label class="choice"><input type="checkbox" name="replace"> Replace the saved values <small>Removes every saved value that is left blank.</small></label>{{end}}
     {{end}}
   </fieldset>
-  <fieldset>
-    <legend>Private Key</legend>
-    <label class="choice"><input type="radio" name="key" value="" {{if not .Form.Key}}checked{{end}}> ECDSA P-256 (recommended)</label>
-    <label class="choice"><input type="radio" name="key" value="rsa" {{if .Form.Key}}checked{{end}}> RSA 3072</label>
-  </fieldset>
+  {{template "keys" .Form.Key}}
   {{/* The main button asks for a certificate until one is asked for with
   the agreement that the CA names: before the CA has named it, the button
   brings the agreement, and then it turns certificates on, which also tests
@@ -190,11 +186,7 @@ one that shows only lists a provider's fields. */ -}}
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="stack">
     <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
-    <fieldset>
-      <legend>Private Key</legend>
-      <label class="choice"><input type="radio" name="key" value="ecdsa"{{if not .RSA}} checked{{end}}> ECDSA P-256 (recommended)</label>
-      <label class="choice"><input type="radio" name="key" value="rsa"{{if .RSA}} checked{{end}}> RSA 3072 <small>For CAs that do not issue ECDSA certificates.</small></label>
-    </fieldset>
+    {{template "keys" .Key}}
   </div>
   <div class="span actions"><button class="primary">{{icon "key"}}<span>Generate CSR</span></button></div>
 </form>
@@ -206,6 +198,7 @@ one that shows only lists a provider's fields. */ -}}
 <form method="post" action="/admin/certificate/self" class="split" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
+  {{template "keys" .Key}}
   <div class="span actions"><button class="primary">{{icon "lock"}}<span>Generate and install</span></button></div>
 </form>
 {{template "confirms"}}
@@ -222,3 +215,8 @@ has seen a trusted one, Strict-Transport-Security lets nobody past the new one
 (RFC 6797, 8.4 and 12.1), and the change is best left to be undone. */}}
 {{define "confirms"}}<p class="note">After the web server restarts, open this page again from the menu: if it asks for a confirmation, select Confirm within 3 minutes.</p>
 <p class="note">A kiosk or browser that has opened this hostname with a trusted certificate refuses an untrusted one.</p>{{end}}
+{{/* The key algorithms of a new certificate, with the chosen one selected. */}}
+{{define "keys"}}{{$chosen := .}}<fieldset>
+    <legend>Private Key</legend>
+    {{range $i, $key := keys}}<label class="choice"><input type="radio" name="key" value="{{.Value}}"{{if eq .Value $chosen}} checked{{end}}> {{.Label}}{{if not $i}} (recommended){{end}}</label>
+    {{end}}</fieldset>{{end}}

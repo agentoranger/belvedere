@@ -545,7 +545,7 @@ func TestExpiringFollowsTheClientCertificateInUse(t *testing.T) {
 	}
 	use(TLS)
 	want("without a client certificate", false)
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, at)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", at)
 	if err != nil {
 		t.Fatal(err)
 	}

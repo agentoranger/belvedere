@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -182,7 +183,7 @@ func TestACMEFailed(t *testing.T) {
 		}
 	}
 	run := &ACMERun{Name: "kiosk.example.com"}
-	if !run.Passed(ACME{Name: "kiosk.example.com"}) || run.Passed(ACME{Name: "kiosk.example.com", Key: KeyRSA}) ||
+	if !run.Passed(ACME{Name: "kiosk.example.com"}) || run.Passed(ACME{Name: "kiosk.example.com", Key: certs.KeyRSA}) ||
 		(*ACMERun)(nil).Passed(ACME{}) {
 		t.Error("Passed")
 	}

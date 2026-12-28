@@ -381,7 +381,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	// A certificate offered to root: one file, readable only by the
 	// service.
 	now := time.Now()
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, now)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 
 	// A signing request is stored with its key, and then deleted.
-	key, csr, err := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	key, csr, err := certs.Request([]string{"visitor.example.com"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	issued, _, _ := bundle.PEM()
-	other, err := certs.SelfSigned([]string{"other.example.com"}, now)
+	other, err := certs.SelfSigned([]string{"other.example.com"}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +607,7 @@ func TestOfferWithoutItsRequestIsRemoved(t *testing.T) {
 	if err := root.MkdirAll(filepath.Join(Folder, RequestFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -301,9 +301,11 @@ func readVariables(path string, allowed func(string) bool) ([]string, error) {
 // args holds no credential: those are in the environment, which only the
 // ACME user and root can read.
 func (j Job) args() []string {
+	// The client's names for the key types are the settings' words in
+	// upper case, which the root job has checked.
 	key := "EC256"
-	if j.Key == system.KeyRSA {
-		key = "RSA3072"
+	if j.Key != "" {
+		key = strings.ToUpper(j.Key)
 	}
 	args := []string{"--log.format", "text", "run", "--path", Folder(Home, j.Mode), "--server", j.Directory, "--accept-tos",
 		"--domains", j.Name, "--cert.name", CertName(j.Name, j.Key), "--key-type", key, "--no-random-sleep"}

@@ -230,7 +230,7 @@ func New(o Options) (*Handler, error) {
 		nav:       navigation(),
 	}
 	funcs := template.FuncMap{"icon": o.Icon, "application": application, "count": count, "size": size,
-		"group": system.GroupName, "hybrid": system.Hybrid, "fips": system.FIPSAllows}
+		"group": system.GroupName, "hybrid": system.Hybrid, "fips": system.FIPSAllows, "keys": func() []certs.Key { return certs.Keys }}
 	for _, p := range pages {
 		parsed, err := template.New("").Funcs(funcs).ParseFS(o.Templates, "brand.html", "admin_layout.html", "admin_"+p.name+".html")
 		if err != nil {

@@ -216,7 +216,7 @@ func TestWebServerPage(t *testing.T) {
 	}
 	names.Set("restrict", "on")
 	names.Set("names", "Visitor.Example.com\nother.example.com")
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, f.now)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestWebServerPage(t *testing.T) {
 // if no other usage is given.
 func newAuthority(t *testing.T, now time.Time) (*x509.Certificate, func(public any, name string, from, until time.Time, usage ...x509.ExtKeyUsage) *x509.Certificate) {
 	t.Helper()
-	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
+	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", "")
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Root"}, NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(5, 0, 0),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
@@ -312,13 +312,13 @@ func TestCertificatePage(t *testing.T) {
 		t.Errorf("an import and a self-signed certificate do not both say that they may have to be confirmed within %s: %s", limit, body)
 	}
 	// The certificate being served, as copied by the root job.
-	served, err := certs.SelfSigned([]string{"old.example.com"}, f.now.AddDate(0, 0, -700))
+	served, err := certs.SelfSigned([]string{"old.example.com"}, "", f.now.AddDate(0, 0, -700))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.rootAnswers("", served)
 	body := f.request("GET", certificatePath, session, nil).Body.String()
-	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "Does not cover <code>visitor.example.com</code>", "days remaining</span>", `<code class="print" id="fingerprint">`,
+	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (NIST P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "Does not cover <code>visitor.example.com</code>", "days remaining</span>", `<code class="print" id="fingerprint">`,
 		`<dt>Renew by</dt>`, `name="source" value="import" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -331,7 +331,7 @@ func TestCertificatePage(t *testing.T) {
 		t.Helper()
 		return sign(public, name, f.now.Add(-time.Hour), f.now.AddDate(1, 0, 0))
 	}
-	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", "")
 	leaf := issue(key.Public(), "visitor.example.com")
 	keyPEM, _ := certs.KeyPEM(key)
 
@@ -373,7 +373,7 @@ func TestCertificatePage(t *testing.T) {
 	}
 
 	// A mismatched certificate and key are rejected and change nothing.
-	otherKey, _, _ := certs.Request([]string{"x.example.com"}, "", certs.KeyECDSA)
+	otherKey, _, _ := certs.Request([]string{"x.example.com"}, "", "")
 	otherPEM, _ := certs.KeyPEM(otherKey)
 	os.Remove(filepath.Join(f.dir, system.Folder, system.Offered))
 	for want, files := range map[string][][]byte{
@@ -401,6 +401,27 @@ func TestCertificatePage(t *testing.T) {
 	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `autocomplete="off">not a name!</textarea>`) {
 		t.Errorf("generating a self-signed certificate for an invalid name: status %d, want 400 and the form as it was sent", w.Code)
 	}
+	// Its key is of the algorithm chosen, the default without a choice.
+	if got, _ := f.offered(); got == nil || certs.Describe(got, nil).Key != "ECDSA (NIST P-256)" {
+		t.Error("a self-signed certificate generated without a choice of key has no ECDSA key on NIST P-256")
+	}
+	w = f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com"}, "key": {"ec384"}})
+	if got, _ := f.offered(); w.Code != http.StatusOK || got == nil || certs.Describe(got, nil).Key != "ECDSA (NIST P-384)" {
+		t.Errorf("generating a self-signed certificate with a key on NIST P-384: status %d, want 200 and a certificate with such a key", w.Code)
+	}
+	w = f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com"}, "key": {"ed25519"}})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Unknown key type.`) {
+		t.Errorf("generating a self-signed certificate with a key that is not offered: status %d, want 400 with \"Unknown key type.\"", w.Code)
+	}
+	// Each of the three forms that create a certificate offers every key
+	// algorithm, the default first and selected.
+	forms := f.request("GET", "/admin/certificate", session, nil).Body.String()
+	for _, want := range []string{`name="key" value="" checked> ECDSA (NIST P-256) (recommended)</label>`, `name="key" value="ec384"> ECDSA (NIST P-384)</label>`,
+		`name="key" value="rsa2048"> RSA (2048-bit)</label>`, `name="key" value="rsa3072"> RSA (3072-bit)</label>`, `name="key" value="rsa4096"> RSA (4096-bit)</label>`} {
+		if strings.Count(forms, want) != 3 {
+			t.Errorf("the page has %q %d times, want it in each of the 3 forms that create a certificate", want, strings.Count(forms, want))
+		}
+	}
 
 	// A CSR: the key stays on the server, the page shows and offers the CSR,
 	// and the issued certificate is paired with the key.
@@ -408,8 +429,8 @@ func TestCertificatePage(t *testing.T) {
 	if w := f.request("GET", "/admin/certificate/request.csr", session, nil); w.Code != http.StatusNotFound {
 		t.Errorf("GET /admin/certificate/request.csr with no pending CSR: status %d, want 404", w.Code)
 	}
-	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"not a name!"}, "organization": {"Example Aerospace"}, "key": {"rsa"}})
-	for _, want := range []string{`autocomplete="off">not a name!</textarea>`, `name="organization" value="Example Aerospace"`, `name="key" value="rsa" checked> RSA 3072 <small>`} {
+	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"not a name!"}, "organization": {"Example Aerospace"}, "key": {"rsa3072"}})
+	for _, want := range []string{`autocomplete="off">not a name!</textarea>`, `name="organization" value="Example Aerospace"`, `name="key" value="rsa3072" checked> RSA (3072-bit)</label>`} {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("creating a CSR for an invalid name: status %d, want 400 and the form as it was sent, with %s", w.Code, want)
 		}
@@ -418,7 +439,7 @@ func TestCertificatePage(t *testing.T) {
 	if strings.Contains(w.Body.String(), without) {
 		t.Error("with no pending CSR, the import form says to leave out the private key")
 	}
-	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "organization": {"Example Aerospace"}, "key": {"ecdsa"}})
+	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "organization": {"Example Aerospace"}, "key": {""}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "-----BEGIN CERTIFICATE REQUEST-----") || strings.Contains(w.Body.String(), "PRIVATE KEY") || !strings.Contains(w.Body.String(), without) {
 		t.Fatalf("creating a CSR: status %d, want 200 with the CSR, no private key on the page, and the note to import without it", w.Code)
 	}
@@ -488,7 +509,7 @@ func TestCertificatePage(t *testing.T) {
 		t.Error("the CSR is still pending after its certificate is in force")
 	}
 	// A pending CSR can be removed.
-	f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "key": {"rsa"}})
+	f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "key": {"rsa3072"}})
 	if _, _, waiting := f.system.Pending(); !waiting {
 		t.Fatal("no CSR is pending after one was created")
 	}
@@ -1329,7 +1350,7 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 	session[zoneCookie] = "Asia/Tokyo"
 	zone := f.settings.Get().Zone()
 	authority, sign := newAuthority(t, f.now)
-	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", "")
 	keyPEM, _ := certs.KeyPEM(key)
 	issued := func(from, until time.Time) *x509.Certificate {
 		t.Helper()
@@ -1561,7 +1582,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	for want, form := range map[string]url.Values{
 		"is Required, but a classical group is selected":                          with(url.Values{"pqc": {"require"}}),
 		"Post-quantum key exchange is Off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
-		"does not support the key exchange group NIST P-256 &#43; ML-KEM-768":      with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
+		"does not support the key exchange group NIST P-256 &#43; ML-KEM-768":     with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
 		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
 		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
 		"Unknown post-quantum mode":                                               with(url.Values{"pqc": {"maybe"}}),
@@ -1664,8 +1685,8 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	// A rejected form comes back as it was sent, and the page does not show
 	// its hostname as one in use.
-	w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"test"}, "name": {"kiosk.local"}, "contact": {"it@example.com"}, "key": {"rsa"}, "method": {"http"}, "provider": {"route53"}})
-	for _, want := range []string{`name="name" value="kiosk.local"`, `name="contact" value="it@example.com"`, `name="key" value="rsa" checked`, `name="method" value="http" checked`, `<option value="route53" selected>route53</option>`, "<dt>Method</dt><dd>Manual</dd>"} {
+	w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"test"}, "name": {"kiosk.local"}, "contact": {"it@example.com"}, "key": {"rsa3072"}, "method": {"http"}, "provider": {"route53"}})
+	for _, want := range []string{`name="name" value="kiosk.local"`, `name="contact" value="it@example.com"`, `name="key" value="rsa3072" checked`, `name="method" value="http" checked`, `<option value="route53" selected>route53</option>`, "<dt>Method</dt><dd>Manual</dd>"} {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("a rejected form: status %d, want 400 and %s", w.Code, want)
 		}
@@ -1705,7 +1726,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		t.Fatalf("turning off: %d", w.Code)
 	}
 	terms := "https://ca.example.net/terms.pdf"
-	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa"},
+	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa3072"},
 		"method": {system.MethodPersist}, "provider": {"cloudflare"}}
 	w = f.request("POST", "/admin/certificate/acme", session, form)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. The test starts now") {
@@ -1720,7 +1741,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		}
 	}
 	a := f.system.Request().ACME
-	if a.Name != "kiosk.example.com" || a.Contact != "it@example.com" || a.Key != system.KeyRSA || a.Test != f.system.Request().Serial || a.On || a.Terms != "" ||
+	if a.Name != "kiosk.example.com" || a.Contact != "it@example.com" || a.Key != certs.KeyRSA || a.Test != f.system.Request().Serial || a.On || a.Terms != "" ||
 		a.Method != system.MethodPersist || a.Provider != "" {
 		t.Errorf("saved %+v", a)
 	}
@@ -1734,7 +1755,7 @@ func TestLetsEncryptCard(t *testing.T) {
 
 	// The test reached the CA, which named its agreement. Until Let's
 	// Encrypt is turned on, the card gives the date to renew by by hand.
-	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, f.now)
+	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, "", f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1749,7 +1770,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	body := page()
 	for _, want := range []string{`<code id="record">_validation-persist.kiosk.example.com TXT &#34;letsencrypt.org; accounturi=`,
 		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Subscriber agreement: accept it above, then select Get certificate.</span></li>", `<li class="wait">`,
-		"<dd>lego 5.5.2</dd>", `value="rsa" checked`,
+		"<dd>lego 5.5.2</dd>", `value="rsa3072" checked`,
 		`<option value="cloudflare">Cloudflare (cloudflare)</option><option value="dnsupdate" selected>DNS Update (RFC2136) (dnsupdate)</option><option value="bare">bare</option>`,
 		"<dt>Account binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>", `<div class="slot" id="agreement">`, `<div class="slot" id="progress">`} {
 		if !strings.Contains(body, want) {
@@ -1781,7 +1802,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			t.Errorf("turning on with the agreement %q: %d, want 400 with %q", terms, w.Code, want)
 		}
 	}
-	form = url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}, "key": {"rsa"}}
+	form = url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}, "key": {"rsa3072"}}
 	if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusOK || !f.system.Request().ACME.On || f.system.Request().ACME.Terms != terms {
 		t.Errorf("turning on: %d %+v", w.Code, f.system.Request().ACME)
 	} else {
@@ -2067,9 +2088,9 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 	// comes back as it was typed, without what was typed for the provider
 	// shown before; a provider with two credentials folds the rest.
 	body = preview("another provider is chosen", http.StatusOK, fields+"Cloudflare without saving the settings.",
-		url.Values{"provider": {"cloudflare"}, "name": {"typed.example.com"}, "contact": {"it@example.com"}, "key": {"rsa"}, "method": {""}, "do": {"on"},
+		url.Values{"provider": {"cloudflare"}, "name": {"typed.example.com"}, "contact": {"it@example.com"}, "key": {"rsa3072"}, "method": {""}, "do": {"on"},
 			"var.DNSUPDATE_NAMESERVER": {other}, "var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}, "replace": {"on"}})
-	for _, want := range []string{part, `name="name" value="typed.example.com"`, `name="contact" value="it@example.com"`, `name="key" value="rsa" checked`, `name="method" value="" checked`,
+	for _, want := range []string{part, `name="name" value="typed.example.com"`, `name="contact" value="it@example.com"`, `name="key" value="rsa3072" checked`, `name="method" value="" checked`,
 		`<option value="cloudflare" selected>Cloudflare (cloudflare)</option><option value="dnsupdate">DNS Update (RFC2136) (dnsupdate)</option>`,
 		`name="var.CLOUDFLARE_EMAIL"`, `name="var.CLOUDFLARE_DNS_API_TOKEN"`, "<details>", `name="var.CLOUDFLARE_TTL"`, "<dt>Method</dt><dd>Manual</dd>"} {
 		if !strings.Contains(body, want) {
@@ -2218,7 +2239,7 @@ func TestLetsEncryptTurnOnTestsWhatIsUntested(t *testing.T) {
 		"A certificate is ordered now and installed when it passes its checks."
 	passed := system.ACME{Name: "kiosk.example.com"}.For(time.Time{}, 1)
 	failed, other, rsa := passed, passed, passed
-	failed.Problem, other.Name, rsa.Key = "The name server refused the update.", "other.example.com", system.KeyRSA
+	failed.Problem, other.Name, rsa.Key = "The name server refused the update.", "other.example.com", certs.KeyRSA
 	for what, tt := range map[string]struct {
 		tested *system.ACMERun
 		form   url.Values

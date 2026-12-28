@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"crypto/ecdsa"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
@@ -805,15 +803,8 @@ func issued(certificate, key []byte, a system.ACME, c acmeConfig, now time.Time)
 	if !slices.Equal(leaf.DNSNames, []string{a.Name}) || len(leaf.IPAddresses) > 0 {
 		return nil, "The issued certificate is not for " + a.Name + " alone."
 	}
-	switch public := leaf.PublicKey.(type) {
-	case *rsa.PublicKey:
-		if a.Key != system.KeyRSA {
-			return nil, "The issued certificate's key is not the type chosen."
-		}
-	case *ecdsa.PublicKey:
-		if a.Key == system.KeyRSA || public.Curve.Params().BitSize != 256 {
-			return nil, "The issued certificate's key is not the type chosen."
-		}
+	if chosen, _ := certs.KeyFor(a.Key); !chosen.Is(leaf.PublicKey) {
+		return nil, "The issued certificate's key is not the type chosen."
 	}
 	for _, cert := range append([]*x509.Certificate{leaf}, bundle.Chain...) {
 		if issuer := strings.ToUpper(cert.Issuer.String()); strings.Contains(issuer, "STAGING") || strings.Contains(issuer, "FAKE LE") {

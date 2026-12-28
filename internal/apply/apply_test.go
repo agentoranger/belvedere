@@ -457,7 +457,7 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	offered := func(name string) string { return filepath.Join(b.paths.Data, system.Folder, name) }
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,9 +497,9 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 
 	// The service's folder is validated here again, whatever the page
 	// checked.
-	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, "", noon)
 	_, otherKey, _ := other.PEM()
-	old, _ := certs.SelfSigned([]string{"old.example.com"}, noon.AddDate(-3, 0, 0))
+	old, _ := certs.SelfSigned([]string{"old.example.com"}, "", noon.AddDate(-3, 0, 0))
 	oldCert, oldKey, _ := old.PEM()
 	for want, pair := range map[string][2]string{
 		"The private key does not match":   {string(certificate), string(otherKey)},
@@ -525,7 +525,7 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 
 	// A certificate with which the web server does not start is removed
 	// again.
-	next, _ := certs.SelfSigned([]string{"next.example.com"}, noon)
+	next, _ := certs.SelfSigned([]string{"next.example.com"}, "", noon)
 	if err := b.desk.Offer(next); err != nil {
 		t.Fatal(err)
 	}
@@ -541,9 +541,9 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 // request, and the page would show as applied a certificate root refused.
 func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
 	t.Parallel()
-	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, "", noon)
 	_, otherKey, _ := other.PEM()
-	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, "", noon)
 	certificate, key, _ := good.PEM()
 	for name, c := range map[string]struct {
 		// saved makes the installation one whose request root has answered;
@@ -606,9 +606,9 @@ func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
 // taken with the later one.
 func TestOfferFoundBesideAnEarlierUnansweredRequestWaitsForItsOwn(t *testing.T) {
 	t.Parallel()
-	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, "", noon)
 	_, otherKey, _ := other.PEM()
-	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, "", noon)
 	certificate, _, _ := good.PEM()
 	const want = "The private key does not match"
 	for name, later := range map[string]bool{"answered with its own request": false, "answered with a request that overtook its own": true} {
@@ -648,9 +648,9 @@ func TestOfferFoundBesideAnEarlierUnansweredRequestWaitsForItsOwn(t *testing.T) 
 func TestRemovedRequestLeavesNoProblemOfARefusedCertificate(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
-	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, "", noon)
 	_, otherKey, _ := other.PEM()
-	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, "", noon)
 	certificate, _, _ := good.PEM()
 	b.write(filepath.Join(b.paths.Data, system.Folder, system.Offered), string(certificate)+string(otherKey))
 	b.announce()
@@ -680,7 +680,7 @@ func TestCertificateOfferedAfterARemovedRequestIsInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.run(noon.Add(time.Minute))
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", noon)
 	if err != nil {
 		t.Fatal(err)
 	}

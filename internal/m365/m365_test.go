@@ -1172,7 +1172,7 @@ func TestStoredCredentialMustBeRSAKeyWithItsCertificate(t *testing.T) {
 	if rsaKey == nil {
 		t.Fatal("the stand-in's credential does not start with a key")
 	}
-	other, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	other, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

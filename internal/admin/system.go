@@ -303,10 +303,8 @@ type certificatePage struct {
 	// Pending is a signing request (CSR) whose certificate is not in force
 	// yet.
 	Pending string
-	// Names prefills the two forms that create a certificate, and RSA is the
-	// choice of key in a signing request.
-	Names        string
-	RSA          bool
+	// Names and Key prefill the two forms that create a certificate.
+	Names, Key   string
 	Organization string
 	Answer       answer
 	// ACME is the Let's Encrypt card.
@@ -342,7 +340,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 // as it was sent.
 func (h *Handler) certificateSent(r *http.Request) content {
 	page := h.certificateData(r)
-	page.Names, page.RSA = r.PostFormValue("names"), r.PostFormValue("key") == certs.KeyRSA
+	page.Names, page.Key = r.PostFormValue("names"), r.PostFormValue("key")
 	if r.PostForm.Has("organization") {
 		page.Organization = r.PostFormValue("organization")
 	}
@@ -394,7 +392,7 @@ func names(r *http.Request) []string {
 }
 
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
-	bundle, err := certs.SelfSigned(names(r), h.now())
+	bundle, err := certs.SelfSigned(names(r), r.PostFormValue("key"), h.now())
 	if h.unsaved(w, r, user, err, func() content { return h.certificateSent(r) }) {
 		return
 	}
@@ -404,11 +402,7 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 // requestCertificate generates a CSR for a CA to sign; its private key stays
 // on this server.
 func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
-	kind := certs.KeyECDSA
-	if r.PostFormValue("key") == certs.KeyRSA {
-		kind = certs.KeyRSA
-	}
-	key, request, err := certs.Request(names(r), formValue(r, "organization"), kind)
+	key, request, err := certs.Request(names(r), formValue(r, "organization"), r.PostFormValue("key"))
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}

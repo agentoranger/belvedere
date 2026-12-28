@@ -382,7 +382,7 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 
 	info := Describe(p.leaf, []*x509.Certificate{p.authority})
 	if info.Subject != "visitor.example.com" || info.Issuer != "Example Issuing" || strings.Join(info.Names, " ") != "visitor.example.com 192.0.2.5" ||
-		info.Key != "ECDSA (P-256)" || info.SelfSigned || !info.Stapling || len(info.Fingerprint) != 95 || strings.Join(info.Chain, "") != "Example Issuing" {
+		info.Key != "ECDSA (NIST P-256)" || info.SelfSigned || !info.Stapling || len(info.Fingerprint) != 95 || strings.Join(info.Chain, "") != "Example Issuing" {
 		t.Errorf("Describe returned %+v; want the subject, issuer, names, key type, fingerprint and chain of the server certificate, not self-signed, with stapling", info)
 	}
 	if alone := Describe(p.leaf, nil); alone.Stapling || !alone.Responder {
@@ -523,7 +523,7 @@ func TestAuthorities(t *testing.T) {
 
 func TestSelfSignedCredentialAndRequest(t *testing.T) {
 	t.Parallel()
-	bundle, err := SelfSigned([]string{" Visitor.Example.com ", "192.0.2.5", "", "::1"}, now)
+	bundle, err := SelfSigned([]string{" Visitor.Example.com ", "192.0.2.5", "", "::1"}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,13 +538,13 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		t.Errorf("Parse on the self-signed certificate and its key: notes %v, error %v; want no notes and no error", notes, err)
 	}
 	for _, hosts := range [][]string{nil, {""}, {"not a name"}, {"visitor.example.com/admin"}, {"-x.example.com"}, {"a..b"}, make([]string, 0)} {
-		if _, err := SelfSigned(hosts, now); problem(err) == "" {
+		if _, err := SelfSigned(hosts, "", now); problem(err) == "" {
 			t.Errorf("SelfSigned for the hosts %q: error %v, want a Problem", hosts, err)
 		}
 	}
 
 	// With addresses only, the certificate is named for the application.
-	only, err := SelfSigned([]string{"192.0.2.5"}, now)
+	only, err := SelfSigned([]string{"192.0.2.5"}, "", now)
 	if err != nil {
 		t.Fatalf("SelfSigned for the address 192.0.2.5 alone: error %v, want a certificate", err)
 	}
@@ -559,14 +559,55 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if leaf := proof.Leaf; !selfSigned(leaf) || leaf.IsCA || leaf.Subject.CommonName != brand.Name || len(leaf.DNSNames) != 0 ||
-		keyWords(leaf.PublicKey) != "RSA (3072 bits)" || leaf.NotAfter.Sub(now) < 700*24*time.Hour || !SamePublic(leaf.PublicKey, proof.Key.Public()) {
+		keyWords(leaf.PublicKey) != "RSA (3072-bit)" || leaf.NotAfter.Sub(now) < 700*24*time.Hour || !SamePublic(leaf.PublicKey, proof.Key.Public()) {
 		t.Errorf("credential certificate: %+v; want a self-signed certificate that is not a CA, names the application and no host, has a 3072-bit RSA key that matches the bundle's key and is valid for at least 700 days", Describe(leaf, nil))
+	}
+
+	// Every algorithm that is offered generates a key of its own kind, in
+	// the words that a page has for it.
+	var labels []string
+	made := map[Key]crypto.PublicKey{}
+	for _, k := range Keys {
+		key, err := newKey(k.Value)
+		if err != nil {
+			t.Fatalf("a key of the algorithm %q: %v", k.Value, err)
+		}
+		if found, known := KeyFor(k.Value); !known || found != k || keyWords(key.Public()) != k.Label {
+			t.Errorf("the algorithm %q is known: %t, as %+v; its key is called %q, want %q", k.Value, known, found, keyWords(key.Public()), k.Label)
+		}
+		labels, made[k] = append(labels, k.Label), key.Public()
+	}
+	for _, k := range Keys {
+		for of, key := range made {
+			if k.Is(key) != (of == k) {
+				t.Errorf("a key of the algorithm %q is of the algorithm %q: %t", of.Value, k.Value, k.Is(key))
+			}
+		}
+	}
+	if want := "ECDSA (NIST P-256), ECDSA (NIST P-384), RSA (2048-bit), RSA (3072-bit), RSA (4096-bit)"; strings.Join(labels, ", ") != want {
+		t.Errorf("the key algorithms are %q, want %q", labels, want)
+	}
+	for _, kind := range []string{"ecdsa", "rsa", "ed25519", "rsa1024", "RSA3072"} {
+		if _, known := KeyFor(kind); known {
+			t.Errorf("the algorithm %q is known", kind)
+		}
+		if _, err := SelfSigned([]string{"visitor.example.com"}, kind, now); problem(err) != "Unknown key type." {
+			t.Errorf("a self-signed certificate with a key of the algorithm %q: %v, want the Problem \"Unknown key type.\"", kind, err)
+		}
+	}
+	if (Key{}).Is(made[Keys[0]]) {
+		t.Error("a key is of the algorithm that is none")
+	}
+	for kind, want := range map[string]string{"ec384": "ECDSA (NIST P-384)", "rsa2048": "RSA (2048-bit)"} {
+		if bundle, err := SelfSigned([]string{"visitor.example.com"}, kind, now); err != nil || Describe(bundle.Leaf, nil).Key != want {
+			t.Errorf("a self-signed certificate with a key of the algorithm %q: error %v, want a key that is called %q", kind, err, want)
+		}
 	}
 
 	// A signing request: the CA signs it, and Pair combines the issued
 	// certificate with the key.
 	p := newPKI(t)
-	for _, kind := range []string{KeyECDSA, KeyRSA} {
+	for _, kind := range []string{"", KeyRSA} {
 		key, text, err := Request([]string{"visitor.example.com", "192.0.2.5"}, "Example Aerospace", kind)
 		if err != nil {
 			t.Fatal(err)
@@ -605,7 +646,7 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		}
 	}
 	// A request for addresses only is named for the first of them.
-	_, text, err := Request([]string{"192.0.2.5", "192.0.2.6"}, "", KeyECDSA)
+	_, text, err := Request([]string{"192.0.2.5", "192.0.2.6"}, "", "")
 	if err != nil {
 		t.Fatalf("Request for two addresses and no host name: error %v, want a signing request", err)
 	}
@@ -786,9 +827,9 @@ func TestParsePublicKeyRules(t *testing.T) {
 		{"a P-256 key", onCurve(elliptic.P256()), ""},
 		// The web server would serve the next two, and no Chromium browser
 		// could then connect to it.
-		{"a P-521 key", onCurve(elliptic.P521()), "The certificate's public key uses an unsupported curve. Use ECDSA on P-256 or P-384, or RSA."},
-		{"an Ed25519 key", edwards, "The certificate's public key type is not supported. Use RSA of 2,048 bits or more, or ECDSA on P-256 or P-384."},
-		{"a P-224 key", onCurve(elliptic.P224()), "The certificate's public key uses an unsupported curve. Use ECDSA on P-256 or P-384, or RSA."},
+		{"a P-521 key", onCurve(elliptic.P521()), "The certificate's public key uses an unsupported curve. Use ECDSA (NIST P-256), ECDSA (NIST P-384) or RSA (2048-bit or larger)."},
+		{"an Ed25519 key", edwards, "The certificate's public key type is not supported. Use ECDSA (NIST P-256), ECDSA (NIST P-384) or RSA (2048-bit or larger)."},
+		{"a P-224 key", onCurve(elliptic.P224()), "The certificate's public key uses an unsupported curve. Use ECDSA (NIST P-256), ECDSA (NIST P-384) or RSA (2048-bit or larger)."},
 	}
 	for _, test := range tests {
 		leaf := issue(t, func(c *x509.Certificate) {

@@ -328,9 +328,9 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 
 func TestOnlyTheCertificateTheACMEClientIssuedIsCheckedForTrust(t *testing.T) {
 	t.Parallel()
-	issued, _ := certs.SelfSigned([]string{acmeName}, noon)
-	imported, _ := certs.SelfSigned([]string{acmeName}, noon)
-	two, _ := certs.SelfSigned([]string{acmeName, "www." + acmeName}, noon)
+	issued, _ := certs.SelfSigned([]string{acmeName}, "", noon)
+	imported, _ := certs.SelfSigned([]string{acmeName}, "", noon)
+	two, _ := certs.SelfSigned([]string{acmeName, "www." + acmeName}, "", noon)
 	fingerprint := func(b *certs.Bundle) string { return certs.Describe(b.Leaf, nil).Fingerprint }
 	for _, c := range []struct {
 		what        string
@@ -495,7 +495,11 @@ func TestIssuedCertificatesAreChecked(t *testing.T) {
 		{"another name", ca, ecKey(t), []string{"other.example.net"}, a, "is not for kiosk.example.net alone"},
 		{"a name more", ca, ecKey(t), []string{acmeName, "other.example.net"}, a, "alone"},
 		{"RSA for ECDSA", ca, rsaKey, []string{acmeName}, a, "not the type chosen"},
-		{"ECDSA for RSA", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: system.KeyRSA}, "not the type chosen"},
+		{"ECDSA for RSA", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: certs.KeyRSA}, "not the type chosen"},
+		{"RSA as chosen", ca, rsaKey, []string{acmeName}, system.ACME{Name: acmeName, Key: "rsa2048"}, ""},
+		{"RSA of another size", ca, rsaKey, []string{acmeName}, system.ACME{Name: acmeName, Key: certs.KeyRSA}, "not the type chosen"},
+		{"ECDSA on another curve", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: "ec384"}, "not the type chosen"},
+		{"a type that is none", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: "dsa"}, "not the type chosen"},
 		{"untrusted", other, ecKey(t), []string{acmeName}, a, "does not chain to a trusted root"},
 	} {
 		certificate, key := x.ca.issue(t, x.key, x.names...)
@@ -556,17 +560,17 @@ func TestACMEOrdersAtOnceAfterTheKeyTypeChanges(t *testing.T) {
 	if strings.Contains(ran+b.run(noon.Add(2*time.Minute+time.Second)), startedRun) {
 		t.Errorf("the certificate that was just installed was ordered again: %q", ran)
 	}
-	on.Key = system.KeyRSA
+	on.Key = certs.KeyRSA
 	b.acme(on)
 	if ran := b.run(noon.Add(3 * time.Minute)); strings.Contains(ran, startedRun) {
 		t.Errorf("another key type was ordered before its test passed: %q", ran)
 	}
-	b.finish(acme.Result{At: noon.Add(4 * time.Minute), Name: acmeName, Key: system.KeyRSA, Mode: acme.ModeTest}, nil, nil)
-	if ran := b.run(noon.Add(5 * time.Minute)); !strings.Contains(ran, startedRun) || b.job().Mode != acme.ModeOrder || b.job().Key != system.KeyRSA {
+	b.finish(acme.Result{At: noon.Add(4 * time.Minute), Name: acmeName, Key: certs.KeyRSA, Mode: acme.ModeTest}, nil, nil)
+	if ran := b.run(noon.Add(5 * time.Minute)); !strings.Contains(ran, startedRun) || b.job().Mode != acme.ModeOrder || b.job().Key != certs.KeyRSA {
 		t.Fatalf("after the test of another key type passed, the run ran %q for %+v; want an order for it at once", ran, b.job())
 	}
 	// A failed order of it waits as any failed order does.
-	failed := acme.Result{At: noon.Add(6 * time.Minute), Name: acmeName, Key: system.KeyRSA, Mode: acme.ModeOrder}
+	failed := acme.Result{At: noon.Add(6 * time.Minute), Name: acmeName, Key: certs.KeyRSA, Mode: acme.ModeOrder}
 	failed.Problem = "The CA refused the order."
 	b.finish(failed, nil, nil)
 	b.run(noon.Add(7 * time.Minute))

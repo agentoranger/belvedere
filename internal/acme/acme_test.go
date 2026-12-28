@@ -146,8 +146,10 @@ func TestArgumentsNameTheKeyAndTheResolvers(t *testing.T) {
 	}{
 		{"the default key", "", []string{"192.0.2.53:53"},
 			"--cert.name kiosk.example.net --key-type EC256 --no-random-sleep --dns dnsupdate --dns.resolvers 192.0.2.53:53"},
-		{"an RSA key", system.KeyRSA, []string{"192.0.2.53:53"},
-			"--cert.name kiosk.example.net-rsa --key-type RSA3072 --no-random-sleep --dns dnsupdate --dns.resolvers 192.0.2.53:53"},
+		{"an RSA key", "rsa3072", []string{"192.0.2.53:53"},
+			"--cert.name kiosk.example.net-rsa3072 --key-type RSA3072 --no-random-sleep --dns dnsupdate --dns.resolvers 192.0.2.53:53"},
+		{"a P-384 key", "ec384", nil,
+			"--cert.name kiosk.example.net-ec384 --key-type EC384 --no-random-sleep --dns dnsupdate"},
 		{"no resolvers of the job's", "", nil,
 			"--cert.name kiosk.example.net --key-type EC256 --no-random-sleep --dns dnsupdate"},
 	} {
@@ -574,7 +576,7 @@ func TestRunReportsTheRecordToPublish(t *testing.T) {
 
 func TestNamesAndFolders(t *testing.T) {
 	t.Parallel()
-	if CertName("kiosk.example.net", "") != "kiosk.example.net" || CertName("kiosk.example.net", system.KeyRSA) != "kiosk.example.net-rsa" {
+	if CertName("kiosk.example.net", "") != "kiosk.example.net" || CertName("kiosk.example.net", "rsa3072") != "kiosk.example.net-rsa3072" {
 		t.Error("certificate names")
 	}
 	if Folder("/h", ModeTest) == Folder("/h", ModeOrder) || Folder("/h", ModeOrder) != "/h/production" {

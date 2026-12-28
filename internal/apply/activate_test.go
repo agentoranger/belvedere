@@ -301,7 +301,7 @@ func TestRejectedChangeTouchesNothingInForce(t *testing.T) {
 func TestOfferedCertificateIsValidatedWhereItIsStaged(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestCertificateFromAnotherAuthorityNarrows(t *testing.T) {
 	}
 	selfSigned := func() []*x509.Certificate {
 		t.Helper()
-		bundle, err := certs.SelfSigned([]string{acmeName}, noon)
+		bundle, err := certs.SelfSigned([]string{acmeName}, "", noon)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1043,7 +1043,7 @@ func TestServedPolicyIsProvenAgain(t *testing.T) {
 func TestStatusReportsCertificateWithinItsWarning(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon.AddDate(-2, 0, 20))
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", noon.AddDate(-2, 0, 20))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -165,7 +165,7 @@ func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
 // the choices took away.
 func TestVerifyResumesASession(t *testing.T) {
 	t.Parallel()
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +196,11 @@ func TestVerifyResumesASession(t *testing.T) {
 
 func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 	t.Parallel()
-	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _ := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	other, _ := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
 	defaults := []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}
 	ecdsa := []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384}
 	tls12 := system.Defaults().Web
