@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -31,6 +32,9 @@ type browser struct {
 	// kiosk is the kiosk's address, which is in the names of the state files
 	// with the session cookie and with the setup code.
 	kiosk string
+	// host is the name under which it opens the kiosk's paths, where that is
+	// not the kiosk's first name.
+	host string
 }
 
 // trust returns a pool that holds only the lab's CA certificate.
@@ -46,7 +50,7 @@ func readFile(path string) string {
 	return string(body)
 }
 
-// dialer resolves the lab's two host names: the kiosk's to the kiosk
+// dialer resolves the lab's host names: the kiosk's two to the kiosk
 // address, and the identity provider's to 127.0.0.1.
 func dialer(kiosk string) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -55,7 +59,7 @@ func dialer(kiosk string) func(ctx context.Context, network, addr string) (net.C
 			return nil, err
 		}
 		switch host {
-		case kioskHost:
+		case kioskHost, tabletHost:
 			host = kiosk
 		case idpHost:
 			host = "127.0.0.1"
@@ -175,7 +179,7 @@ func (b *browser) do(method, path, contentType string, body io.Reader, header ..
 func (b *browser) try(method, path, contentType string, body io.Reader, header ...string) (page, error) {
 	target := path
 	if strings.HasPrefix(path, "/") {
-		target = "https://" + kioskHost + path
+		target = "https://" + cmp.Or(b.host, kioskHost) + path
 	}
 	req, err := http.NewRequest(method, target, body)
 	must(err)
@@ -209,7 +213,7 @@ func enrolled(kiosk string) *browser {
 func (b *browser) stay() *browser {
 	client := *b.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &browser{client: &client}
+	return &browser{client: &client, kiosk: b.kiosk, host: b.host}
 }
 
 func (b *browser) get(path string, header ...string) page {

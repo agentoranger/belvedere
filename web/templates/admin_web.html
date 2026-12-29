@@ -58,6 +58,17 @@ card holds a form of its own. The form's cards are laid out with them. */ -}}
   <label class="choice"><input type="checkbox" name="strict_sni"{{if .Web.StrictSNI}} checked{{end}}> Require matching TLS server name (SNI) <small>A Host header that differs is refused (421).</small></label>
   <p class="note">Recommended when every listed hostname is a DNS name.</p>
   <p class="note">Clients that connect by IP address are refused.</p>
+  <label class="choice"><input type="checkbox" name="split"{{if .Web.Split}} checked{{end}}> Separate administration and kiosk hostnames <small>Each hostname serves one audience.</small></label>
+  <label class="split">Administration hostnames <small>One per line.</small>
+    <textarea name="admin_names" aria-describedby="admin-names-hint" rows="2" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="admin.example.com">{{.AdminNames}}</textarea></label>
+  <p class="note split" id="admin-names-hint">They serve the staff pages alone.</p>
+  <label class="split">Guest kiosk hostnames <small>One per line.</small>
+    <textarea name="kiosk_names" aria-describedby="kiosk-names-hint" rows="2" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="kiosk.example.com">{{.KioskNames}}</textarea></label>
+  <p class="note split" id="kiosk-names-hint">They serve the tablet's page alone.</p>
+  <p class="note split">Every listed hostname belongs to exactly one of the two.</p>
+  <p class="note split">Requires both options above, and one certificate for all.</p>
+  <p class="note split">Let's Encrypt is disabled first: it covers one hostname.</p>
+  <p class="notice split">Save from an Administration hostname.</p>
   <details>
     <summary>Recovery instructions</summary>
     <p class="note">As root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
@@ -66,6 +77,69 @@ card holds a form of its own. The form's cards are laid out with them. */ -}}
   </details>
   </section>
 
+  <section class="card stack wide clients">
+  <h2>Client Certificates</h2>
+  <label class="unsplit">All hostnames <select name="clients" aria-describedby="clients-hint">{{range .Clients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <label class="split">Administration hostnames <select name="admin_clients" aria-describedby="clients-hint">{{range .AdminClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <label class="split">Guest kiosk hostnames <select name="kiosk_clients" aria-describedby="clients-hint">{{range .KioskClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <p class="note" id="clients-hint">Required refuses a connection without a certificate.</p>
+  <p class="note">Optional verifies a certificate if a client presents one.</p>
+  <p class="note unsplit">A hostname has one policy, whatever the path.</p>
+  <p class="note">A certificate adds to sign-in and enrollment and replaces neither.</p>
+  <p class="note">Requires listed hostnames with a matching server name.</p>
+  <p class="note">Requires TLS 1.3 only, and no trusted proxies.</p>
+  {{range .Authorities}}<fieldset>
+    <legend>Trusted CA Certificate</legend>
+    <dl>
+      <dt>Subject</dt><dd>{{.Subject}}</dd>
+      <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
+      <dt>Validity Period</dt><dd>{{.Valid}}</dd>
+      <dt>SHA-256 Fingerprint</dt><dd><code class="print">{{.Fingerprint}}</code></dd>
+    </dl>
+    {{with .State}}<p class="problem">{{.}}</p>{{end}}
+    <label class="choice unsplit"><input type="checkbox" name="ca_shared" value="{{.Print}}"{{if .Shared}} checked{{end}}> Trust for all hostnames</label>
+    <label class="choice split"><input type="checkbox" name="ca_admin" value="{{.Print}}"{{if .Admin}} checked{{end}}> Trust for Administration hostnames</label>
+    <label class="choice split"><input type="checkbox" name="ca_kiosk" value="{{.Print}}"{{if .Kiosk}} checked{{end}}> Trust for Guest kiosk hostnames</label>
+    <label class="choice"><input type="checkbox" name="ca_remove" value="{{.Print}}"{{if .Remove}} checked{{end}}> Remove this CA certificate</label>
+  </fieldset>
+  {{end}}<fieldset>
+    <legend>Add a CA Certificate</legend>
+    <label>CA certificate <small>PEM text of one certificate.</small>
+      <textarea name="ca_new" aria-describedby="ca-new-hint" rows="3" maxlength="16384" spellcheck="false" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----">{{.Pasted}}</textarea></label>
+    <p class="note" id="ca-new-hint">The authority's certificate, never a private key.</p>
+    <label class="choice unsplit"><input type="checkbox" name="ca_shared" value="new"{{if .New.Shared}} checked{{end}}> Trust for all hostnames</label>
+    <label class="choice split"><input type="checkbox" name="ca_admin" value="new"{{if .New.Admin}} checked{{end}}> Trust for Administration hostnames</label>
+    <label class="choice split"><input type="checkbox" name="ca_kiosk" value="new"{{if .New.Kiosk}} checked{{end}}> Trust for Guest kiosk hostnames</label>
+  </fieldset>
+  <p class="note">Up to 8 CA certificates. Trust two during a rotation.</p>
+  <p class="note">No revocation list is checked. Remove a CA to end its trust.</p>
+  <p class="note">A CA certificate that expires verifies no client.</p>
+  </section>
+
+  <section class="card stack wide http">
+  <h2>HTTP</h2>
+  <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Listens on UDP port 443.</small></label>
+  <fieldset>
+    <legend>Port 80</legend>
+    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS (default)</label>
+    <label class="choice"><input type="radio" name="http" value="acme"{{if eq .Web.HTTP "acme"}} checked{{end}}> ACME challenges only <small>Every other request receives 404.</small></label>
+    <label class="choice"><input type="radio" name="http" value="off"{{if eq .Web.HTTP "off"}} checked{{end}}> Disabled <small>HTTP-01 validation requires port 80.</small></label>
+  </fieldset>
+  <fieldset>
+    <legend>Timeouts</legend>
+    <label>Request headers <select name="header_timeout" aria-describedby="timeouts-hint">{{range .Headers}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label>Idle connections <select name="idle_timeout" aria-describedby="timeouts-hint">{{range .Idles}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <p class="note" id="timeouts-hint">Uploads and downloads have separate limits.</p>
+  </fieldset>
+  <fieldset>
+    <legend>Compression</legend>
+    {{range .Compress}}<label class="choice"><input type="checkbox" name="compress" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
+    {{end}}
+  </fieldset>
+  </section>
+  </div>
+
+  <div class="second">
   <section class="card stack wide access">
   <h2>Network Access</h2>
   <dl>
@@ -91,30 +165,6 @@ card holds a form of its own. The form's cards are laid out with them. */ -}}
   <p class="note">A request from another network receives 403.</p>
   <p class="note">Style sheets, scripts, logos and <code>/healthz</code> stay open to all networks.</p>
   <p class="note">ACME validation on port 80 is not restricted.</p>
-  </section>
-  </div>
-
-  <div class="second">
-  <section class="card stack wide http">
-  <h2>HTTP</h2>
-  <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Listens on UDP port 443.</small></label>
-  <fieldset>
-    <legend>Port 80</legend>
-    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS (default)</label>
-    <label class="choice"><input type="radio" name="http" value="acme"{{if eq .Web.HTTP "acme"}} checked{{end}}> ACME challenges only <small>Every other request receives 404.</small></label>
-    <label class="choice"><input type="radio" name="http" value="off"{{if eq .Web.HTTP "off"}} checked{{end}}> Disabled <small>HTTP-01 validation requires port 80.</small></label>
-  </fieldset>
-  <fieldset>
-    <legend>Timeouts</legend>
-    <label>Request headers <select name="header_timeout" aria-describedby="timeouts-hint">{{range .Headers}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-    <label>Idle connections <select name="idle_timeout" aria-describedby="timeouts-hint">{{range .Idles}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-    <p class="note" id="timeouts-hint">Uploads and downloads have separate limits.</p>
-  </fieldset>
-  <fieldset>
-    <legend>Compression</legend>
-    {{range .Compress}}<label class="choice"><input type="checkbox" name="compress" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
-    {{end}}
-  </fieldset>
   </section>
 
   <section class="card stack wide proxy">
@@ -243,12 +293,14 @@ says so while selected. */}}
 {{define "refused-by"}} data-off="[name=pqc][value={{.}}]"{{end}}
 {{define "pqc"}}<span class="pqc-{{.}}">Unsupported by the post-quantum configuration.</span>{{end}}
 {{define "not-fips"}}<span class="refused fips">Not allowed in FIPS 140-3 mode.</span>{{end}}
+{{define "client-mode"}}{{if eq . "required"}}Required{{else if eq . "optional"}}Optional{{else}}Disabled{{end}}{{end}}
 {{define "effective"}}
   <dt>Listening ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>HTTP versions</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>Port 80</dt><dd>{{if eq .HTTP "off"}}Disabled{{else if eq .HTTP "acme"}}ACME challenges only{{else}}Redirect to HTTPS{{end}}</dd>
   <dt>HSTS header</dt><dd><code>{{.HSTS}}</code></dd>
-  <dt>Hostnames</dt><dd class="lines">{{if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
+  <dt>Hostnames</dt><dd class="lines">{{if .Split}}{{range .StaffNames}}<span><code>{{.}}</code> Administration</span>{{end}}{{range .KioskNames}}<span><code>{{.}}</code> Guest kiosk</span>{{end}}{{else if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
+  <dt>Client certificates</dt><dd class="lines">{{if .Split}}<span>Administration: {{template "client-mode" .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span><span>Guest kiosk: {{template "client-mode" .KioskClients}}{{with .KioskTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span>{{else}}{{template "client-mode" .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}{{end}}</dd>
   <dt>TLS server name</dt><dd>{{if .StrictSNI}}Must match the Host header{{else}}Not required{{end}}</dd>
   <dt>Administration networks</dt><dd class="lines">{{range .Staff}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
   <dt>Guest kiosk networks</dt><dd class="lines">{{range .Guests}}<code>{{.}}</code>{{else}}Any{{end}}</dd>

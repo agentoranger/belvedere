@@ -282,6 +282,16 @@ type Effective struct {
 	// selected ones, for the page.
 	Listen    string
 	Addresses []string
+	// Split reports that each hostname serves one audience: StaffNames the
+	// staff pages and KioskNames the kiosk.
+	Split                  bool
+	StaffNames, KioskNames []string
+	// StaffClients and KioskClients are the client authentication of the
+	// hostnames that serve each audience, the same for both while they share
+	// their hostnames. StaffTrust and KioskTrust are the authorities that a
+	// client's certificate is verified against there, by fingerprint.
+	StaffClients, KioskClients string
+	StaffTrust, KioskTrust     []string
 }
 
 // RequireFIPS returns the choices with FIPS mode required, without the groups
@@ -385,6 +395,29 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	if e.Binds, e.Listen = w.Binds(), w.Listen; w.Listen == ListenSelected {
 		e.Addresses = w.Addresses
 	}
+	if e.Split = w.Split; w.Split {
+		e.StaffNames, e.KioskNames = w.AdminNames, w.KioskNames
+	}
+	for _, site := range w.Sites() {
+		var trust []string
+		if site.Clients != "" {
+			for _, certificate := range site.Trusted {
+				trust = append(trust, Print(certificate))
+			}
+		}
+		if site.Staff {
+			e.StaffClients, e.StaffTrust = site.Clients, trust
+		}
+		if site.Kiosk {
+			e.KioskClients, e.KioskTrust = site.Clients, trust
+		}
+	}
+	// One certificate serves every hostname, so a hostname that it does not
+	// cover would meet a warning that the other audience's never shows.
+	if bare := w.Uncovered(leaf); len(bare) > 0 {
+		return e, web.Problem("The certificate does not cover " + strings.Join(bare, ", ") + ". Separate hostnames require one certificate that covers every listed hostname. " +
+			"On the TLS Certificate page, import such a certificate or create a signing request for all of them, then save again.")
+	}
 	for _, group := range w.Groups {
 		if slices.Contains(caps.Unsure, group) {
 			return e, web.Problem("Caddy's support for the key exchange group " + label(Groups, group) + " is not determined yet. Select Refresh capabilities, then save again.")
@@ -440,12 +473,20 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	return e, nil
 }
 
+// Moves reports whether n gives a hostname to one audience that e gives to
+// both, or to the other one: a session and a tablet's cookie stay with their
+// hostname, and no longer reach what they reached.
+func (e Effective) Moves(n Effective) bool {
+	return n.Split && (!e.Split || !slices.Equal(e.StaffNames, n.StaffNames) || !slices.Equal(e.KioskNames, n.KioskNames))
+}
+
 // Lost lists what the policy e accepts and n refuses, each as the end of the
 // sentence "These settings refuse ...": a TLS version, a group or a suite
 // taken away, FIPS mode turned on, a hostname no longer answered, a server
-// name that must match, networks that an audience is restricted to, and
-// addresses no longer listened on. Port 80 is not among them: the browser
-// that asks for a change is connected to port 443.
+// name that must match, networks that an audience is restricted to,
+// addresses no longer listened on, hostnames given to one audience, and
+// client certificates asked for or no longer trusted. Port 80 is not among
+// them: the browser that asks for a change is connected to port 443.
 func (e Effective) Lost(n Effective) []string {
 	var lost []string
 	if e.TLS12 && !n.TLS12 {
@@ -498,6 +539,24 @@ func (e Effective) Lost(n Effective) []string {
 	// connects to.
 	if n.Binds != nil && !slices.Equal(e.Binds, n.Binds) {
 		lost = append(lost, "connections to addresses of this server that are not selected")
+	}
+	if e.Moves(n) {
+		lost = append(lost, "requests to the staff pages under a kiosk hostname, and to the kiosk under an administration hostname")
+	}
+	for _, audience := range []struct {
+		was, next   string
+		had, trusts []string
+		what        string
+	}{{e.StaffClients, n.StaffClients, e.StaffTrust, n.StaffTrust, "the staff pages"}, {e.KioskClients, n.KioskClients, e.KioskTrust, n.KioskTrust, "the kiosk"}} {
+		// An authority that is no longer trusted refuses the certificates
+		// that it issued, which were accepted.
+		gone := slices.ContainsFunc(audience.had, func(print string) bool { return !slices.Contains(audience.trusts, print) })
+		switch {
+		case audience.next == ClientsRequired && (audience.was != ClientsRequired || gone):
+			lost = append(lost, "connections to "+audience.what+" without a certificate from a trusted client CA")
+		case audience.next == ClientsOptional && (audience.was == "" || gone):
+			lost = append(lost, "connections to "+audience.what+" that present a certificate from no trusted client CA")
+		}
 	}
 	return lost
 }

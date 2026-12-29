@@ -149,6 +149,21 @@ type Web struct {
 	// while another choice is made.
 	Listen    string   `json:"listen,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
+	// Split gives each listed hostname to one audience: AdminNames serve the
+	// staff pages alone and KioskNames the kiosk alone, and together they are
+	// Names. Both lists are kept while the hostnames are not separate.
+	Split      bool     `json:"split,omitempty"`
+	AdminNames []string `json:"admin_names,omitempty"`
+	KioskNames []string `json:"kiosk_names,omitempty"`
+	// Clients is the client authentication of hostnames that serve both
+	// audiences, and AdminClients and KioskClients that of each audience's
+	// hostnames while they are separate: ClientsOptional, ClientsRequired or
+	// empty. Authorities are the CA certificates that a client's certificate
+	// is verified against, each with where it is trusted.
+	Clients      string      `json:"clients,omitempty"`
+	AdminClients string      `json:"admin_clients,omitempty"`
+	KioskClients string      `json:"kiosk_clients,omitempty"`
+	Authorities  []Authority `json:"authorities,omitempty"`
 }
 
 // Updates is the schedule for automatic update runs.
@@ -175,7 +190,8 @@ type Updates struct {
 // certificates from Let's Encrypt. Format 2 adds the logs' retention period.
 // Format 3 adds port 80 for challenges only, the matching server name, the
 // HSTS header, the two requests of the Verification card, the networks of
-// each audience, the trusted proxies and the listening addresses.
+// each audience, the trusted proxies, the listening addresses, separate
+// hostnames for the two audiences, and client certificates.
 const Format = 3
 
 // ErrNewer is returned for a request in a format newer than Format, as after
@@ -288,32 +304,15 @@ func (w Web) Clean() (Web, error) {
 	if w.Compress, ok = pick(Encodings, w.Compress); !ok {
 		return w, web.Problem("Unknown compression method.")
 	}
-	names := []string{}
-	for _, name := range w.Names {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if name == "" || slices.Contains(names, name) {
-			continue
-		}
-		// An IPv6 address is taken with or without the brackets that a URL
-		// has around it, and kept as net/netip writes it, which is how a
-		// browser sends it. The parser of host names is shared with outbound
-		// destinations and stays as it is.
-		if address, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")); err == nil && address.Is6() && address.Zone() == "" {
-			name = address.Unmap().String()
-		} else if !certs.HostName(name) {
-			return w, web.Problem("Invalid hostname or IP address: \"" + name + "\". Omit https://, the port and any path, for example visitor.example.com.")
-		}
-		if slices.Contains(names, name) {
-			continue
-		}
-		names = append(names, name)
-		// The limit is checked inside the loop, so a list of any length
-		// costs no more work than this.
-		if len(names) > maxNames {
-			return w, web.Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", maxNames))
-		}
+	names, err := hostnames(w.Names)
+	if err != nil {
+		return w, err
 	}
-	w.Names = names
+	// The list of an installation without one is stored as an empty list,
+	// as every release has stored it.
+	if w.Names = names; names == nil {
+		w.Names = []string{}
+	}
 	if w.Restrict && len(names) == 0 {
 		return w, web.Problem("At least one hostname or address is required to restrict access.")
 	}
@@ -327,6 +326,37 @@ func (w Web) Clean() (Web, error) {
 		w = w.Earlier()
 	}
 	return w.cleanNetworks()
+}
+
+// hostnames returns a list of hostnames and addresses in canonical form,
+// without duplicates and nil for none, or the problem with an entry.
+func hostnames(list []string) ([]string, error) {
+	var names []string
+	for _, name := range list {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" || slices.Contains(names, name) {
+			continue
+		}
+		// An IPv6 address is taken with or without the brackets that a URL
+		// has around it, and kept as net/netip writes it, which is how a
+		// browser sends it. The parser of host names is shared with outbound
+		// destinations and stays as it is.
+		if address, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")); err == nil && address.Is6() && address.Zone() == "" {
+			name = address.Unmap().String()
+		} else if !certs.HostName(name) {
+			return nil, web.Problem("Invalid hostname or IP address: \"" + name + "\". Omit https://, the port and any path, for example visitor.example.com.")
+		}
+		if slices.Contains(names, name) {
+			continue
+		}
+		names = append(names, name)
+		// The limit is checked inside the loop, so a list of any length
+		// costs no more work than this.
+		if len(names) > maxNames {
+			return nil, web.Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", maxNames))
+		}
+	}
+	return names, nil
 }
 
 // cleanNetworks checks the choices about addresses: who may send requests,
@@ -372,7 +402,7 @@ func (w Web) cleanNetworks() (Web, error) {
 	if w.Addresses = addresses; len(addresses) == 0 {
 		w.Addresses = nil
 	}
-	return w, nil
+	return w.cleanHosts()
 }
 
 // Address reports whether a name of the list is an IP address, for which a
@@ -395,10 +425,15 @@ const PortClosed = web.Problem("Let's Encrypt validates the hostname by HTTP-01,
 	"On the Web Server page, select Redirect to HTTPS or ACME challenges only for port 80. " +
 	"To disable port 80, first select another validation method on the TLS Certificate page, or disable Let's Encrypt there.")
 
-// portClosed returns PortClosed for a request that asks for both.
-func (r *Request) portClosed() error {
-	if r.Web.HTTP == HTTPOff && r.ACME.HTTP01() {
+// conflict returns why the web server's choices and those for certificates
+// from Let's Encrypt cannot both be saved, or nil: PortClosed, or
+// SplitOrdered for separate hostnames beside an order for one.
+func (r *Request) conflict() error {
+	switch {
+	case r.Web.HTTP == HTTPOff && r.ACME.HTTP01():
 		return PortClosed
+	case r.Web.Split && r.ACME.Name != "":
+		return SplitOrdered
 	}
 	return nil
 }
@@ -463,7 +498,9 @@ func (r Request) needs() int {
 	switch {
 	case w.HTTP == HTTPChallenges || w.StrictSNI || w.HSTS != "" || r.VerifyNow != 0 || r.RefreshNow != 0,
 		w.AdminRestrict || w.KioskRestrict || w.TrustProxies || w.Listen != "",
-		len(w.AdminNetworks)+len(w.KioskNetworks)+len(w.Proxies)+len(w.Addresses) > 0:
+		len(w.AdminNetworks)+len(w.KioskNetworks)+len(w.Proxies)+len(w.Addresses) > 0,
+		w.Split || w.Clients != "" || w.AdminClients != "" || w.KioskClients != "",
+		len(w.AdminNames)+len(w.KioskNames)+len(w.Authorities) > 0:
 		return 3
 	case r.LogDays != 0:
 		return 2

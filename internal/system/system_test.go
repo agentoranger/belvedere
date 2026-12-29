@@ -149,7 +149,7 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 	// An IPv6 address is kept in one form, with or without a URL's brackets,
 	// and an IPv4-mapped one as the IPv4 address.
 	six := base
-	six.Names = []string{"[2001:DB8:0:0::5]", "2001:db8::5", "::1", "::ffff:192.0.2.5", "192.0.2.5", "visitor.example.com"}
+	six.Names = []string{"[2001:DB8:0:0::5]", "2001:db8::5", "::1", "::ffff:192.0.2.5", "192.0.2.5", "visitor.example.com", "[2001:db8:0::5]"}
 	if cleaned, err := six.Clean(); err != nil || !slices.Equal(cleaned.Names, []string{"2001:db8::5", "::1", "192.0.2.5", "visitor.example.com"}) {
 		t.Errorf("Web.Clean with IPv6 addresses: %q, %v", cleaned.Names, err)
 	}

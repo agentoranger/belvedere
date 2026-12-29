@@ -3,7 +3,9 @@ package admin
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -47,6 +49,13 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 	kept := h.system.Look().LogDays()
 	days := kept
 	err := settings.CheckGeneral(sent)
+	// The sign-in with Microsoft returns to the public address, which is a
+	// staff page: no hostname of the kiosk alone may be saved as it.
+	if address, _ := url.Parse(strings.TrimSpace(sent.Address)); err == nil {
+		if problem := staffAddress(h.system.Request().Web, address); problem != "" {
+			err = web.Problem("Failed to save the settings: " + problem)
+		}
+	}
 	if r.PostForm.Has("log_days") && err == nil {
 		days = number(r, "log_days")
 		err = system.CheckLogDays(days)

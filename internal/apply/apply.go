@@ -656,14 +656,19 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	}
 }
 
-// closes returns why the request's choices may not close port 80, or "":
-// certificates from Let's Encrypt are validated there. The service refuses to
-// save the two together, and this is the same rule for a request that it
-// wrote all the same. A port that is closed already stays closed, and the
-// step for Let's Encrypt says why it orders nothing.
+// closes returns why the request's choices may not close port 80 or give
+// each hostname to one audience, or "": certificates from Let's Encrypt are
+// validated on that port, and are ordered for one hostname. The service
+// refuses to save either pair, and this is the same rule for a request that
+// it wrote all the same. A port that is closed already stays closed, and
+// hostnames that are separate stay so: the step for Let's Encrypt says why it
+// orders nothing.
 func (st *state) closes(p Paths, request system.Request) string {
 	if request.Web.HTTP == system.HTTPOff && request.ACME.HTTP01() && st.inForce(p).HTTP != system.HTTPOff {
 		return "Failed to apply the web server change: " + string(system.PortClosed)
+	}
+	if request.Web.Split && request.ACME.Name != "" && !st.inForce(p).Split {
+		return "Failed to apply the web server change: " + string(system.SplitOrdered)
 	}
 	return ""
 }

@@ -99,6 +99,11 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 	if public := h.settings.Get().Address; public != nil {
 		address = public.String()
 	}
+	// While the hostnames are separate, the public address is the staff
+	// pages', and the kiosk's page is found under a hostname of its own.
+	if active := h.system.Status().Web.Active; active != nil && active.Split {
+		address = "https://" + active.KioskNames[0]
+	}
 	h.showKiosks(w, r, user, http.StatusOK, "Successfully registered the kiosk. The enrollment code is displayed below.", func(p *kiosksPage) {
 		p.Code, p.CodeSite, p.CodeLabel, p.Address = code, site.Code, name, address
 	})

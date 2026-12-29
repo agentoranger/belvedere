@@ -49,7 +49,10 @@ type server struct {
 	open80, strict bool
 	// denied are the paths that the HTTPS listener answers with 403, as for
 	// a client outside the networks of their audience.
-	denied       []string
+	denied []string
+	// sites makes it answer each of these server names as a site of its
+	// own, with its own client authentication and audience.
+	sites        map[string]hosted
 	https, plain string
 }
 
@@ -103,6 +106,16 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 	if !s.old {
 		s.tls.NextProtos = []string{"h2", "http/1.1"}
 	}
+	if s.sites != nil {
+		s.tls.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			config := s.tls.Clone()
+			config.GetConfigForClient, config.ClientAuth = nil, s.sites[hello.ServerName].clients
+			if curves := s.sites[hello.ServerName].curves; curves != nil {
+				config.CurvePreferences = curves
+			}
+			return config, nil
+		}
+	}
 	s.https = listen(func(ln net.Listener) net.Listener { return tls.NewListener(ln, s.tls) }, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case s.strict && r.TLS.ServerName != r.Host:
@@ -114,6 +127,21 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		case slices.Contains(s.denied, r.URL.Path):
 			w.WriteHeader(http.StatusForbidden)
 			return
+		case s.sites != nil:
+			site, known := s.sites[r.Host]
+			staff := strings.HasPrefix(r.URL.Path, "/admin/")
+			switch {
+			case !known, site.health && r.URL.Path != "/healthz":
+				hangsUp(w, r)
+				return
+			case r.URL.Path == "/healthz" && site.down:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			case r.URL.Path == "/healthz":
+			case staff && site.staff, !staff && site.kiosk:
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 		}
 		for _, value := range s.hsts {
 			w.Header().Add("Strict-Transport-Security", value)

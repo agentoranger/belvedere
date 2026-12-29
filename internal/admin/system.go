@@ -2,11 +2,13 @@ package admin
 
 import (
 	"cmp"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,6 +116,17 @@ type webPage struct {
 	AdminNetworks, KioskNetworks, Proxies, Addresses string
 	Client                                           string
 	Local                                            []string
+	// AdminNames and KioskNames are the hostnames of each audience, one per
+	// line, and the three lists of choices are the client authentication of
+	// shared hostnames and of each audience's.
+	AdminNames, KioskNames              string
+	Clients, AdminClients, KioskClients []choice
+	// Authorities are the saved client CA certificates, as the form sent
+	// leaves them. Pasted is the PEM text of one that is not saved yet, and
+	// New holds where that one is to be trusted.
+	Authorities []authority
+	Pasted      string
+	New         system.Authority
 	// Notes are what a preview says besides the policy.
 	Notes  []string
 	Answer answer
@@ -140,6 +153,50 @@ type webPage struct {
 	// Key describes the served certificate's key, which the TLS 1.2 suites
 	// and FIPS mode depend on.
 	Key string
+}
+
+// authority is a client CA certificate as the page shows it.
+type authority struct {
+	system.Authority
+	certs.Info
+	// Print names the certificate in the form's fields. Valid is its validity
+	// period, and State says that it is outside it, or nothing.
+	Print, Valid, State string
+	// Remove reports that the form sent asks to remove it.
+	Remove bool
+}
+
+// described returns the saved client CA certificates for the page, each with
+// the trust that the choices w give it, or marked for removal where they hold
+// it no longer. A certificate of w that is not saved is returned as PEM text
+// for the field it was pasted into, with its trust.
+func (h *Handler) described(saved []system.Authority, w system.Web) (rows []authority, pasted string, fresh system.Authority) {
+	now := h.now()
+	for _, kept := range saved {
+		cert, err := kept.Parsed()
+		if err != nil {
+			continue
+		}
+		row := authority{Info: certs.Describe(cert, nil), Print: system.Print(kept.Certificate), Valid: h.day(cert.NotBefore) + " to " + h.day(cert.NotAfter), Remove: true}
+		switch {
+		case now.After(cert.NotAfter):
+			row.State = "Expired. No client certificate is verified with it."
+		case now.Before(cert.NotBefore):
+			row.State = "Not yet valid. No client certificate is verified with it."
+		}
+		for _, a := range w.Authorities {
+			if a.Certificate == kept.Certificate {
+				row.Authority, row.Remove = a, false
+			}
+		}
+		rows = append(rows, row)
+	}
+	for _, a := range w.Authorities {
+		if cert, err := a.Parsed(); err == nil && !slices.ContainsFunc(saved, func(kept system.Authority) bool { return kept.Certificate == a.Certificate }) {
+			pasted, fresh = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})), a
+		}
+	}
+	return rows, pasted, fresh
 }
 
 func timeouts(list []int, on int, standard string) []numberChoice {
@@ -191,7 +248,12 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		HSTS: w.HSTS != system.HSTSOff, Subdomains: w.HSTSSubdomains, Config: h.system.Configuration(),
 		AdminNetworks: strings.Join(w.AdminNetworks, "\n"), KioskNetworks: strings.Join(w.KioskNetworks, "\n"),
 		Proxies: strings.Join(w.Proxies, "\n"), Addresses: strings.Join(w.Addresses, "\n"),
+		AdminNames: strings.Join(w.AdminNames, "\n"), KioskNames: strings.Join(w.KioskNames, "\n"),
+		Clients:      choices(system.ClientModes, []string{w.Clients}),
+		AdminClients: choices(system.ClientModes, []string{w.AdminClients}),
+		KioskClients: choices(system.ClientModes, []string{w.KioskClients}),
 	}
+	page.Authorities, page.Pasted, page.New = h.described(state.Request.Web.Authorities, w)
 	if address, ok := client(r); ok {
 		page.Client = address.String()
 	}
@@ -264,6 +326,17 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	wanted.TrustProxies, wanted.Proxies = ticked(r, "trust_proxies"), lines(r, "proxies")
 	wanted.Listen, wanted.Addresses = r.PostFormValue("listen"), lines(r, "addresses")
 	state := h.system.Look()
+	wanted.Split, wanted.AdminNames, wanted.KioskNames = ticked(r, "split"), fields(r, "admin_names"), fields(r, "kiosk_names")
+	wanted.Clients, wanted.AdminClients, wanted.KioskClients = r.PostFormValue("clients"), r.PostFormValue("admin_clients"), r.PostFormValue("kiosk_clients")
+	authorities, pasted := h.clientAuthorities(r, state.Request.Web.Authorities)
+	wanted.Authorities = authorities
+	// A page of a release before these were choices sends none of their
+	// fields: they stay as saved, and so does the trust in every authority.
+	if _, sent := r.PostForm["clients"]; !sent {
+		saved := state.Request.Web
+		wanted.Split, wanted.AdminNames, wanted.KioskNames, wanted.Authorities = saved.Split, saved.AdminNames, saved.KioskNames, saved.Authorities
+		wanted.Clients, wanted.AdminClients, wanted.KioskClients = saved.Clients, saved.AdminClients, saved.KioskClients
+	}
 	// Nor does it send the networks: an audience that no field names would
 	// read as open to all of them.
 	if _, sent := r.PostForm["admin_networks"]; !sent {
@@ -278,10 +351,21 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		wanted.HSTS, wanted.HSTSAge, wanted.HSTSSubdomains = saved.HSTS, saved.HSTSAge, saved.HSTSSubdomains
 	}
 	if r.PostFormValue("defaults") != "" {
-		wanted = system.Defaults().Web
+		wanted, pasted = system.Defaults().Web, nil
 	}
-	submitted := func() content { return h.webData(r, h.system.Look(), wanted) }
-	clean, err := wanted.Clean()
+	// What was pasted and could not be read stays in its field, unless it
+	// holds a key: that one is not sent back over the network.
+	submitted := func() content {
+		page := h.webData(r, h.system.Look(), wanted)
+		if text := r.PostFormValue("ca_new"); pasted != nil && !strings.Contains(text, "PRIVATE KEY") {
+			page.Pasted = text
+		}
+		return page
+	}
+	clean, err := wanted, pasted
+	if err == nil {
+		clean, err = wanted.Clean()
+	}
 	leaf, _ := h.system.Served()
 	next := system.Effective{}
 	if err == nil {
@@ -296,7 +380,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		if page.InForce != nil {
 			page.Refuses = page.InForce.Lost(next)
 		}
-		page.Notes = universal(clean)
+		page.Notes = append(universal(clean), moved(clean, page.InForce, next)...)
 		h.reply(w, r, user, http.StatusOK, page, "Successfully generated a preview without saving the settings. The preview is at the end of this page.")
 		return
 	}
@@ -309,6 +393,17 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
 		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not a listed hostname. Add "+
 			hostOf(r)+" to the list, or open this page under a listed hostname.")
+		return
+	}
+	// Nor from a hostname that will serve the kiosk alone, where no staff
+	// page answers.
+	if clean.Split && !slices.Contains(clean.AdminNames, hostOf(r)) {
+		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not an Administration hostname. Add "+
+			hostOf(r)+" to the Administration hostnames, or open this page under one of them.")
+		return
+	}
+	if problem := staffAddress(clean, h.settings.Get().Address); problem != "" {
+		h.reject(w, r, user, submitted(), "Failed to save the settings: "+problem)
 		return
 	}
 	// A browser names no server for an address, so one that opened this page
@@ -334,7 +429,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		said += "\nThese settings refuse " + strings.Join(page.InForce.Lost(next), ", ") + ", which the current settings accept." +
 			confirm + "previous settings are restored."
 	}
-	for _, note := range universal(clean) {
+	for _, note := range append(universal(clean), moved(clean, page.InForce, next)...) {
 		said += "\n" + note
 	}
 	if leaf != nil && clean.Restrict {
@@ -371,11 +466,91 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 		h.reject(w, r, user, page(), "Failed to confirm the change: no change is waiting for confirmation.")
 		return
 	}
+	// The web server answers no staff page under another hostname. Should
+	// one arrive all the same, it confirms nothing about the staff pages'.
+	if active := state.Status.Web.Active; active != nil && active.Split && !slices.Contains(active.AdminNames, hostOf(r)) {
+		h.reject(w, r, user, page(), "Failed to confirm the change: this page was opened as "+hostOf(r)+", which is not an Administration hostname.")
+		return
+	}
 	if h.unsaved(w, r, user, h.system.Confirm(pending.Serial), page) {
 		return
 	}
 	changed(r, "web server confirmed")
 	h.reply(w, r, user, http.StatusOK, page(), "Successfully confirmed the change. The settings remain active.")
+}
+
+// fields returns the entries of a field that lists hostnames, which a
+// browser separates by lines and an Administrator sometimes by commas.
+func fields(r *http.Request, field string) []string {
+	return strings.FieldsFunc(r.PostFormValue(field), func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
+}
+
+// clientAuthorities returns the client CA certificates as a form of the Web Server
+// page leaves them: the saved ones without those ticked for removal, each
+// trusted where the form ticks its fingerprint, and behind them the one
+// certificate that was pasted, trusted where the form ticks it as new. The
+// error is the problem with what was pasted.
+func (h *Handler) clientAuthorities(r *http.Request, saved []system.Authority) ([]system.Authority, error) {
+	in := func(field, print string) bool { return slices.Contains(r.PostForm[field], print) }
+	var list []system.Authority
+	for _, a := range saved {
+		print := system.Print(a.Certificate)
+		if in("ca_remove", print) {
+			continue
+		}
+		a.Shared, a.Admin, a.Kiosk = in("ca_shared", print), in("ca_admin", print), in("ca_kiosk", print)
+		list = append(list, a)
+	}
+	text := r.PostFormValue("ca_new")
+	if strings.TrimSpace(text) == "" {
+		return list, nil
+	}
+	cert, err := certs.ClientAuthority([]byte(text), h.here())
+	if err != nil {
+		return list, err
+	}
+	a := system.Trust(cert)
+	a.Shared, a.Admin, a.Kiosk = in("ca_shared", "new"), in("ca_admin", "new"), in("ca_kiosk", "new")
+	return append(list, a), nil
+}
+
+// staffAddress returns why the public address cannot stay as it is with the
+// choices, or "": the sign-in with Microsoft returns to it, which is a staff
+// page, so with separate hostnames it must name one of the staff pages'.
+func staffAddress(w system.Web, address *url.URL) string {
+	if !w.Split || address == nil || address.Host == "" || slices.Contains(w.AdminNames, strings.ToLower(address.Hostname())) {
+		return ""
+	}
+	return "the public address, " + address.String() + ", is not an Administration hostname, and the sign-in with Microsoft returns to it. " +
+		"Add " + address.Hostname() + " to the Administration hostnames, or change the public address under Settings first."
+}
+
+// moved returns what to say of choices that move an audience to other
+// hostnames or ask its clients for certificates: who must sign in or be
+// enrolled again, and what a certificate does not replace.
+func moved(clean system.Web, inForce *system.Effective, next system.Effective) []string {
+	var notes []string
+	// Without choices in force, as before the root job's first answer, the
+	// hostnames count as shared.
+	was := system.Effective{}
+	if inForce != nil {
+		was = *inForce
+	}
+	if was.Moves(next) {
+		notes = append(notes,
+			"Staff sign in again under an Administration hostname: a browser keeps a session for the hostname it signed in under.",
+			"A tablet that was enrolled under another hostname than a Guest kiosk hostname must be enrolled again.",
+			"The redirect URI registered with Microsoft Entra ID must be the public address under Settings, which is an Administration hostname.")
+	}
+	for _, site := range clean.Sites() {
+		if site.Clients != "" {
+			notes = append(notes, "Client certificates add to the sign-in and the enrollment of "+site.Scope()+" and replace neither. No revocation list is checked: remove a CA certificate to end its trust.")
+		}
+		if site.Clients == system.ClientsRequired && site.Kiosk {
+			notes = append(notes, "Each tablet needs a client certificate installed before this is saved: it cannot open the kiosk without one.")
+		}
+	}
+	return notes
 }
 
 // lines returns a field's lines: a list of networks or addresses has one
@@ -559,7 +734,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 }
 
 func names(r *http.Request) []string {
-	return strings.FieldsFunc(r.PostFormValue("names"), func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
+	return fields(r, "names")
 }
 
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {

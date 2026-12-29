@@ -3,14 +3,20 @@ package apply
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,10 +33,14 @@ import (
 // files as root installed them, and the policy that the choices put in
 // force.
 type expect struct {
-	// Host is the name the client asks for (SNI). Address is the web
-	// server's HTTPS address and Plain its HTTP address, on the loopback
-	// interface in a container.
+	// Host is the name the client asks the health route under (SNI): a
+	// hostname of the first site, or system.HealthHost while a site requires
+	// client certificates. Address is the web server's HTTPS address and
+	// Plain its HTTP address, on the loopback interface in a container.
 	Host, Address, Plain string
+	// Sites are the groups of hostnames that the choices make, each asked
+	// under one of its names.
+	Sites []site
 	// Leaf and Chain are the installed certificate and the chain served
 	// with it, in DER.
 	Leaf  []byte
@@ -52,6 +62,17 @@ type expect struct {
 	// server cannot start.
 	Open, Shut []string
 	Missing    string
+}
+
+// site is one group of hostnames as the proof asks for it.
+type site struct {
+	// Host is a hostname of the group, or the name that every site answers
+	// while no list restricts them.
+	Host string
+	// Staff and Kiosk report which audience's paths the hostnames serve, and
+	// Clients is their client authentication.
+	Staff, Kiosk bool
+	Clients      string
 }
 
 // goGroups maps the configuration's group names to Go's identifiers. Every
@@ -84,8 +105,11 @@ func suiteID(name string) (uint16, bool) {
 
 // prober makes the verification's connections and requests and counts them.
 type prober struct {
-	ctx              context.Context
-	e                expect
+	ctx context.Context
+	e   expect
+	// host is the name that the checks of the TLS policy ask for, while it
+	// is another than the expected Host.
+	host             string
 	checks, requests int
 }
 
@@ -96,7 +120,7 @@ type prober struct {
 func (p *prober) dial(adjust func(*tls.Config)) (tls.ConnectionState, error) {
 	p.checks++
 	config := &tls.Config{
-		ServerName: bare(p.e.Host), InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
+		ServerName: bare(cmp.Or(p.host, p.e.Host)), InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"}, VerifyConnection: p.identity,
 	}
 	adjust(config)
@@ -170,11 +194,35 @@ func verify(ctx context.Context, e expect) system.Verification {
 }
 
 func (p *prober) run(v *system.Verification) string {
-	e := p.e.Effective
 	if p.e.Missing != "" {
 		return "The selected address " + p.e.Missing + " is not an address of this server, and the web server does not start with it. " +
 			"Give the server this address again, or restore the defaults as the operator reference describes for a web server lockout."
 	}
+	if problem := p.policy(v); problem != "" {
+		return problem
+	}
+	// Every site has a TLS block of its own in the configuration, so each is
+	// held to the policy under a name of its own. A site that requires a
+	// client certificate completes the handshake of TLS 1.3 all the same,
+	// and refuses afterwards.
+	for _, s := range p.e.Sites {
+		if s.Host == p.e.Host {
+			continue
+		}
+		p.host = s.Host
+		problem := p.policy(&system.Verification{})
+		if p.host = ""; problem != "" {
+			return "Under the hostname " + s.Host + ": " + problem
+		}
+	}
+	return p.http()
+}
+
+// policy checks the TLS policy under the prober's host: the version, each
+// key exchange group, TLS 1.2 and its suites, and a resumed session. It
+// records in v what a client that offers everything negotiated.
+func (p *prober) policy(v *system.Verification) string {
+	e := p.e.Effective
 	all := make([]tls.CurveID, 0, len(goGroups))
 	for _, id := range goGroups {
 		all = append(all, id)
@@ -208,10 +256,7 @@ func (p *prober) run(v *system.Verification) string {
 	if problem := p.tls12(); problem != "" {
 		return problem
 	}
-	if problem := p.resumed(all); problem != "" {
-		return problem
-	}
-	return p.http()
+	return p.resumed(all)
 }
 
 // tls12 checks TLS 1.2: refused when it is off, and when it is on, accepted
@@ -299,8 +344,21 @@ func (p *prober) exchange(conn net.Conn, host, path string) (int, http.Header) {
 // connection's: without one, the web server's listener works, whatever it
 // then answered.
 func (p *prober) secure(name, host, path string) (int, http.Header, error) {
+	return p.present(name, host, path, nil)
+}
+
+// present is secure for a client that presents a certificate, if it is given
+// one. In TLS 1.3 the client's handshake ends before the web server judges
+// the certificate, so a refusal is a connection that was made and a request
+// that got no answer.
+func (p *prober) present(name, host, path string, certificate *tls.Certificate) (int, http.Header, error) {
 	p.checks++
 	config := &tls.Config{ServerName: bare(name), InsecureSkipVerify: true, VerifyConnection: p.identity, NextProtos: []string{"http/1.1"}}
+	if certificate != nil {
+		// Asked this way, the client presents the certificate whichever
+		// authorities the web server names as acceptable.
+		config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return certificate, nil }
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	defer cancel()
 	conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", p.e.Address)
@@ -372,28 +430,46 @@ func (p *prober) healthy(over string, code int, header http.Header) string {
 
 // The sample paths of the two audiences that a network policy can refuse:
 // the staff sign-in page and the kiosk's page. Both answer anyone the policy
-// lets through, signed in or not.
+// lets through, signed in or not. enrollPath is a path of the kiosk that a
+// hostname of the staff pages does not redirect.
 const (
-	staffPath = "/admin/login"
-	kioskPath = "/"
+	staffPath  = "/admin/login"
+	kioskPath  = "/"
+	enrollPath = "/enroll"
 )
 
-// networks checks the networks of each audience with the one address that
-// the root job has, the loopback address: where a list does not hold it, the
-// audience's path must answer 403, and where a list holds it, or there is
-// none, it must not. It asks nothing while neither audience is restricted.
-func (p *prober) networks() string {
+// audiences checks what a site answers to each audience's sample path. A
+// site that does not serve an audience must answer 404. One that serves it
+// is checked for the audience's networks with the one address that the root
+// job has, the loopback address: where a list does not hold it, the path must
+// answer 403, and where a list holds it, or there is none, it must not; that
+// asks nothing while neither audience is restricted. A site that requires a
+// client certificate shows none of this to the root job, which holds none.
+func (p *prober) audiences(s site) string {
 	e := p.e.Effective
-	if e.Staff == nil && e.Guests == nil {
+	if s.Clients == system.ClientsRequired {
 		return ""
 	}
 	loopback := netip.MustParseAddr(system.Loopback)
 	for _, audience := range []struct {
-		what, path string
-		list       []string
-	}{{"the staff pages", staffPath, e.Staff}, {"the kiosk", kioskPath, e.Guests}} {
+		what, path, other string
+		served            bool
+		list              []string
+	}{{"the staff pages", staffPath, staffPath, s.Staff, e.Staff}, {"the kiosk", kioskPath, enrollPath, s.Kiosk, e.Guests}} {
+		if !audience.served {
+			switch code, _, err := p.secure(s.Host, s.Host, audience.other); {
+			case err != nil:
+				return "The hostnames of " + audience.what + " were not verified: " + err.Error()
+			case code != http.StatusNotFound:
+				return fmt.Sprintf("A request to %s under the hostname %s, which serves the other audience alone, was answered with %d, not with 404.", audience.what, s.Host, code)
+			}
+			continue
+		}
+		if e.Staff == nil && e.Guests == nil {
+			continue
+		}
 		refused := audience.list != nil && !system.Covers(audience.list, loopback)
-		switch code, _, err := p.secure(p.e.Host, p.e.Host, audience.path); {
+		switch code, _, err := p.secure(s.Host, s.Host, audience.path); {
 		case err != nil:
 			return "The networks of " + audience.what + " were not verified: " + err.Error()
 		case refused && code != http.StatusForbidden:
@@ -403,6 +479,70 @@ func (p *prober) networks() string {
 		}
 	}
 	return ""
+}
+
+// stranger returns a certificate for a client that no authority issued: the
+// root job holds no certificate that the web server trusts, so that nothing
+// on the container opens a site to it.
+func stranger() (*tls.Certificate, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "verification"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+// clients checks a site's client authentication from the outside of its
+// trust: a client without a certificate is answered exactly where one is
+// optional, and a client with a certificate that no trusted authority issued
+// is never answered. That a trusted certificate is accepted is not checked
+// here: a browser that holds one confirms the change.
+func (p *prober) clients(s site) string {
+	if s.Clients == "" {
+		return ""
+	}
+	unknown, err := stranger()
+	if err != nil {
+		return "The client certificates of " + s.Host + " were not verified: " + err.Error()
+	}
+	for _, client := range []struct {
+		what        string
+		certificate *tls.Certificate
+	}{{"without a certificate", nil}, {"with a certificate that no trusted authority issued", unknown}} {
+		code, _, err := p.present(s.Host, s.Host, "/healthz", client.certificate)
+		refused := s.Clients == system.ClientsRequired || client.certificate != nil
+		switch {
+		case err != nil:
+			return "A client " + client.what + " could not connect to " + s.Host + ", so its refusal was not seen: " + err.Error()
+		case refused && code != 0:
+			return fmt.Sprintf("A client %s was answered with %d under the hostname %s, not refused.", client.what, code, s.Host)
+		case !refused && code == 0:
+			return "A client " + client.what + " was refused under the hostname " + s.Host + ", where a certificate is optional."
+		case !refused && code != http.StatusOK:
+			return fmt.Sprintf("A client %s was answered with %d under the hostname %s, where a certificate is optional.", client.what, code, s.Host)
+		}
+	}
+	return ""
+}
+
+// listed returns a hostname that the web server answers as a site, which
+// the health route's own name is not while a site requires client
+// certificates.
+func (p *prober) listed() string {
+	if len(p.e.Sites) > 0 {
+		return p.e.Sites[0].Host
+	}
+	return p.e.Host
 }
 
 // sockets checks where the web server listens, at the container's own
@@ -469,8 +609,21 @@ func (p *prober) http() string {
 	case !e.StrictSNI && !e.Restrict && p.e.Current && code != http.StatusOK:
 		return fmt.Sprintf("A request whose Host header is not its TLS server name was answered with %d, although a matching server name is not required.", code)
 	}
-	if problem := p.networks(); problem != "" {
-		return problem
+	for _, s := range p.e.Sites {
+		if problem := cmp.Or(p.clients(s), p.audiences(s)); problem != "" {
+			return problem
+		}
+	}
+	// The name kept for the container's own checks opens no page: it would
+	// be a way around the certificate that the hostnames require.
+	if slices.ContainsFunc(p.e.Sites, func(s site) bool { return s.Clients == system.ClientsRequired }) {
+		for _, path := range []string{staffPath, kioskPath} {
+			if code, _, err := p.secure(p.e.Host, p.e.Host, path); err != nil {
+				return "The hostname of the health check was not verified: " + err.Error()
+			} else if code != 0 {
+				return fmt.Sprintf("The hostname of the health check, %s, answered a request for %s with %d. It must answer the health route alone.", p.e.Host, path, code)
+			}
+		}
 	}
 	if problem := p.sockets(); problem != "" {
 		return problem
@@ -483,7 +636,8 @@ func (p *prober) http() string {
 // with host restrictions only a request for a listed name.
 func (p *prober) port80() string {
 	e := p.e.Effective
-	code, header, err := p.plain(p.e.Host, "/healthz?probe=1")
+	host := p.listed()
+	code, header, err := p.plain(host, "/healthz?probe=1")
 	if e.HTTP == system.HTTPOff {
 		if err == nil {
 			return "Port 80 accepts connections, but it is off."
@@ -495,7 +649,7 @@ func (p *prober) port80() string {
 	}
 	// Caddy's permanent redirect is 301, and 308 says the same.
 	moved := code == http.StatusMovedPermanently || code == http.StatusPermanentRedirect
-	to, secure := header.Get("Location"), "https://"+p.e.Host+"/healthz"
+	to, secure := header.Get("Location"), "https://"+host+"/healthz"
 	switch {
 	case e.HTTP == system.HTTPChallenges && (code != http.StatusNotFound || to != ""):
 		return fmt.Sprintf("Port 80 answers challenges only, but another request was answered with %d.", code)
@@ -509,7 +663,7 @@ func (p *prober) port80() string {
 	if !p.e.Current {
 		return ""
 	}
-	if _, header, _ := p.plain(p.e.Host, "/.well-known/acme-challenge/probe"); header.Get("Location") != "" {
+	if _, header, _ := p.plain(host, "/.well-known/acme-challenge/probe"); header.Get("Location") != "" {
 		return "Port 80 redirects the path of HTTP-01 validation, which the ACME client must answer."
 	}
 	if e.HTTP == "" && e.Restrict {

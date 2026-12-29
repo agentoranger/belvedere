@@ -153,7 +153,7 @@ func (d *Desk) SaveWeb(web Web) error {
 			r.Retry = r.Serial + 1
 		}
 		r.Web = web
-		return r.portClosed()
+		return r.conflict()
 	})
 }
 
@@ -227,7 +227,7 @@ func (d *Desk) SaveACME(a ACME) error {
 			a.Test, a.Renew = r.ACME.Test, r.ACME.Renew
 		}
 		r.ACME = a
-		return r.portClosed()
+		return r.conflict()
 	})
 	if saved, _ := a.Clean(); err != nil || saved.Name != "" {
 		return err
@@ -349,7 +349,7 @@ func (d *Desk) dropCredentials() error {
 // TestACME asks the root job to test the configuration for Let's Encrypt
 // with an order from the CA's staging environment, which installs nothing.
 func (d *Desk) TestACME() error {
-	return d.change(func(r *Request) error { r.ACME.Test = r.Serial + 1; return r.portClosed() })
+	return d.change(func(r *Request) error { r.ACME.Test = r.Serial + 1; return r.conflict() })
 }
 
 // RenewACME asks the root job to renew the certificate from Let's Encrypt
@@ -386,6 +386,11 @@ func (d *Desk) SaveLogDays(days int) error {
 // key stays in the data directory, which only the service can read, until
 // root takes it: seconds, or as long as a running update run takes.
 func (d *Desk) Offer(bundle *certs.Bundle) error {
+	// The root job refuses the same certificate. Here the Administrator
+	// reads why at once.
+	if bare := d.Request().Web.Uncovered(bundle.Leaf); len(bare) > 0 {
+		return web.Problem("The certificate does not cover " + strings.Join(bare, ", ") + ". The administration and kiosk hostnames are separate, and one certificate must cover every listed hostname.")
+	}
 	certificate, key, err := bundle.PEM()
 	if err != nil {
 		return err

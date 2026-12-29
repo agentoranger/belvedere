@@ -629,8 +629,14 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		t.Fatal(err)
 	}
 	// The Web Server page as on a kiosk with the stock Caddy: what it reads
-	// from Caddy, the longest FIPS reason, and a proof.
+	// from Caddy, the longest FIPS reason, a proof, and a CA certificate for
+	// client certificates.
 	web := system.Defaults().Web
+	authority, _ := newAuthority(t, f.now)
+	web.Authorities = []system.Authority{system.Trust(authority)}
+	if err := f.system.SaveWeb(web); err != nil {
+		t.Fatal(err)
+	}
 	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web,
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
 			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}, Module: "v1.26.0-00000000"},
@@ -813,7 +819,7 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 			t.Errorf("/admin/updates at %d pixels wide: the list of components is wider than its card, or a cell than its column: %v", width, cut)
 		}
 	}
-	fits("/admin/web")
+	fits("/admin/web", `input[name="split"]`)
 	// The list of pages, open at the entry of a page near its end, is then
 	// free to be scrolled.
 	b.Resize(1366, 768)
@@ -890,17 +896,17 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
 		// The three groups of settings, each a column of cards.
-		first, second := []string{"under('access', 'hosts')"}, []string{"under('proxy', 'http')", "under('listen', 'proxy')"}
+		first, second := []string{"under('clients', 'hosts')", "under('http', 'clients')"}, []string{"under('proxy', 'access')", "under('listen', 'proxy')"}
 		third := []string{"under('groups', 'tls')", "under('suites', 'groups')", "under('hsts', 'suites')"}
-		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('hosts', 'verified')", "under('http', 'access')",
+		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('hosts', 'verified')", "under('access', 'http')",
 			"under('tls', 'listen')"}
 		switch {
 		case width >= 1920:
 			wants = []string{"fits()", "columns(3)", "beside('active', 'verified', 'tls')", "level('active', 'verified')",
-				"under('hosts', 'active')", "under('http', 'verified')"}
+				"under('hosts', 'active')", "under('access', 'verified')"}
 		case width >= 1280:
 			wants = []string{"fits()", "columns(2)", "beside('active', 'verified')", "level('active', 'verified')",
-				"under('hosts', 'active')", "under('http', 'access')", "under('tls', 'verified')"}
+				"under('hosts', 'active')", "under('access', 'http')", "under('tls', 'verified')"}
 		}
 		wants = slices.Concat(wants, first, second, third)
 		b.Resize(width, 900)
@@ -943,7 +949,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	// is not the networks'.
 	for field, choice := range map[string]string{
 		"admin_networks": `input[name="admin_access"][value="restrict"]`, "kiosk_networks": `input[name="kiosk_access"][value="restrict"]`,
-		"proxies": `input[name="trust_proxies"]`, "addresses": `input[name="listen"][value="selected"]`,
+		"proxies": `input[name="trust_proxies"]`, "addresses": `input[name="listen"][value="selected"]`, "admin_names": `input[name="split"]`,
 	} {
 		area := `textarea[name="` + field + `"]`
 		if shown(area) || shown(".admin-listed.notice") && field == "admin_networks" {
@@ -957,6 +963,17 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	}
 	if !shown(".admin-listed.notice") {
 		t.Error("the warning to save from a listed address does not show while the staff pages are restricted")
+	}
+	// Separate hostnames show each audience's client certificates and trust
+	// in place of the shared ones, and shared hostnames the reverse.
+	each, one := []string{`textarea[name="kiosk_names"]`, `select[name="admin_clients"]`, `select[name="kiosk_clients"]`, `input[name="ca_admin"]`, `input[name="ca_kiosk"]`},
+		[]string{`select[name="clients"]`, `input[name="ca_shared"]`}
+	if slices.ContainsFunc(one, shown) || slices.ContainsFunc(each, func(field string) bool { return !shown(field) }) {
+		t.Error("with separate hostnames, a field of shared hostnames shows or one of each audience's does not")
+	}
+	b.Click(`input[name="split"]`)
+	if slices.ContainsFunc(each, shown) || slices.ContainsFunc(one, func(field string) bool { return !shown(field) }) {
+		t.Error("with shared hostnames, a field of each audience's hostnames shows or one of the shared ones does not")
 	}
 
 	// A post-quantum mode disables what it refuses, which the form then does

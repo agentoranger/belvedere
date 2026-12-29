@@ -395,7 +395,9 @@ main,
 }
 
 /* What applies to one choice shows only while it is chosen: the lockout
-   warning while the hostnames are restricted, the networks of an audience
+   warning while the hostnames are restricted, each audience's hostnames and
+   client certificates while the hostnames are separate, and the shared ones
+   while they are not, the networks of an audience
    while it is restricted, the proxies while they are trusted, the addresses
    while they are selected, TLS 1.2's cipher suites while
    TLS 1.2 is on (a refused TLS 1.2 keeps its tick but is off), why a
@@ -408,6 +410,8 @@ main,
    a DNS provider's variables are the exception: they are taken only with
    DNS-01. */
 form:not(:has(input[name="restrict"]:checked)) .lockout,
+form:not(:has(input[name="split"]:checked)) .split,
+form:has(input[name="split"]:checked) .unsplit,
 form:not(:has(input[name="admin_access"][value="restrict"]:checked)) .admin-listed,
 form:not(:has(input[name="kiosk_access"][value="restrict"]:checked)) .kiosk-listed,
 form:not(:has(input[name="trust_proxies"]:checked)) .proxied,

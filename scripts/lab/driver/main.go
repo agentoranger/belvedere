@@ -860,6 +860,7 @@ func webServer(admin *browser, kiosk string) {
 	want(!overHTTP3(kiosk, chaCha20), "a new installation responds over HTTP/3, want it off by default")
 	httpPolicy(admin, kiosk)
 	networks(admin, kiosk)
+	clients(admin, kiosk)
 
 	// The web server built here has a validated cryptographic module, whose
 	// certificate the page names, so FIPS mode is offered, but not with a
@@ -1056,12 +1057,17 @@ func httpPolicy(admin *browser, kiosk string) {
 }
 
 // webDefaults returns the form of the Web Server page with its defaults and
-// the given fields, named and valued in turn.
+// the given fields, named and valued in turn. Only the ticks of the client CA
+// certificates come several to a name.
 func webDefaults(fields ...string) url.Values {
 	form := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519", "secp256r1", "secp384r1"}, "compress": {"zstd", "gzip"},
-		"hsts": {"on"}, "hsts_age": {"31536000"}, "admin_networks": {""}}
+		"hsts": {"on"}, "hsts_age": {"31536000"}, "admin_networks": {""}, "clients": {""}}
 	for i := 0; i+1 < len(fields); i += 2 {
-		form.Set(fields[i], fields[i+1])
+		if strings.HasPrefix(fields[i], "ca_") {
+			form.Add(fields[i], fields[i+1])
+		} else {
+			form.Set(fields[i], fields[i+1])
+		}
 	}
 	return form
 }

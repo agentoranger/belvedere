@@ -41,7 +41,7 @@ Never grant: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read
 
 ## 4. Add the redirect URI
 
-1. The Microsoft 365 page in Belvedere shows the redirect URI: the public address of the installation (set on the Settings page) followed by `/admin/callback`.
+1. The Microsoft 365 page in Belvedere shows the redirect URI: the public address of the installation (set on the Settings page) followed by `/admin/callback`. While the Web Server page separates the administration and kiosk hostnames, the public address is one of the Administration hostnames.
 2. In the app registration, go to **Authentication**. The page has one of two layouts:
    - With a **Redirect URI configuration** tab: select **Add Redirect URI**, then **Web**.
    - With a **Platform configurations** heading: select **Add a platform**, then **Web**.

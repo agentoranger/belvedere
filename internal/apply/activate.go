@@ -599,19 +599,29 @@ func unapproved(ctx context.Context, tools toolset, e expect) string {
 }
 
 // checkedHost returns the host under which the web server is asked for the
-// health check, as a URL and a Host header name it: it answers localhost
-// unless it is restricted, and then the first listed name that is no IPv6
-// address. With such addresses alone it is the first, in brackets.
+// health check, as a URL and a Host header name it: the name that it keeps
+// for the container's own checks while a hostname requires client
+// certificates, and otherwise a name of its first site.
 func checkedHost(choices system.Web) string {
-	if !choices.Restrict {
+	if choices.Guarded() {
+		return system.HealthHost
+	}
+	return siteHost(choices.Sites()[0])
+}
+
+// siteHost returns the host under which a site is asked: it answers
+// localhost unless it is restricted, and then the first of its names that is
+// no IPv6 address. With such addresses alone it is the first, in brackets.
+func siteHost(s system.Site) string {
+	if len(s.Names) == 0 {
 		return "localhost"
 	}
-	for _, name := range choices.Names {
+	for _, name := range s.Names {
 		if !strings.Contains(name, ":") {
 			return name
 		}
 	}
-	return "[" + choices.Names[0] + "]"
+	return "[" + s.Names[0] + "]"
 }
 
 // bare returns a host without the brackets of an IPv6 address, as a TLS
@@ -640,6 +650,9 @@ func unassigned(tools toolset, choices system.Web) string {
 // next, serving chain.
 func expected(choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
 	e := expect{Host: checkedHost(choices), Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3}
+	for _, s := range choices.Sites() {
+		e.Sites = append(e.Sites, site{Host: siteHost(s), Staff: s.Staff, Kiosk: s.Kiosk, Clients: s.Clients})
+	}
 	if len(chain) > 0 {
 		e.Leaf = chain[0].Raw
 		for _, cert := range chain[1:] {

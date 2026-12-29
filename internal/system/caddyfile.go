@@ -116,57 +116,31 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 		exclude http.log.error http.handlers.reverse_proxy
 	}
 }
-
-https:// {
-	tls ` + certificate + ` ` + key + ` {
-		# Choices: TLS 1.2 as well, the key exchange groups, and the cipher
-		# suites of TLS 1.2. Go ignores the order of the groups and picks a
-		# post-quantum hybrid whenever the client supports one.
-		protocols `)
-	if w.TLS12 {
-		b.WriteString("tls1.2 ")
+`)
+	for i, site := range w.Sites() {
+		b.WriteString("\n" + w.site(site, certificate, key, i == 0))
 	}
-	b.WriteString("tls1.3\n\t\tcurves " + strings.Join(w.Groups, " ") + "\n")
-	if w.TLS12 {
-		b.WriteString("\t\tciphers " + strings.Join(w.Suites, " ") + "\n")
+	if w.Split {
+		b.WriteString("\n# A request for any other name is not answered.\nhttps:// {\n" + w.secured(Site{}, certificate, key, false) + "\tabort\n}\n")
 	}
-	b.WriteString("\t}\n")
-	if w.Restrict {
-		b.WriteString("\t# A choice: a request for any other name is not answered.\n\t@stranger not host " +
-			strings.Join(w.Names, " ") + "\n\tabort @stranger\n")
+	if w.Guarded() {
+		b.WriteString(`
+# The health route for this server's own checks, which hold no client
+# certificate: under this name a connection from the server itself is
+# answered, with that route alone, and any other is not answered.
+https://` + HealthHost + ` {
+` + w.secured(Site{}, certificate, key, false) + `	@own {
+		remote_ip 127.0.0.1 ::1
+		path /healthz
 	}
-	// Every path that is not named belongs to the staff pages, so a route
-	// that the service gains is theirs until it is named here.
-	if w.AdminRestrict {
-		b.WriteString("\t# A choice: the networks that the staff pages answer. They are every\n\t# path but the kiosk's and those that both need.\n\t@staff_elsewhere {\n\t\tnot path " +
-			strings.Join(append(slices.Clone(web.KioskPaths), web.SharedPaths...), " ") + "\n\t\tnot client_ip " + strings.Join(ranges(w.AdminNetworks), " ") + "\n\t}\n\trespond @staff_elsewhere " + refusal + " 403\n")
-	}
-	if w.KioskRestrict {
-		b.WriteString("\t# A choice: the networks that the kiosk's page and its API answer.\n\t@kiosk_elsewhere {\n\t\tpath " +
-			strings.Join(web.KioskPaths, " ") + "\n\t\tnot client_ip " + strings.Join(ranges(w.KioskNetworks), " ") + "\n\t}\n\trespond @kiosk_elsewhere " + refusal + " 403\n")
-	}
-	if len(w.Compress) > 0 {
-		b.WriteString("\tencode " + strings.Join(w.Compress, " ") + "\n")
-	}
-	b.WriteString(`	reverse_proxy unix/` + Socket + ` {
-		# While the service starts again, for a release or a restore, a request
-		# waits for it here and is answered by the new start: a tablet and a
-		# page that follows an update run ride the restart out.
-		lb_try_duration 15s
-		# A choice: the Strict-Transport-Security header, which the service
-		# sends as it is named here. No value that a client sent under this
-		# name reaches the service.
-		header_up ` + web.HSTSHeader + ` "` + w.StrictTransport() + `"
-		# The client's address as this server determined it, which is the
-		# connection's unless a listed proxy named another.
-		header_up ` + web.ClientHeader + ` {client_ip}
-		# By this the service knows a configuration that sets the two headers
-		# above: Caddy sets this one itself for every request, and the service
-		# decides nothing by a forwarded host.
-		header_up -X-Forwarded-Host
+	handle @own {
+` + w.handed("\t\t", false) + `	}
+	handle {
+		abort
 	}
 }
 `)
+	}
 	if w.HTTP == HTTPOff {
 		// Without a site for http:// and with automatic HTTPS off, Caddy
 		// does not listen on port 80 at all.
@@ -198,5 +172,106 @@ http:// {
 		b.WriteString("\t# Every other request is redirected to HTTPS.\n\thandle {\n\t\tredir https://{host}{uri} permanent\n\t}\n")
 	}
 	b.WriteString("}\n")
+	return b.String()
+}
+
+// secured returns the TLS block of a site: the certificate, the choices of
+// versions, groups and suites, which are the same for every site, and the
+// site's client authentication. Only the first one in a configuration
+// explains itself.
+func (w Web) secured(site Site, certificate, key string, explained bool) string {
+	var b strings.Builder
+	b.WriteString("\ttls " + certificate + " " + key + " {\n")
+	if explained {
+		b.WriteString(`		# Choices: TLS 1.2 as well, the key exchange groups, and the cipher
+		# suites of TLS 1.2. Go ignores the order of the groups and picks a
+		# post-quantum hybrid whenever the client supports one.
+`)
+	}
+	b.WriteString("\t\tprotocols ")
+	if w.TLS12 {
+		b.WriteString("tls1.2 ")
+	}
+	b.WriteString("tls1.3\n\t\tcurves " + strings.Join(w.Groups, " ") + "\n")
+	if w.TLS12 {
+		b.WriteString("\t\tciphers " + strings.Join(w.Suites, " ") + "\n")
+	}
+	b.WriteString(site.clientAuth() + "\t}\n")
+	return b.String()
+}
+
+// site returns the site of one group of hostnames: every name, the listed
+// names, or the names of one audience, where the other's paths are not
+// found.
+func (w Web) site(site Site, certificate, key string, first bool) string {
+	var b strings.Builder
+	switch {
+	case !w.Split:
+		b.WriteString("https:// {\n")
+	case site.Staff:
+		b.WriteString("# A choice: these hostnames serve the staff pages alone.\nhttps://" + strings.Join(site.Names, ", https://") + " {\n")
+	default:
+		b.WriteString("# A choice: these hostnames serve the kiosk alone.\nhttps://" + strings.Join(site.Names, ", https://") + " {\n")
+	}
+	b.WriteString(w.secured(site, certificate, key, first))
+	open := append(slices.Clone(web.KioskPaths), web.SharedPaths...)
+	switch {
+	case w.Split && site.Staff:
+		// The hostname alone is the kiosk's page elsewhere. Here it leads to
+		// the staff pages, as an Administrator who types it expects.
+		b.WriteString("\t# No path of the kiosk is found here, and the hostname alone leads to\n\t# the staff pages.\n\t@kiosk_here path " +
+			strings.Join(slices.DeleteFunc(slices.Clone(web.KioskPaths), func(path string) bool { return path == "/" }), " ") +
+			"\n\trespond @kiosk_here 404\n\tredir / /admin/\n")
+	case w.Split:
+		b.WriteString("\t# No staff page is found here.\n\t@staff_here not path " + strings.Join(open, " ") + "\n\trespond @staff_here 404\n")
+	case w.Restrict:
+		b.WriteString("\t# A choice: a request for any other name is not answered.\n\t@stranger not host " +
+			strings.Join(w.Names, " ") + "\n\tabort @stranger\n")
+	}
+	// Every path that is not named belongs to the staff pages, so a route
+	// that the service gains is theirs until it is named here.
+	if w.AdminRestrict && site.Staff {
+		b.WriteString("\t# A choice: the networks that the staff pages answer. They are every\n\t# path but the kiosk's and those that both need.\n\t@staff_elsewhere {\n\t\tnot path " +
+			strings.Join(open, " ") + "\n\t\tnot client_ip " + strings.Join(ranges(w.AdminNetworks), " ") + "\n\t}\n\trespond @staff_elsewhere " + refusal + " 403\n")
+	}
+	if w.KioskRestrict && site.Kiosk {
+		b.WriteString("\t# A choice: the networks that the kiosk's page and its API answer.\n\t@kiosk_elsewhere {\n\t\tpath " +
+			strings.Join(web.KioskPaths, " ") + "\n\t\tnot client_ip " + strings.Join(ranges(w.KioskNetworks), " ") + "\n\t}\n\trespond @kiosk_elsewhere " + refusal + " 403\n")
+	}
+	if len(w.Compress) > 0 {
+		b.WriteString("\tencode " + strings.Join(w.Compress, " ") + "\n")
+	}
+	b.WriteString(w.handed("\t", first) + "}\n")
+	return b.String()
+}
+
+// handed returns the block that hands a request to the service, with the
+// headers that tell it what this server decided. Only the first one in a
+// configuration explains itself.
+func (w Web) handed(indent string, explained bool) string {
+	var b strings.Builder
+	for _, line := range []string{
+		"reverse_proxy unix/" + Socket + " {",
+		"\t# While the service starts again, for a release or a restore, a request",
+		"\t# waits for it here and is answered by the new start: a tablet and a",
+		"\t# page that follows an update run ride the restart out.",
+		"\tlb_try_duration 15s",
+		"\t# A choice: the Strict-Transport-Security header, which the service",
+		"\t# sends as it is named here. No value that a client sent under this",
+		"\t# name reaches the service.",
+		"\theader_up " + web.HSTSHeader + ` "` + w.StrictTransport() + `"`,
+		"\t# The client's address as this server determined it, which is the",
+		"\t# connection's unless a listed proxy named another.",
+		"\theader_up " + web.ClientHeader + " {client_ip}",
+		"\t# By this the service knows a configuration that sets the two headers",
+		"\t# above: Caddy sets this one itself for every request, and the service",
+		"\t# decides nothing by a forwarded host.",
+		"\theader_up -X-Forwarded-Host",
+		"}",
+	} {
+		if explained || !strings.HasPrefix(line, "\t#") {
+			b.WriteString(indent + line + "\n")
+		}
+	}
 	return b.String()
 }

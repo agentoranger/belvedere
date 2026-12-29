@@ -61,7 +61,7 @@ func TestVerifyChecksTheNetworksOfEachAudience(t *testing.T) {
 			e := expected(choices, next, append(chainOf(Paths{}), bundle.Leaf))
 			e.Host, e.Address, e.Plain = "visitor.example.com", s.https, s.plain
 			p := &prober{ctx: t.Context(), e: e}
-			if problem := p.networks(); problem != c.problem {
+			if problem := p.audiences(e.Sites[0]); problem != c.problem {
 				t.Errorf("the problem is %q, want %q", problem, c.problem)
 			}
 			if c.problem == "" && (p.requests != c.requests || p.checks != c.requests) {
@@ -78,7 +78,7 @@ func TestVerifyChecksTheNetworksOfEachAudience(t *testing.T) {
 	}
 	e := expected(choices, next, append(chainOf(Paths{}), bundle.Leaf))
 	e.Host, e.Address = "visitor.example.com", refusing(t)
-	if problem := (&prober{ctx: t.Context(), e: e}).networks(); !strings.HasPrefix(problem, "The networks of the staff pages were not verified: ") {
+	if problem := (&prober{ctx: t.Context(), e: e}).audiences(e.Sites[0]); !strings.HasPrefix(problem, "The networks of the staff pages were not verified: ") {
 		t.Errorf("without a server the problem is %q, want that the networks were not verified", problem)
 	}
 }
