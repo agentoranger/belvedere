@@ -119,7 +119,7 @@ one that shows only lists a provider's fields. */ -}}
   from the ACME client's own list. Another provider's fields come with a
   preview, which the script asks for as soon as one is chosen and the button
   asks for without it. A value is typed and never shown again: the page says
-  only that one is saved. */ -}}
+  only that one is saved, with asterisks in its field. */ -}}
   <fieldset class="provider" id="provider"{{if not .Cataloged}} data-live="2"{{end}}>
     <legend>DNS Provider</legend>
     <div class="filters">
@@ -207,7 +207,7 @@ one that shows only lists a provider's fields. */ -}}
 </div>
 {{end}}
 {{define "variables"}}{{range .}}
-        <label>{{.Name}} <input type="password" name="var.{{.Name}}" maxlength="4096" autocomplete="new-password"{{if or .Saved .About}} aria-describedby="var-{{.Name}}-hint"{{end}}></label>
+        <label>{{.Name}} <input type="password" name="var.{{.Name}}" maxlength="4096" autocomplete="new-password"{{if .Saved}} placeholder="************"{{end}}{{if or .Saved .About}} aria-describedby="var-{{.Name}}-hint"{{end}}></label>
         {{if or .Saved .About}}<p class="note" id="var-{{.Name}}-hint">{{if .Saved}}A value is saved. Leave blank to keep it. {{end}}{{.About}}</p>{{end}}{{end}}{{end}}
 {{/* A browser that does not trust the new certificate shows what the page asks
 only once the page is opened again. A reload could send a form again. Where it

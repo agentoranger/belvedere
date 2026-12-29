@@ -82,7 +82,7 @@
       <label>Folder (optional) <input name="smb_folder" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBFolder}}"></label>
       <label>Username <input name="smb_user" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBUser}}"></label>
       <label>Domain (optional) <input name="smb_domain" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBDomain}}"></label>
-      <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"{{if .HasPassword}} aria-describedby="smb_password-hint"{{end}}></label>
+      <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"{{if .HasPassword}} placeholder="************" aria-describedby="smb_password-hint"{{end}}></label>
     </div>
     {{if .HasPassword}}<p class="note" id="smb_password-hint">A password is saved. Leave blank to keep it.</p>
     <p class="note">A new server requires it again.</p>{{end}}

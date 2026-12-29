@@ -280,15 +280,24 @@ func TestPagesCallTheServerTheServer(t *testing.T) {
 	}
 }
 
-// A placeholder is a fixed example. What the server knows (a password is
-// saved) is a note under the field, at full contrast and still there when
-// the field has focus.
-func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
+// A placeholder is a fixed example, with one exception: a field whose secret
+// value is saved shows asterisks in place of the value, which never comes
+// back to the page. The note under the field says so too, at full contrast
+// and still there when the field has focus.
+func TestOnlyASavedSecretChangesAPlaceholder(t *testing.T) {
 	t.Parallel()
+	const saved, note = `placeholder="************"`, "is saved. Leave blank to keep it."
 	conditional := regexp.MustCompile(`\{\{(if|with)[^}]*\}\}\s*placeholder="[^"]*"|placeholder="[^"]*\{\{[^"]*"`)
 	for page, text := range templates(t, "templates/*.html") {
+		marks := 0
 		for _, found := range conditional.FindAllString(string(text), -1) {
-			t.Errorf("%s: the placeholder in %s depends on the page's data, want a fixed example and a note under the field instead", page, found)
+			if !strings.HasSuffix(found, saved) {
+				t.Errorf("%s: the placeholder in %s depends on the page's data, want a fixed example and a note under the field instead", page, found)
+			}
+			marks++
+		}
+		if notes := strings.Count(string(text), note); marks != notes || strings.Count(string(text), saved) != notes {
+			t.Errorf("%s: %d fields show %s for a saved value and %d notes say %q, want one of each for every such field", page, marks, saved, notes, note)
 		}
 	}
 }

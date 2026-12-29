@@ -2115,7 +2115,8 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 	send("values are sent", http.StatusOK, "Successfully saved the settings.", url.Values{"var.DNSUPDATE_NAMESERVER": {server}, "var.DNSUPDATE_TSIG_SECRET": {secret}, "var.DNSUPDATE_TTL": {""}})
 	stored("the first values", "dnsupdate", map[string]string{"DNSUPDATE_NAMESERVER": server, "DNSUPDATE_TSIG_SECRET": secret})
 	body = page()
-	for _, want := range []string{`<p class="note" id="var-DNSUPDATE_NAMESERVER-hint">A value is saved. Leave blank to keep it. Network address`,
+	for _, want := range []string{`autocomplete="new-password" placeholder="************" aria-describedby="var-DNSUPDATE_NAMESERVER-hint">`,
+		`<p class="note" id="var-DNSUPDATE_NAMESERVER-hint">A value is saved. Leave blank to keep it. Network address`,
 		`<p class="note" id="var-DNSUPDATE_TSIG_SECRET-hint">A value is saved. Leave blank to keep it. Secret key payload.</p>`, `<input type="checkbox" name="replace">`,
 		"<details open>", `name="source" value="acme" checked`} {
 		if !strings.Contains(body, want) {
