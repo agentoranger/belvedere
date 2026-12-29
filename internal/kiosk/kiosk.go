@@ -134,15 +134,19 @@ func New(o Options) (*Handler, error) {
 
 // Register adds the kiosk routes to the mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", h.page)
-	mux.HandleFunc("POST /enroll", h.enroll)
-	mux.HandleFunc("POST /enroll/key", h.reenroll)
-	mux.HandleFunc("PUT /api/visits/{id}", h.api(h.checkIn))
-	mux.HandleFunc("GET /api/visits/open", h.api(h.open))
-	mux.HandleFunc("POST /api/visits/{id}/checkout", h.api(h.checkOut))
-	mux.HandleFunc("POST /api/visits/{id}/checkout/undo", h.api(h.undo))
-	mux.HandleFunc("GET /api/expected", h.api(h.expected))
-	mux.HandleFunc("GET /api/expected/{id}", h.api(h.expectedGuest))
+	for pattern, handler := range map[string]http.HandlerFunc{
+		"GET /{$}":                            h.page,
+		"POST /enroll":                        h.enroll,
+		"POST /enroll/key":                    h.reenroll,
+		"PUT /api/visits/{id}":                h.api(h.checkIn),
+		"GET /api/visits/open":                h.api(h.open),
+		"POST /api/visits/{id}/checkout":      h.api(h.checkOut),
+		"POST /api/visits/{id}/checkout/undo": h.api(h.undo),
+		"GET /api/expected":                   h.api(h.expected),
+		"GET /api/expected/{id}":              h.api(h.expectedGuest),
+	} {
+		web.Route(mux, web.Kiosk, pattern, handler)
+	}
 }
 
 // device is an enrolled tablet and the site where it is installed. Site,

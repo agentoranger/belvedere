@@ -304,22 +304,26 @@ main,
   container-type: inline-size;
 }
 
-/* The Web Server page: the status cards share the first row at one height,
-   and below it each column stacks on its own. A card spanning the flexible
-   row puts what it needs beyond its neighbors' rows into that row alone, so
-   no card waits below a taller card's row. Two columns need room for a
-   cipher suite's name, and three for three of them. */
+/* The Web Server page: the two status cards share the first row at one
+   height, and the settings' cards are in three groups, each a column of its
+   own, so no card waits below a taller card of another group. With room for
+   two columns the first two groups stack beside the third, and with room for
+   three each has its column. Two columns need room for a cipher suite's
+   name, and three for three of them. */
 .board.web {
-  grid-template-areas: "active" "verified" "hosts" "http" "tls" "groups" "suites" "hsts";
+  grid-template-areas: "active" "verified" "first" "second" "third";
 
-  /* The settings' form is no box of its own: its cards are laid out with the
+  /* The settings' form is no box of its own: its groups are laid out with the
      two status cards, which stay outside it. */
   & > form {
     display: contents;
   }
 
-  & .card:not(.active, .verified, .hosts) {
-    align-self: start;
+  & > form > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--gap-cards);
+    align-content: start;
   }
 
   & .active {
@@ -330,42 +334,27 @@ main,
     grid-area: verified;
   }
 
-  & .hosts {
-    grid-area: hosts;
+  & .first {
+    grid-area: first;
   }
 
-  & .http {
-    grid-area: http;
+  & .second {
+    grid-area: second;
   }
 
-  & .tls {
-    grid-area: tls;
-  }
-
-  & .groups {
-    grid-area: groups;
-  }
-
-  & .suites {
-    grid-area: suites;
-  }
-
-  & .hsts {
-    grid-area: hsts;
+  & .third {
+    grid-area: third;
   }
 }
 
 @container (width >= 58rem) {
   .board.web {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr auto auto auto;
+    grid-template-rows: auto auto 1fr;
     grid-template-areas:
       "active verified"
-      "hosts  tls"
-      "http   tls"
-      "http   groups"
-      "http   suites"
-      "http   hsts";
+      "first  third"
+      "second third";
   }
 
   /* Side by side, the two status cards' values start at one line. */
@@ -377,12 +366,10 @@ main,
 @container (width >= 86rem) {
   .board.web {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: auto auto auto 1fr;
+    grid-template-rows: auto 1fr;
     grid-template-areas:
-      "active verified hosts"
-      "http   tls      groups"
-      "http   tls      suites"
-      "http   tls      hsts";
+      "active verified third"
+      "first  second   third";
   }
 }
 
@@ -408,7 +395,9 @@ main,
 }
 
 /* What applies to one choice shows only while it is chosen: the lockout
-   warning while the hostnames are restricted, TLS 1.2's cipher suites while
+   warning while the hostnames are restricted, the networks of an audience
+   while it is restricted, the proxies while they are trusted, the addresses
+   while they are selected, TLS 1.2's cipher suites while
    TLS 1.2 is on (a refused TLS 1.2 keeps its tick but is off), why a
    post-quantum or FIPS mode refuses an option while that mode is selected,
    the DNS provider and its variables while DNS-01 is, the form of the
@@ -419,6 +408,10 @@ main,
    a DNS provider's variables are the exception: they are taken only with
    DNS-01. */
 form:not(:has(input[name="restrict"]:checked)) .lockout,
+form:not(:has(input[name="admin_access"][value="restrict"]:checked)) .admin-listed,
+form:not(:has(input[name="kiosk_access"][value="restrict"]:checked)) .kiosk-listed,
+form:not(:has(input[name="trust_proxies"]:checked)) .proxied,
+form:not(:has(input[name="listen"][value="selected"]:checked)) .selected,
 form:not(:has(input[name="tls"][value="1.2"]:checked:enabled)) .tls12,
 form:has(input[name="tls"][value="1.2"]:checked:enabled) .tls13,
 form:not(:has(input[name="pqc"][value="off"]:checked)) .pqc-off,

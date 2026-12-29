@@ -322,7 +322,7 @@ if [ "$ran" = 75 ]; then
 elif [ "$ran" != 0 ]; then
   tail -n 30 /var/log/visitor-update.log >&2
   # One part of a run can fail and the kiosk serve all the same.
-  host=$(head -n 1 /etc/visitor/web/host 2>/dev/null | tr -cd 'A-Za-z0-9.-')
+  host=$(head -n 1 /etc/visitor/web/host 2>/dev/null | tr -cd '][A-Za-z0-9.:-')
   curl --fail --silent --insecure --output /dev/null --max-time 5 \
     --connect-to '::127.0.0.1:' "https://${host:-localhost}/healthz" ||
     die 'the update run failed: /var/log/visitor-update.log ends as above'

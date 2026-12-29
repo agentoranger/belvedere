@@ -231,6 +231,8 @@ func play(scene, kiosk string, args []string) {
 		// fips KIOSK required|held|off: turns FIPS 140-3 mode on or off on the
 		// Web Server page, or finds that it held.
 		fips(admin, kiosk, argument)
+	case "ipv6-only":
+		ipv6Only(admin, kiosk)
 	case "lapsed":
 		lapsed(admin, kiosk)
 	case "acme":
@@ -857,6 +859,7 @@ func webServer(admin *browser, kiosk string) {
 	want(answers(kiosk, kiosk), "a new installation does not respond to a request that uses its address as the host name")
 	want(!overHTTP3(kiosk, chaCha20), "a new installation responds over HTTP/3, want it off by default")
 	httpPolicy(admin, kiosk)
+	networks(admin, kiosk)
 
 	// The web server built here has a validated cryptographic module, whose
 	// certificate the page names, so FIPS mode is offered, but not with a
@@ -1050,6 +1053,159 @@ func httpPolicy(admin *browser, kiosk string) {
 	want(status(asked(kiosk, kiosk, kiosk, "/healthz")) == http.StatusOK, "the kiosk does not answer at its address after the defaults were restored")
 	say("port 80 redirects listed names only, or answers challenges alone; the header is the one chosen, max-age=0 when disabled; " +
 		"a server name that does not match is refused with 421; and a verification and the capabilities are made again when asked for")
+}
+
+// webDefaults returns the form of the Web Server page with its defaults and
+// the given fields, named and valued in turn.
+func webDefaults(fields ...string) url.Values {
+	form := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519", "secp256r1", "secp384r1"}, "compress": {"zstd", "gzip"},
+		"hsts": {"on"}, "hsts_age": {"31536000"}, "admin_networks": {""}}
+	for i := 0; i+1 < len(fields); i += 2 {
+		form.Set(fields[i], fields[i+1])
+	}
+	return form
+}
+
+// listens reports whether an address accepts a connection on a TCP port.
+func listens(address, port string) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(address, port), 5*time.Second)
+	if err == nil {
+		conn.Close()
+	}
+	return err == nil
+}
+
+// networks plays the networks of the two audiences, the trusted proxies and
+// the listening addresses on a kiosk with the default settings, as a client
+// whose address the Web Server page names, and leaves the kiosk with the
+// defaults. The documentation ranges stand for other networks: no request
+// comes from them, so they arrive only as what a trusted proxy would write.
+// No address of the lab is printed.
+func networks(admin *browser, kiosk string) {
+	const elsewhere, guest, other, denial = "203.0.113.0/24", "203.0.113.7", "198.51.100.9", "Access from this network is not allowed."
+	p := admin.get("/admin/web")
+	me := find(p.body, `<dt>This browser</dt><dd><code>([^<]+)</code></dd>`, "the address at which the kiosk sees this browser")[1]
+	own := find(p.body, `<dt>This server</dt><dd class="lines">((?:<code>[^<]+</code>)+)</dd>`, "the kiosk's own addresses")[1]
+	want(strings.Contains(own, "<code>"+kiosk+"</code>"), "the Web server page does not list the address of the kiosk among the server's own")
+	status := func(path string, header ...string) int {
+		r := asked(kiosk, kioskHost, kioskHost, path, header...)
+		if r == nil {
+			return 0
+		}
+		return r.StatusCode
+	}
+	save := func(what string, fields ...string) {
+		admin.post("/admin/web", webDefaults(fields...)).shows(what, http.StatusOK)
+		admin.applied("/admin/web")
+		admin.confirm()
+	}
+	passed := func(when string, texts ...string) {
+		body := admin.get("/admin/web").body
+		for _, text := range append(texts, `<dt>Result</dt><dd><span class="pass">`) {
+			want(strings.Contains(body, text), "the Web server page, %s, lacks %q", when, text)
+		}
+	}
+	// The kiosk's IPv6 address, if it has one that this client reaches.
+	six := ""
+	if m := regexp.MustCompile(`<code>([0-9a-f:]*:[0-9a-f:]*)</code>`).FindStringSubmatch(own); m != nil && listens(m[1], "443") {
+		six = m[1]
+	}
+
+	// A list without this browser's address is not saved. With the staff
+	// pages restricted to this client and the kiosk to another network, the
+	// one answers it and the other does not, however the path is written,
+	// and what both audiences need stays open.
+	admin.post("/admin/web", webDefaults("admin_access", "restrict", "admin_networks", elsewhere)).
+		shows("saving Administration networks without this browser's address", http.StatusBadRequest)
+	restricted := []string{"admin_access", "restrict", "admin_networks", me, "kiosk_access", "restrict", "kiosk_networks", elsewhere}
+	save("restricting the staff pages to this client and the kiosk to another network", restricted...)
+	refused := newBrowser(kiosk, false).get("/")
+	want(refused.StatusCode == http.StatusForbidden && refused.body == denial,
+		"the kiosk's page from a network that is not listed: status %d, want 403 and the one sentence of the refusal", refused.StatusCode)
+	for path, forbidden := range map[string]bool{
+		"/": true, "/api/visits/open": true, "/enroll": true, "/enroll/key": true, "/API/visits/open": true, "//api/visits/open": true,
+		"/admin/%2E%2E/enroll": true, "/static/../api/visits/open": true,
+		"/healthz": false, "/static/none.css": false, "/look/none/kiosk.css": false, "/media/none": false,
+		"/admin/login": false, "/admin": false, "/Admin/login": false, "/api/%2e%2e/admin/login": false, "/unknown": false,
+	} {
+		code := status(path)
+		want(code != 0 && (code == http.StatusForbidden) == forbidden,
+			"GET %s from the staff network alone: status %d, want 403 only for a path of the kiosk", path, code)
+	}
+	want(status("/", "X-Forwarded-For", guest, "X-Visitor-Client", guest) == http.StatusForbidden &&
+		status("/admin/login", "X-Forwarded-For", other, "X-Visitor-Client", other) == http.StatusOK,
+		"a client that no list trusts as a proxy changed its address with a header")
+	passed("with both audiences restricted", "<dt>Administration networks</dt>", "@staff_elsewhere", "@kiosk_elsewhere")
+
+	// The same lists with this client trusted as a proxy: the address is the
+	// first from the right that is no trusted proxy's, whatever stands left
+	// of it and however many lines the header has, and this client's own
+	// without the header.
+	save("trusting this client as a proxy", append(restricted, "trust_proxies", "on", "proxies", me)...)
+	for _, c := range []struct {
+		what         string
+		header       []string
+		kiosk, staff int
+	}{
+		{"no header", nil, http.StatusForbidden, http.StatusOK},
+		{"a listed guest network", []string{"X-Forwarded-For", guest}, http.StatusOK, http.StatusForbidden},
+		{"an address written before the client's", []string{"X-Forwarded-For", other + ", " + guest}, http.StatusOK, http.StatusForbidden},
+		{"an address that no list holds", []string{"X-Forwarded-For", guest + ", " + other}, http.StatusForbidden, http.StatusForbidden},
+		{"two trusted hops", []string{"X-Forwarded-For", guest + ", " + me}, http.StatusOK, http.StatusForbidden},
+		{"two lines, the client's last", []string{"X-Forwarded-For", other, "X-Forwarded-For", guest}, http.StatusOK, http.StatusForbidden},
+		{"two lines, the client's first", []string{"X-Forwarded-For", guest, "X-Forwarded-For", other}, http.StatusForbidden, http.StatusForbidden},
+		{"the hand-over header of the web server", []string{"X-Visitor-Client", guest}, http.StatusForbidden, http.StatusOK},
+		{"no address at all", []string{"X-Forwarded-For", "guests.example.com"}, http.StatusForbidden, http.StatusOK},
+	} {
+		got, staff := status("/", c.header...), status("/admin/login", c.header...)
+		want(got == c.kiosk && staff == c.staff, "through a trusted proxy with %s: the kiosk's page answers %d and the sign-in page %d, want %d and %d",
+			c.what, got, staff, c.kiosk, c.staff)
+	}
+	// Each client of the proxy has its own limit of enrollment attempts.
+	stranger := newBrowser(kiosk, false)
+	for try := 1; try <= 6; try++ {
+		where := stranger.post("/enroll", url.Values{"code": {"WRONGCODE"}}, "X-Forwarded-For", "203.0.113.21").Header.Get("Location")
+		want(where == "/?enroll=failed" || try == 6 && where == "/?enroll=wait", "enrollment attempt %d of one client of the proxy: Location %q", try, where)
+	}
+	where := stranger.post("/enroll", url.Values{"code": {"WRONGCODE"}}, "X-Forwarded-For", "203.0.113.22").Header.Get("Location")
+	want(where == "/?enroll=failed", "an enrollment attempt of another client of the same proxy: Location %q, want /?enroll=failed", where)
+	passed("with a trusted proxy", "trusted_proxies_strict")
+
+	// IPv4 only, then the kiosk's one address: the root job proves on the
+	// kiosk which of its addresses accept a connection, and this client
+	// finds the same from outside. An address that is not the kiosk's is
+	// not saved.
+	save("listening on IPv4 only", "listen", "ipv4")
+	want(six == "" || !listens(six, "443"), "the kiosk accepts a connection at its IPv6 address while it listens on IPv4 only")
+	passed("listening on IPv4 only", `<dt>Listening addresses</dt><dd class="lines">IPv4 only</dd>`, "default_bind tcp4/0.0.0.0")
+	admin.post("/admin/web", webDefaults("listen", "selected", "addresses", "192.0.2.99")).
+		shows("selecting an address that the kiosk does not have", http.StatusBadRequest)
+	save("listening on the kiosk's IPv4 address alone", "listen", "selected", "addresses", kiosk)
+	want(listens(kiosk, "443") && listens(kiosk, "80"), "the kiosk does not accept a connection at its selected address")
+	want(six == "" || !listens(six, "443"), "the kiosk accepts a connection at its IPv6 address, which is not selected")
+	passed("listening on a selected address", "default_bind tcp4/127.0.0.1 tcp4/")
+
+	admin.post("/admin/web", url.Values{"defaults": {"1"}}).shows("restoring the defaults of the Web server page", http.StatusOK)
+	admin.applied("/admin/web")
+	want(status("/") == http.StatusOK && status("/admin/login", "X-Forwarded-For", guest) == http.StatusOK, "the defaults do not answer both audiences from every network")
+	want(six == "" || listens(six, "443"), "the kiosk does not accept a connection at its IPv6 address after the defaults were restored")
+	reached := "over IPv4 and IPv6"
+	if six == "" {
+		reached = "over IPv4 alone, because this client reaches no IPv6 address of the kiosk: the listening addresses were not tried over IPv6 from outside"
+	}
+	say("each audience answers its listed networks alone, by the address that only a trusted proxy can name, and the kiosk listens on the chosen addresses; tried " + reached)
+}
+
+// ipv6Only saves IPv6 only on a kiosk restricted to its hostname. This client
+// reaches the kiosk over IPv4, so it cannot confirm the change, and waits
+// until the kiosk refuses it there: the run goes on inside the kiosk.
+func ipv6Only(admin *browser, kiosk string) {
+	admin.signIn()
+	admin.post("/admin/web", webDefaults("names", kioskHost, "restrict", "on", "http3", "on", "listen", "ipv6")).shows("saving IPv6 only", http.StatusOK)
+	eventually(90*time.Second, func() bool { return !listens(kiosk, "443") && !listens(kiosk, "80") }, func() string {
+		return "the kiosk still accepts connections at its IPv4 address 90 seconds after IPv6 only was saved"
+	})
+	say("the kiosk refuses connections at its IPv4 address once it listens on IPv6 only")
 }
 
 // Two cipher suites of TLS 1.3: one that FIPS mode does not allow, and one

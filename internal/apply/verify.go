@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -45,6 +46,12 @@ type expect struct {
 	// release writes for the choices. What only that text does is not expected
 	// of an earlier release's, which serves until the root job's next run.
 	Current bool
+	// Open and Shut are addresses of the container itself, with port 443,
+	// that must accept a connection and that must refuse one. Missing is a
+	// selected address that the container does not have, with which the web
+	// server cannot start.
+	Open, Shut []string
+	Missing    string
 }
 
 // goGroups maps the configuration's group names to Go's identifiers. Every
@@ -89,7 +96,7 @@ type prober struct {
 func (p *prober) dial(adjust func(*tls.Config)) (tls.ConnectionState, error) {
 	p.checks++
 	config := &tls.Config{
-		ServerName: p.e.Host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
+		ServerName: bare(p.e.Host), InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"}, VerifyConnection: p.identity,
 	}
 	adjust(config)
@@ -164,6 +171,10 @@ func verify(ctx context.Context, e expect) system.Verification {
 
 func (p *prober) run(v *system.Verification) string {
 	e := p.e.Effective
+	if p.e.Missing != "" {
+		return "The selected address " + p.e.Missing + " is not an address of this server, and the web server does not start with it. " +
+			"Give the server this address again, or restore the defaults as the operator reference describes for a web server lockout."
+	}
 	all := make([]tls.CurveID, 0, len(goGroups))
 	for _, id := range goGroups {
 		all = append(all, id)
@@ -289,7 +300,7 @@ func (p *prober) exchange(conn net.Conn, host, path string) (int, http.Header) {
 // then answered.
 func (p *prober) secure(name, host, path string) (int, http.Header, error) {
 	p.checks++
-	config := &tls.Config{ServerName: name, InsecureSkipVerify: true, VerifyConnection: p.identity, NextProtos: []string{"http/1.1"}}
+	config := &tls.Config{ServerName: bare(name), InsecureSkipVerify: true, VerifyConnection: p.identity, NextProtos: []string{"http/1.1"}}
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	defer cancel()
 	conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", p.e.Address)
@@ -324,7 +335,7 @@ func (p *prober) second() (*http.Response, error) {
 	address := p.e.Address
 	transport := &http.Transport{
 		ForceAttemptHTTP2: true, DisableKeepAlives: true,
-		TLSClientConfig: &tls.Config{ServerName: p.e.Host, InsecureSkipVerify: true, VerifyConnection: p.identity},
+		TLSClientConfig: &tls.Config{ServerName: bare(p.e.Host), InsecureSkipVerify: true, VerifyConnection: p.identity},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, address)
 		},
@@ -355,6 +366,65 @@ func (p *prober) healthy(over string, code int, header http.Header) string {
 	}
 	if h3 := strings.Contains(header.Get("Alt-Svc"), "h3="); h3 != p.e.HTTP3 {
 		return map[bool]string{true: "HTTP/3 is advertised, but it is off.", false: "HTTP/3 is on, but not advertised."}[h3]
+	}
+	return ""
+}
+
+// The sample paths of the two audiences that a network policy can refuse:
+// the staff sign-in page and the kiosk's page. Both answer anyone the policy
+// lets through, signed in or not.
+const (
+	staffPath = "/admin/login"
+	kioskPath = "/"
+)
+
+// networks checks the networks of each audience with the one address that
+// the root job has, the loopback address: where a list does not hold it, the
+// audience's path must answer 403, and where a list holds it, or there is
+// none, it must not. It asks nothing while neither audience is restricted.
+func (p *prober) networks() string {
+	e := p.e.Effective
+	if e.Staff == nil && e.Guests == nil {
+		return ""
+	}
+	loopback := netip.MustParseAddr(system.Loopback)
+	for _, audience := range []struct {
+		what, path string
+		list       []string
+	}{{"the staff pages", staffPath, e.Staff}, {"the kiosk", kioskPath, e.Guests}} {
+		refused := audience.list != nil && !system.Covers(audience.list, loopback)
+		switch code, _, err := p.secure(p.e.Host, p.e.Host, audience.path); {
+		case err != nil:
+			return "The networks of " + audience.what + " were not verified: " + err.Error()
+		case refused && code != http.StatusForbidden:
+			return fmt.Sprintf("A request to %s from an address that is not listed was answered with %d, not refused with 403.", audience.what, code)
+		case !refused && (code == http.StatusForbidden || code == 0):
+			return fmt.Sprintf("A request to %s from an address that its networks hold, or that no list restricts, was refused.", audience.what)
+		}
+	}
+	return ""
+}
+
+// sockets checks where the web server listens, at the container's own
+// addresses alone: each that the choices select accepts a connection, and
+// each that they leave out refuses one.
+func (p *prober) sockets() string {
+	reach := func(address string) bool {
+		conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(p.ctx, "tcp", address)
+		if err == nil {
+			conn.Close()
+		}
+		return err == nil
+	}
+	for _, address := range p.e.Open {
+		if !reach(address) {
+			return "The web server does not listen on " + address + ", which is among its listening addresses."
+		}
+	}
+	for _, address := range p.e.Shut {
+		if reach(address) {
+			return "The web server listens on " + address + ", which is not among its listening addresses."
+		}
 	}
 	return ""
 }
@@ -398,6 +468,12 @@ func (p *prober) http() string {
 		return fmt.Sprintf("A request whose Host header is not its TLS server name was answered with %d, not refused with 421.", code)
 	case !e.StrictSNI && !e.Restrict && p.e.Current && code != http.StatusOK:
 		return fmt.Sprintf("A request whose Host header is not its TLS server name was answered with %d, although a matching server name is not required.", code)
+	}
+	if problem := p.networks(); problem != "" {
+		return problem
+	}
+	if problem := p.sockets(); problem != "" {
+		return problem
 	}
 	return p.port80()
 }

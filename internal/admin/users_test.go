@@ -1160,3 +1160,30 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 		}
 	}
 }
+
+// Behind a trusted proxy every request arrives from the proxy's address, and
+// the rightmost X-Forwarded-For entry is the proxy too. The limits count by
+// the address the web server resolved, so the clients of one proxy do not
+// share a limit and none escapes its own with a header.
+func TestSignInLimitFollowsTheAddressTheWebServerHandsOver(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("boss", store.RoleAdministrator)
+	try := func(name, password, client, forwarded string) int {
+		return f.request("POST", "/admin/login", nil, url.Values{"name": {name}, "password": {password}}, func(r *http.Request) {
+			r.Header.Set(web.ClientHeader, client)
+			r.Header.Set("X-Forwarded-For", forwarded)
+		}).Code
+	}
+	for i := range signInsPerAddress {
+		if code := try(fmt.Sprintf("name%d", i), "a wrong password", "203.0.113.9", fmt.Sprintf("198.51.100.%d, 203.0.113.9, 192.0.2.10", i)); code != http.StatusUnauthorized {
+			t.Fatalf("name %d from one client of the proxy: status %d, want 401", i, code)
+		}
+	}
+	if code := try("boss", chosen, "203.0.113.9", "198.51.100.200, 203.0.113.9, 192.0.2.10"); code != http.StatusTooManyRequests {
+		t.Errorf("one more sign-in from that client, with another address written first in the header: status %d, want 429", code)
+	}
+	if code := try("boss", chosen, "203.0.113.10", "203.0.113.10, 192.0.2.10"); code != http.StatusSeeOther {
+		t.Errorf("a sign-in from another client of the same proxy: status %d, want 303", code)
+	}
+}

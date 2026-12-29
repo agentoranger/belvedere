@@ -1355,9 +1355,10 @@ packages() {
 
 # The health check's host name: the one root's per-minute job writes when
 # an Administrator restricts the web server to host names, else localhost.
+# An IPv6 address stands in brackets, as a URL holds it.
 host=
 if [ -f /etc/visitor/web/host ]; then
-  host=$(head -n 1 /etc/visitor/web/host | tr -cd 'A-Za-z0-9.-')
+  host=$(head -n 1 /etc/visitor/web/host | tr -cd '][A-Za-z0-9.:-')
 fi
 [ -n "$host" ] || host=localhost
 

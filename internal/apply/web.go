@@ -82,7 +82,7 @@ func healthy(ctx context.Context, host string) error {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: host},
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: bare(host)},
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:443")
 			},

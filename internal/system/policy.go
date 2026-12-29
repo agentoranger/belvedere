@@ -273,6 +273,15 @@ type Effective struct {
 	Restrict  bool
 	Names     []string
 	StrictSNI bool
+	// Staff and Guests are the networks that each audience is restricted
+	// to, or nil for all networks. Proxies are the proxies whose
+	// X-Forwarded-For header names the client, and Binds the addresses
+	// listened on (Web.Binds), or nil for every address.
+	Staff, Guests, Proxies, Binds []string
+	// Listen is the choice of listening addresses, and Addresses the
+	// selected ones, for the page.
+	Listen    string
+	Addresses []string
 }
 
 // RequireFIPS returns the choices with FIPS mode required, without the groups
@@ -364,6 +373,18 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	if w.Restrict {
 		e.Names = w.Names
 	}
+	if w.AdminRestrict {
+		e.Staff = w.AdminNetworks
+	}
+	if w.KioskRestrict {
+		e.Guests = w.KioskNetworks
+	}
+	if w.TrustProxies {
+		e.Proxies = w.Proxies
+	}
+	if e.Binds, e.Listen = w.Binds(), w.Listen; w.Listen == ListenSelected {
+		e.Addresses = w.Addresses
+	}
 	for _, group := range w.Groups {
 		if slices.Contains(caps.Unsure, group) {
 			return e, web.Problem("Caddy's support for the key exchange group " + label(Groups, group) + " is not determined yet. Select Refresh capabilities, then save again.")
@@ -421,9 +442,10 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 
 // Lost lists what the policy e accepts and n refuses, each as the end of the
 // sentence "These settings refuse ...": a TLS version, a group or a suite
-// taken away, FIPS mode turned on, a hostname no longer answered, or a server
-// name that must match. Port 80 is not among them: the browser that asks for
-// a change is connected to port 443.
+// taken away, FIPS mode turned on, a hostname no longer answered, a server
+// name that must match, networks that an audience is restricted to, and
+// addresses no longer listened on. Port 80 is not among them: the browser
+// that asks for a change is connected to port 443.
 func (e Effective) Lost(n Effective) []string {
 	var lost []string
 	if e.TLS12 && !n.TLS12 {
@@ -456,6 +478,26 @@ func (e Effective) Lost(n Effective) []string {
 	}
 	if !e.StrictSNI && n.StrictSNI {
 		lost = append(lost, "requests whose Host header is not the TLS server name, and clients that connect by IP address")
+	}
+	// A list that changed can refuse an address that the earlier one held,
+	// and so can the same list once other proxies name the client.
+	moved := !slices.Equal(e.Proxies, n.Proxies)
+	for _, audience := range []struct {
+		was, next []string
+		what      string
+	}{{e.Staff, n.Staff, "the staff pages"}, {e.Guests, n.Guests, "the kiosk"}} {
+		switch {
+		case audience.next == nil:
+		case !slices.Equal(audience.was, audience.next):
+			lost = append(lost, "requests to "+audience.what+" from networks that are not listed")
+		case moved:
+			lost = append(lost, "requests to "+audience.what+" from clients whose address the trusted proxies name differently")
+		}
+	}
+	// Any other set of addresses can be without the one that the browser
+	// connects to.
+	if n.Binds != nil && !slices.Equal(e.Binds, n.Binds) {
+		lost = append(lost, "connections to addresses of this server that are not selected")
 	}
 	return lost
 }

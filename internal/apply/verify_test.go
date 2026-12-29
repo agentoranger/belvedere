@@ -47,7 +47,10 @@ type server struct {
 	// is not the connection's server name with 421.
 	listed         []string
 	open80, strict bool
-	https, plain   string
+	// denied are the paths that the HTTPS listener answers with 403, as for
+	// a client outside the networks of their audience.
+	denied       []string
+	https, plain string
 }
 
 // redirects answers as a web server that sends every request on with the
@@ -107,6 +110,9 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 			return
 		case s.listed != nil && !slices.Contains(s.listed, r.Host):
 			hangsUp(w, r)
+			return
+		case slices.Contains(s.denied, r.URL.Path):
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		for _, value := range s.hsts {

@@ -54,6 +54,13 @@ https:// {
 		# sends as it is named here. No value that a client sent under this
 		# name reaches the service.
 		header_up X-Visitor-HSTS "max-age=31536000"
+		# The client's address as this server determined it, which is the
+		# connection's unless a listed proxy named another.
+		header_up X-Visitor-Client {client_ip}
+		# By this the service knows a configuration that sets the two headers
+		# above: Caddy sets this one itself for every request, and the service
+		# decides nothing by a forwarded host.
+		header_up -X-Forwarded-Host
 	}
 }
 

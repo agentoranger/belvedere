@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"maps"
 	"math/big"
+	"net/netip"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -350,7 +351,7 @@ func TestOnlyTheCertificateTheACMEClientIssuedIsCheckedForTrust(t *testing.T) {
 		if c.installed != nil {
 			chain = []*x509.Certificate{c.installed.Leaf}
 		}
-		e := st.expecting(Paths{ACME: t.TempDir()}, system.Defaults().Web, system.Effective{}, chain)
+		e := st.expecting(Paths{ACME: t.TempDir()}, toolset{Local: func() []netip.Addr { return nil }}, system.Defaults().Web, system.Effective{}, chain)
 		if e.Public != c.public || e.Roots != "" {
 			t.Errorf("%s: the proof checks trust for %q under %q, want %q under the system's roots", c.what, e.Public, e.Roots, c.public)
 		}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,12 +24,17 @@ import (
 
 const certificatePath = "/admin/certificate"
 
-// hostOf returns the host a request was sent to, without the port.
+// hostOf returns the host a request was sent to, without the port, and an
+// IPv6 address without its brackets, as the list of hostnames holds it.
 func hostOf(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.Host); err == nil {
-		return strings.ToLower(host)
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = strings.TrimSuffix(strings.TrimPrefix(r.Host, "["), "]")
 	}
-	return strings.ToLower(r.Host)
+	if address, err := netip.ParseAddr(host); err == nil {
+		return address.Unmap().WithZone("").String()
+	}
+	return strings.ToLower(host)
 }
 
 // answer is the root job's response, as the pages that send it requests
@@ -100,8 +106,16 @@ type webPage struct {
 	Headers, Idles, Ages []numberChoice
 	HSTS, Subdomains     bool
 	// Names holds the host names, one per line; Here is this request's.
-	Names  string
-	Here   string
+	Names string
+	Here  string
+	// The lists of networks, proxies and listening addresses, one entry per
+	// line. Client is this request's address as the web server determined
+	// it, or empty, and Local are the server's own addresses.
+	AdminNetworks, KioskNetworks, Proxies, Addresses string
+	Client                                           string
+	Local                                            []string
+	// Notes are what a preview says besides the policy.
+	Notes  []string
 	Answer answer
 	// Caps is what the root job found the installed web server can do.
 	// Unavailable is why FIPS mode cannot be required, or empty; Validated
@@ -175,6 +189,14 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(r, state),
 		Caps: reported.Capabilities, Unavailable: reported.Capabilities.FIPSReady(), Validated: reported.Capabilities.Certificate(),
 		HSTS: w.HSTS != system.HSTSOff, Subdomains: w.HSTSSubdomains, Config: h.system.Configuration(),
+		AdminNetworks: strings.Join(w.AdminNetworks, "\n"), KioskNetworks: strings.Join(w.KioskNetworks, "\n"),
+		Proxies: strings.Join(w.Proxies, "\n"), Addresses: strings.Join(w.Addresses, "\n"),
+	}
+	if address, ok := client(r); ok {
+		page.Client = address.String()
+	}
+	for _, address := range h.local() {
+		page.Local = append(page.Local, address.String())
 	}
 	// The header of a release before it was a choice is shown as the choices
 	// that amount to it.
@@ -237,7 +259,18 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if ticked(r, "hsts") {
 		wanted.HSTS = system.HSTSOn
 	}
+	wanted.AdminRestrict, wanted.AdminNetworks = r.PostFormValue("admin_access") == "restrict", lines(r, "admin_networks")
+	wanted.KioskRestrict, wanted.KioskNetworks = r.PostFormValue("kiosk_access") == "restrict", lines(r, "kiosk_networks")
+	wanted.TrustProxies, wanted.Proxies = ticked(r, "trust_proxies"), lines(r, "proxies")
+	wanted.Listen, wanted.Addresses = r.PostFormValue("listen"), lines(r, "addresses")
 	state := h.system.Look()
+	// Nor does it send the networks: an audience that no field names would
+	// read as open to all of them.
+	if _, sent := r.PostForm["admin_networks"]; !sent {
+		saved := state.Request.Web
+		wanted.AdminRestrict, wanted.AdminNetworks, wanted.KioskRestrict, wanted.KioskNetworks = saved.AdminRestrict, saved.AdminNetworks, saved.KioskRestrict, saved.KioskNetworks
+		wanted.TrustProxies, wanted.Proxies, wanted.Listen, wanted.Addresses = saved.TrustProxies, saved.Proxies, saved.Listen, saved.Addresses
+	}
 	// A page of a release before the header was a choice sends no field of
 	// it, and no tick would read as the header turned off: it stays as saved.
 	if _, sent := r.PostForm["hsts_age"]; !sent {
@@ -263,7 +296,12 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		if page.InForce != nil {
 			page.Refuses = page.InForce.Lost(next)
 		}
+		page.Notes = universal(clean)
 		h.reply(w, r, user, http.StatusOK, page, "Successfully generated a preview without saving the settings. The preview is at the end of this page.")
+		return
+	}
+	if refused := h.shutOut(r, clean, next, h.webData(r, state, clean).InForce); refused != "" {
+		h.reject(w, r, user, submitted(), "Failed to save the settings: "+refused)
 		return
 	}
 	// The list is accepted only from a browser that opened this page under
@@ -295,6 +333,9 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	} else if page.InForce != nil && page.InForce.Narrows(next) {
 		said += "\nThese settings refuse " + strings.Join(page.InForce.Lost(next), ", ") + ", which the current settings accept." +
 			confirm + "previous settings are restored."
+	}
+	for _, note := range universal(clean) {
+		said += "\n" + note
 	}
 	if leaf != nil && clean.Restrict {
 		var bare []string
@@ -335,6 +376,66 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 	}
 	changed(r, "web server confirmed")
 	h.reply(w, r, user, http.StatusOK, page(), "Successfully confirmed the change. The settings remain active.")
+}
+
+// lines returns a field's lines: a list of networks or addresses has one
+// entry in each, and whatever else a line holds is the parser's to refuse.
+func lines(r *http.Request, field string) []string {
+	return strings.Split(r.PostFormValue(field), "\n")
+}
+
+// client returns the address that this request counts as coming from, by
+// the semantics of the limits on attempts, and whether it is one address.
+func client(r *http.Request) (netip.Addr, bool) {
+	address, err := netip.ParseAddr(web.ClientAddr(r))
+	return address, err == nil
+}
+
+// universal returns what to say of each list that an audience is restricted
+// to and that holds every address of a family: such a restriction restricts
+// nothing for that family, which an Administrator sees before it applies.
+func universal(w system.Web) []string {
+	var notes []string
+	for _, list := range []struct {
+		what string
+		on   bool
+		list []string
+	}{{"Administration", w.AdminRestrict, w.AdminNetworks}, {"Guest kiosk", w.KioskRestrict, w.KioskNetworks}} {
+		if all := system.Universal(list.list); list.on && all != "" {
+			family := "IPv4"
+			if strings.Contains(all, ":") {
+				family = "IPv6"
+			}
+			notes = append(notes, list.what+" networks include "+all+", which is every "+family+" address.")
+		}
+	}
+	return notes
+}
+
+// shutOut returns why choices that are otherwise valid are not saved from
+// this browser, or "": they would refuse it, or they name an address that
+// the server does not have. What cannot be known before the restart, the
+// confirmation decides afterwards.
+func (h *Handler) shutOut(r *http.Request, clean system.Web, next system.Effective, inForce *system.Effective) string {
+	// While the trusted proxies stay as they are, the address that the
+	// restricted staff pages will see is the one they see now.
+	if next.Staff != nil && inForce != nil && slices.Equal(inForce.Proxies, next.Proxies) {
+		switch address, ok := client(r); {
+		case !ok:
+			return "this browser's address could not be determined, so the Administration networks were not checked against it. Try again in one minute."
+		case !system.Covers(next.Staff, address):
+			return "this browser's address, " + address.String() + ", is not in the Administration networks. Add it, or open this page from a listed network."
+		}
+	}
+	if clean.Listen == system.ListenSelected {
+		have := h.local()
+		for _, address := range clean.Addresses {
+			if !slices.ContainsFunc(have, func(a netip.Addr) bool { return a.String() == address }) {
+				return address + " is not an address of this server. Its addresses are listed under Listening Addresses."
+			}
+		}
+	}
+	return ""
 }
 
 // checkWeb asks the root job to verify again what the web server serves, or

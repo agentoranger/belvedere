@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,6 +63,8 @@ type box struct {
 	// QUIC client.
 	quic      string
 	quicFails bool
+	// local are the container's addresses.
+	local []string
 	// rooted makes a change of owner fail, as for a run cut off before it.
 	rooted bool
 	// offline makes the installation of a package fail, and silent names
@@ -256,6 +259,13 @@ func (b *box) tools() toolset {
 		Verify: func(_ context.Context, e expect) system.Verification {
 			b.proved = append(b.proved, e)
 			return system.Verification{Version: "TLS 1.3", Group: "x25519mlkem768", Checks: 9, Problem: b.wrong}
+		},
+		Local: func() []netip.Addr {
+			var all []netip.Addr
+			for _, address := range b.local {
+				all = append(all, netip.MustParseAddr(address))
+			}
+			return all
 		},
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -42,7 +43,11 @@ func Stack(logger *slog.Logger, bodies map[string]int64, routes http.Handler) ht
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Strict-Transport-Security", transport(r.Header.Get(HSTSHeader)))
+		handed := ""
+		if handedOver(r) {
+			handed = r.Header.Get(HSTSHeader)
+		}
+		h.Set("Strict-Transport-Security", transport(handed))
 		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
@@ -57,6 +62,24 @@ func headers(next http.Handler) http.Handler {
 // configuration states the value, so the header in force changes, is proven
 // and is restored with that file, and no request reads a file for it.
 const HSTSHeader = "X-Visitor-HSTS"
+
+// ClientHeader is the request header in which the web server hands the
+// service the client's address as it determined it: the address of the
+// connection or, behind proxies that an Administrator listed, the one their
+// X-Forwarded-For header names. The web server sets it on every request, so
+// no value that a client sent under the name reaches the service.
+const ClientHeader = "X-Visitor-Client"
+
+// handedOver reports whether the request came through a configuration of the
+// web server that sets the service's own headers. Caddy sets X-Forwarded-Host
+// on every request it passes on, whatever the client sent, and only such a
+// configuration removes it: no client can make an earlier release's
+// configuration, which serves until the root job has written it again, look
+// like one.
+func handedOver(r *http.Request) bool {
+	_, earlier := r.Header["X-Forwarded-Host"]
+	return !earlier
+}
 
 // EarlierHSTS is the Strict-Transport-Security header of every release
 // before the header was a choice. An installation of such a release keeps it
@@ -238,10 +261,31 @@ func JSON(w http.ResponseWriter, code int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// ClientAddr returns the client address of a request. Only Caddy reaches the
-// service's Unix socket, and the last X-Forwarded-For entry is Caddy's own
-// whether it replaces or appends, so that entry is trusted.
+// Client returns the client's address as the web server handed it over, and
+// whether it did: one address in ClientHeader, through a configuration that
+// sets it. An IPv4-mapped IPv6 address is the IPv4 one, and a zone is left
+// out, so that one client is one address.
+func Client(r *http.Request) (netip.Addr, bool) {
+	named := r.Header[ClientHeader]
+	if !handedOver(r) || len(named) != 1 {
+		return netip.Addr{}, false
+	}
+	address, err := netip.ParseAddr(named[0])
+	return address.Unmap().WithZone(""), err == nil
+}
+
+// ClientAddr returns the client address of a request, for the limits on
+// attempts. Only Caddy reaches the service's Unix socket. It names the
+// client in ClientHeader; a value there that is no single address names
+// nobody, and every such request counts as one client. Through an earlier
+// release's configuration the last X-Forwarded-For entry is Caddy's own,
+// whether it replaces or appends.
 func ClientAddr(r *http.Request) string {
+	if address, ok := Client(r); ok {
+		return address.String()
+	} else if handedOver(r) && len(r.Header[ClientHeader]) > 0 {
+		return ""
+	}
 	forwarded := r.Header.Get("X-Forwarded-For")
 	if i := strings.LastIndexByte(forwarded, ','); i >= 0 {
 		forwarded = forwarded[i+1:]

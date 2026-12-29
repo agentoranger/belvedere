@@ -850,8 +850,9 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 // The Web Server page's cards take three columns in a wide window and two in
 // a laptop's, the status cards side by side at one height and each column
 // below stacked without a gap; one column in a narrow window, in reading
-// order. No width scrolls sideways. TLS 1.2's suites and the lockout warning
-// show only while chosen, and hidden suites keep their selections.
+// order. No width scrolls sideways. TLS 1.2's suites, the lockout warning,
+// the networks, the proxies and the selected addresses show only while
+// chosen, and what is hidden keeps its value in the form.
 func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -888,15 +889,20 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		})()`)
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
-		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('suites', 'groups')", "under('hsts', 'suites')"}
+		// The three groups of settings, each a column of cards.
+		first, second := []string{"under('access', 'hosts')"}, []string{"under('proxy', 'http')", "under('listen', 'proxy')"}
+		third := []string{"under('groups', 'tls')", "under('suites', 'groups')", "under('hsts', 'suites')"}
+		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('hosts', 'verified')", "under('http', 'access')",
+			"under('tls', 'listen')"}
 		switch {
 		case width >= 1920:
-			wants = []string{"fits()", "columns(3)", "beside('active', 'verified', 'hosts')", "level('active', 'verified', 'hosts')",
-				"under('http', 'active')", "under('tls', 'verified')", "under('groups', 'hosts')", "under('suites', 'groups')", "under('hsts', 'suites')"}
+			wants = []string{"fits()", "columns(3)", "beside('active', 'verified', 'tls')", "level('active', 'verified')",
+				"under('hosts', 'active')", "under('http', 'verified')"}
 		case width >= 1280:
 			wants = []string{"fits()", "columns(2)", "beside('active', 'verified')", "level('active', 'verified')",
-				"under('hosts', 'active')", "under('http', 'hosts')", "under('tls', 'verified')", "under('groups', 'tls')", "under('suites', 'groups')", "under('hsts', 'suites')"}
+				"under('hosts', 'active')", "under('http', 'access')", "under('tls', 'verified')"}
 		}
+		wants = slices.Concat(wants, first, second, third)
 		b.Resize(width, 900)
 		b.Open(server.URL + "/admin/web")
 		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
@@ -932,6 +938,25 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	b.Click(`input[name="restrict"]`)
 	if !shown(".lockout") {
 		t.Error("the lockout warning does not show while the hostnames are restricted")
+	}
+	// A list shows with the choice it belongs to, and the hostnames' warning
+	// is not the networks'.
+	for field, choice := range map[string]string{
+		"admin_networks": `input[name="admin_access"][value="restrict"]`, "kiosk_networks": `input[name="kiosk_access"][value="restrict"]`,
+		"proxies": `input[name="trust_proxies"]`, "addresses": `input[name="listen"][value="selected"]`,
+	} {
+		area := `textarea[name="` + field + `"]`
+		if shown(area) || shown(".admin-listed.notice") && field == "admin_networks" {
+			t.Errorf("the field %s shows before its choice is made", field)
+		}
+		b.Do(`document.querySelector('` + area + `').value = '192.0.2.7'`)
+		b.Click(choice)
+		if !shown(area) || b.Do(`new FormData(document.querySelector('form[action="/admin/web"]')).get('`+field+`')`) != "192.0.2.7" {
+			t.Errorf("the field %s does not show with its choice, or the form does not send what it held while hidden", field)
+		}
+	}
+	if !shown(".admin-listed.notice") {
+		t.Error("the warning to save from a listed address does not show while the staff pages are restricted")
 	}
 
 	// A post-quantum mode disables what it refuses, which the form then does

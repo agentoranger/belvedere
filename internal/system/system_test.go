@@ -146,13 +146,20 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 	if cleaned, err := most.Clean(); err != nil || len(cleaned.Names) != maxNames {
 		t.Errorf("Web.Clean with %d names: %d names and the error %v; want all %d names and no error", maxNames, len(cleaned.Names), err, maxNames)
 	}
-	// Only valid names can appear in the configuration. An IPv4 address
-	// written in the IPv6 form contains colons, so it is not one.
-	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "::1", "::ffff:192.0.2.5", "a_b.example", "{$HOME}", "a.example;"} {
+	// An IPv6 address is kept in one form, with or without a URL's brackets,
+	// and an IPv4-mapped one as the IPv4 address.
+	six := base
+	six.Names = []string{"[2001:DB8:0:0::5]", "2001:db8::5", "::1", "::ffff:192.0.2.5", "192.0.2.5", "visitor.example.com"}
+	if cleaned, err := six.Clean(); err != nil || !slices.Equal(cleaned.Names, []string{"2001:db8::5", "::1", "192.0.2.5", "visitor.example.com"}) {
+		t.Errorf("Web.Clean with IPv6 addresses: %q, %v", cleaned.Names, err)
+	}
+	// Only valid names can appear in the configuration. An IPv6 address
+	// is one without a zone, a port or a prefix length.
+	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "fe80::1%eth0", "[2001:db8::5]:443", "2001:db8::5/64", "[a.example]", "a_b.example", "{$HOME}", "a.example;"} {
 		w := base
 		w.Names = []string{name}
-		if _, err := w.Clean(); !strings.Contains(problem(err), "Invalid hostname or IPv4 address") {
-			t.Errorf("Web.Clean with the name %q: error %v, want the problem \"Invalid hostname or IPv4 address\"", name, err)
+		if _, err := w.Clean(); !strings.Contains(problem(err), "Invalid hostname or IP address") {
+			t.Errorf("Web.Clean with the name %q: error %v, want the problem \"Invalid hostname or IP address\"", name, err)
 		}
 	}
 }

@@ -131,6 +131,24 @@ type Web struct {
 	HSTS           string `json:"hsts,omitempty"`
 	HSTSAge        int    `json:"hsts_age,omitempty"`
 	HSTSSubdomains bool   `json:"hsts_subdomains,omitempty"`
+	// AdminRestrict limits the staff pages, and KioskRestrict the kiosk's
+	// page and its API, to clients whose address is in the list beside it:
+	// addresses and CIDR ranges as Networks writes them. A list is kept while
+	// its audience is open to all networks.
+	AdminRestrict bool     `json:"admin_restrict,omitempty"`
+	AdminNetworks []string `json:"admin_networks,omitempty"`
+	KioskRestrict bool     `json:"kiosk_restrict,omitempty"`
+	KioskNetworks []string `json:"kiosk_networks,omitempty"`
+	// TrustProxies has the web server take the client's address from the
+	// X-Forwarded-For header of a request that one of Proxies sent. Without
+	// it the client is the connection's address, whatever a header says.
+	TrustProxies bool     `json:"trust_proxies,omitempty"`
+	Proxies      []string `json:"proxies,omitempty"`
+	// Listen is ListenIPv4, ListenIPv6, ListenSelected or empty, which is
+	// every address of the container. Addresses are the selected ones, kept
+	// while another choice is made.
+	Listen    string   `json:"listen,omitempty"`
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 // Updates is the schedule for automatic update runs.
@@ -156,7 +174,8 @@ type Updates struct {
 // timeouts, the browser's confirmation, the retry, and the choices for
 // certificates from Let's Encrypt. Format 2 adds the logs' retention period.
 // Format 3 adds port 80 for challenges only, the matching server name, the
-// HSTS header, and the two requests of the Verification card.
+// HSTS header, the two requests of the Verification card, the networks of
+// each audience, the trusted proxies and the listening addresses.
 const Format = 3
 
 // ErrNewer is returned for a request in a format newer than Format, as after
@@ -275,8 +294,17 @@ func (w Web) Clean() (Web, error) {
 		if name == "" || slices.Contains(names, name) {
 			continue
 		}
-		if !certs.HostName(name) {
-			return w, web.Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
+		// An IPv6 address is taken with or without the brackets that a URL
+		// has around it, and kept as net/netip writes it, which is how a
+		// browser sends it. The parser of host names is shared with outbound
+		// destinations and stays as it is.
+		if address, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")); err == nil && address.Is6() && address.Zone() == "" {
+			name = address.Unmap().String()
+		} else if !certs.HostName(name) {
+			return w, web.Problem("Invalid hostname or IP address: \"" + name + "\". Omit https://, the port and any path, for example visitor.example.com.")
+		}
+		if slices.Contains(names, name) {
+			continue
 		}
 		names = append(names, name)
 		// The limit is checked inside the loop, so a list of any length
@@ -297,6 +325,52 @@ func (w Web) Clean() (Web, error) {
 	}
 	if w.StrictTransport() == web.EarlierHSTS {
 		w = w.Earlier()
+	}
+	return w.cleanNetworks()
+}
+
+// cleanNetworks checks the choices about addresses: who may send requests,
+// whose word names the client, and where the web server listens. An empty
+// list is stored as none, so that choices which were never made read the same
+// in every form.
+func (w Web) cleanNetworks() (Web, error) {
+	for _, list := range []struct {
+		what    string
+		entries *[]string
+		needed  bool
+	}{
+		{"Administration networks", &w.AdminNetworks, w.AdminRestrict},
+		{"Guest kiosk networks", &w.KioskNetworks, w.KioskRestrict},
+		{"Trusted proxies", &w.Proxies, w.TrustProxies},
+	} {
+		clean, err := Networks(list.what, *list.entries)
+		switch {
+		case err != nil:
+			return w, err
+		case list.needed && len(clean) == 0:
+			return w, web.Problem(list.what + ": at least one address or network is required.")
+		}
+		if *list.entries = clean; len(clean) == 0 {
+			*list.entries = nil
+		}
+	}
+	// Whoever is trusted here names the client of every request it sends: a
+	// range of every address would let any client name itself.
+	if all := Universal(w.Proxies); all != "" {
+		return w, web.Problem("Trusted proxies: " + all + " is every address. List the addresses of the proxies themselves.")
+	}
+	if w.Listen != "" && w.Listen != ListenIPv4 && w.Listen != ListenIPv6 && w.Listen != ListenSelected {
+		return w, web.Problem("Unknown choice of listening addresses.")
+	}
+	addresses, err := listening(w.Addresses)
+	switch {
+	case err != nil:
+		return w, err
+	case w.Listen == ListenSelected && len(addresses) == 0:
+		return w, web.Problem("At least one address is required to listen on selected addresses.")
+	}
+	if w.Addresses = addresses; len(addresses) == 0 {
+		w.Addresses = nil
 	}
 	return w, nil
 }
@@ -387,7 +461,9 @@ func (r Request) Clean() (Request, error) {
 func (r Request) needs() int {
 	w := r.Web
 	switch {
-	case w.HTTP == HTTPChallenges || w.StrictSNI || w.HSTS != "" || r.VerifyNow != 0 || r.RefreshNow != 0:
+	case w.HTTP == HTTPChallenges || w.StrictSNI || w.HSTS != "" || r.VerifyNow != 0 || r.RefreshNow != 0,
+		w.AdminRestrict || w.KioskRestrict || w.TrustProxies || w.Listen != "",
+		len(w.AdminNetworks)+len(w.KioskNetworks)+len(w.Proxies)+len(w.Addresses) > 0:
 		return 3
 	case r.LogDays != 0:
 		return 2

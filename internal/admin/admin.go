@@ -17,6 +17,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,7 +168,9 @@ type Handler struct {
 	settings          *settings.Live
 	alerts            *web.Alerts
 	now               func() time.Time
-	version, static   string
+	// local returns the server's own addresses, for the Web Server page.
+	local           func() []netip.Addr
+	version, static string
 	// templates holds each page parsed with the shared layout; info is its
 	// row of the pages table.
 	templates map[string]*template.Template
@@ -223,6 +226,7 @@ func New(o Options) (*Handler, error) {
 		settings:  o.Settings,
 		alerts:    o.Alerts,
 		now:       o.Now,
+		local:     system.Local,
 		version:   o.Version,
 		static:    web.StaticPath(o.Version),
 		templates: map[string]*template.Template{},
@@ -377,11 +381,11 @@ func Bodies() map[string]int64 {
 // Register adds the staff routes to the mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	for _, route := range h.routes() {
-		if route.needs == anyone {
-			mux.HandleFunc(route.pattern, route.open)
-		} else {
-			mux.HandleFunc(route.pattern, h.signedIn(route))
+		handler := route.open
+		if route.needs != anyone {
+			handler = h.signedIn(route)
 		}
+		web.Route(mux, web.Staff, route.pattern, http.HandlerFunc(handler))
 	}
 }
 

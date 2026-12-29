@@ -1,6 +1,8 @@
 package system
 
 import (
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +21,25 @@ const (
 	// the kiosk's hostname.
 	Challenges = "127.0.0.1:81"
 )
+
+// refusal is the body of the answer to a request from a network that its
+// audience is not open to. It is the same for both audiences and says
+// nothing of the networks or of the client's address.
+const refusal = `"Access from this network is not allowed."`
+
+// ranges returns a list of networks as Caddy's matchers and its trusted
+// proxies take it: each entry, and behind an IPv4 one its IPv4-mapped form.
+// Caddy compares an address as it is written, so without the second form an
+// IPv4 client that a proxy names in the mapped form would be in no list.
+func ranges(list []string) []string {
+	var all []string
+	for _, prefix := range prefixes(list) {
+		if all = append(all, written(prefix)); prefix.Addr().Is4() {
+			all = append(all, written(netip.PrefixFrom(netip.AddrFrom16(prefix.Addr().As16()), prefix.Bits()+96)))
+		}
+	}
+	return all
+}
 
 // Caddyfile returns the web server's complete configuration for these
 // choices, which must already be clean. deploy/caddy/Caddyfile is this text
@@ -51,7 +72,11 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 	auto_https off
 	# A restart ends the connections still open after this time. Without a
 	# limit an idle HTTP/3 connection alone would hold it up for half a minute.
-	grace_period 3s
+	grace_period 3s`)
+	if binds := w.Binds(); binds != nil {
+		b.WriteString("\n\t# A choice: the addresses listened on, for every port. The loopback\n\t# address is always among them: the container's own checks of the web\n\t# server connect there.\n\tdefault_bind " + strings.Join(binds, " "))
+	}
+	b.WriteString(`
 	servers {
 		# A choice: HTTP/3 as well, which opens UDP port 443.
 		protocols h1 h2`)
@@ -60,6 +85,10 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 	}
 	if w.StrictSNI {
 		b.WriteString("\n\t\t# A choice: a request whose Host header is not the server name of its\n\t\t# TLS connection is refused.\n\t\tstrict_sni_host on")
+	}
+	if w.TrustProxies {
+		b.WriteString("\n\t\t# A choice: the proxies whose X-Forwarded-For header names the client.\n\t\t# It is read from the right, and the first address that is no listed\n\t\t# proxy is the client's. From any other peer the header counts for\n\t\t# nothing.\n\t\ttrusted_proxies static " +
+			strings.Join(ranges(w.Proxies), " ") + "\n\t\ttrusted_proxies_strict\n\t\tclient_ip_headers X-Forwarded-For")
 	}
 	if w.HeaderTimeout != 0 || w.IdleTimeout != 0 {
 		// Neither limits a body or a response, which uploads, the export
@@ -106,6 +135,16 @@ https:// {
 		b.WriteString("\t# A choice: a request for any other name is not answered.\n\t@stranger not host " +
 			strings.Join(w.Names, " ") + "\n\tabort @stranger\n")
 	}
+	// Every path that is not named belongs to the staff pages, so a route
+	// that the service gains is theirs until it is named here.
+	if w.AdminRestrict {
+		b.WriteString("\t# A choice: the networks that the staff pages answer. They are every\n\t# path but the kiosk's and those that both need.\n\t@staff_elsewhere {\n\t\tnot path " +
+			strings.Join(append(slices.Clone(web.KioskPaths), web.SharedPaths...), " ") + "\n\t\tnot client_ip " + strings.Join(ranges(w.AdminNetworks), " ") + "\n\t}\n\trespond @staff_elsewhere " + refusal + " 403\n")
+	}
+	if w.KioskRestrict {
+		b.WriteString("\t# A choice: the networks that the kiosk's page and its API answer.\n\t@kiosk_elsewhere {\n\t\tpath " +
+			strings.Join(web.KioskPaths, " ") + "\n\t\tnot client_ip " + strings.Join(ranges(w.KioskNetworks), " ") + "\n\t}\n\trespond @kiosk_elsewhere " + refusal + " 403\n")
+	}
 	if len(w.Compress) > 0 {
 		b.WriteString("\tencode " + strings.Join(w.Compress, " ") + "\n")
 	}
@@ -118,6 +157,13 @@ https:// {
 		# sends as it is named here. No value that a client sent under this
 		# name reaches the service.
 		header_up ` + web.HSTSHeader + ` "` + w.StrictTransport() + `"
+		# The client's address as this server determined it, which is the
+		# connection's unless a listed proxy named another.
+		header_up ` + web.ClientHeader + ` {client_ip}
+		# By this the service knows a configuration that sets the two headers
+		# above: Caddy sets this one itself for every request, and the service
+		# decides nothing by a forwarded host.
+		header_up -X-Forwarded-Host
 	}
 }
 `)

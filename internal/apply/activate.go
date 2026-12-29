@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -345,7 +346,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	// once a browser confirms it over the new settings. So is every change
 	// made while an earlier one waits, unless no browser asked for it.
 	confirm := !unattended && (waiting || st.narrows(p, next, installed, chain))
-	e := st.expecting(p, choices, next, chain)
+	e := st.expecting(p, tools, choices, next, chain)
 	// What is placed now is this release's text for the choices.
 	e.Current = true
 	problem, down := place(ctx, p, tools, choices, bundle, e.Host)
@@ -464,7 +465,7 @@ func (st *state) check(ctx context.Context, p Paths, tools toolset, again bool, 
 	chain := chainOf(p)
 	next, err := choices.Resolve(st.Capabilities, first(chain))
 	v := system.Verification{At: now}
-	e := st.expecting(p, choices, next, chain)
+	e := st.expecting(p, tools, choices, next, chain)
 	if err != nil {
 		v.Problem = "The active settings are no longer supported by the web server: " + reason(err)
 	} else if err = tools.Healthy(ctx, e.Host); err != nil {
@@ -516,7 +517,7 @@ func reached(ctx context.Context, tools toolset, e expect) (state, problem strin
 	}
 	// A client names no server for an address.
 	named := []string{"-servername", e.Host}
-	if system.Address(e.Host) {
+	if system.Address(bare(e.Host)) {
 		named = []string{"-noservername"}
 	}
 	// The two dashes end su's own options: BusyBox would read the client's
@@ -581,7 +582,7 @@ func unapproved(ctx context.Context, tools toolset, e expect) string {
 	offer := func(suite string) (string, error) {
 		limited, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		return tools.Run(limited, "openssl", "s_client", "-connect", e.Address, "-servername", e.Host,
+		return tools.Run(limited, "openssl", "s_client", "-connect", e.Address, "-servername", bare(e.Host),
 			"-tls1_3", "-groups", strings.Join(groups, ":"), "-ciphersuites", suite, "-brief")
 	}
 	if out, err := offer("TLS_AES_128_GCM_SHA256"); err != nil {
@@ -597,13 +598,42 @@ func unapproved(ctx context.Context, tools toolset, e expect) string {
 	return ""
 }
 
-// checkedHost returns the host name under which the web server is asked for
-// the health check: it answers localhost unless it is restricted.
+// checkedHost returns the host under which the web server is asked for the
+// health check, as a URL and a Host header name it: it answers localhost
+// unless it is restricted, and then the first listed name that is no IPv6
+// address. With such addresses alone it is the first, in brackets.
 func checkedHost(choices system.Web) string {
-	if choices.Restrict {
-		return choices.Names[0]
+	if !choices.Restrict {
+		return "localhost"
 	}
-	return "localhost"
+	for _, name := range choices.Names {
+		if !strings.Contains(name, ":") {
+			return name
+		}
+	}
+	return "[" + choices.Names[0] + "]"
+}
+
+// bare returns a host without the brackets of an IPv6 address, as a TLS
+// client names it.
+func bare(host string) string {
+	return strings.Trim(host, "[]")
+}
+
+// unassigned returns the first selected address that is none of the
+// container's, or "". Caddy validates a configuration that binds such an
+// address and then does not start with it.
+func unassigned(tools toolset, choices system.Web) string {
+	if choices.Listen != system.ListenSelected {
+		return ""
+	}
+	have := tools.Local()
+	for _, address := range choices.Addresses {
+		if !slices.ContainsFunc(have, func(a netip.Addr) bool { return a.String() == address }) {
+			return address
+		}
+	}
+	return ""
 }
 
 // expected is what the web server must show for choices whose policy is
@@ -622,10 +652,21 @@ func expected(choices system.Web, next system.Effective, chain []*x509.Certifica
 // expecting is expected, and for the certificate the ACME client issued
 // last, also the name and the roots it was checked against before it was
 // installed, so that every later proof checks it is still trusted.
-func (st *state) expecting(p Paths, choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
+func (st *state) expecting(p Paths, tools toolset, choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
 	e := expected(choices, next, chain)
 	live, _ := os.ReadFile(started(p))
 	e.Current = string(live) == choices.Caddyfile()
+	// Only the container's own addresses are ever connected to: which of
+	// them must accept a connection and which must refuse it.
+	e.Missing = unassigned(tools, choices)
+	for _, address := range tools.Local() {
+		at := netip.AddrPortFrom(address, 443).String()
+		if choices.Reaches(address) {
+			e.Open = append(e.Open, at)
+		} else {
+			e.Shut = append(e.Shut, at)
+		}
+	}
 	leaf := first(chain)
 	if leaf == nil || st.ACME.Certificate == "" || len(leaf.DNSNames) != 1 ||
 		certs.Describe(leaf, nil).Fingerprint != st.ACME.Certificate {

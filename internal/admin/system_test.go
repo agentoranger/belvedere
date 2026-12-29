@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -195,7 +196,7 @@ func TestWebServerPage(t *testing.T) {
 		"Unknown key exchange group":                   {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
 		"At least one key exchange":                    {"tls": {"1.3"}},
 		"At least one TLS 1.2 cipher suite":            {"tls": {"1.2"}, "group": {"x25519"}},
-		"Invalid hostname or IPv4 address":             {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
+		"Invalid hostname or IP address":               {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
 		"At least one hostname or address is required": {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
 	} {
 		if w := f.request("POST", "/admin/web", session, edit); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 1 {
@@ -2289,5 +2290,140 @@ func TestLetsEncryptTurnOnTestsWhatIsUntested(t *testing.T) {
 				t.Errorf("turning on again when %s: status %d and the test %d; want 200, the test %d as before and the notice that it has not ended: %s", what, w.Code, again.Test, request.ACME.Test, w.Body)
 			}
 		}
+	}
+}
+
+func TestWebServerNetworkChoices(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.admin.local = func() []netip.Addr {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.5"), netip.MustParseAddr("2001:db8::5")}
+	}
+	defaults := system.Defaults().Web
+	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
+
+	// The page names the address this browser counts as coming from and the
+	// server's own, so both lists can be filled in from it.
+	body := f.request("GET", "/admin/web", session, nil).Body.String()
+	for _, want := range []string{
+		`<dt>This browser</dt><dd><code>192.0.2.1</code></dd>`, `<dt>This server</dt><dd class="lines"><code>192.0.2.5</code><code>2001:db8::5</code></dd>`,
+		`name="admin_access" value="" checked`, `name="kiosk_access" value="" checked`, `name="listen" value="" checked`, `name="trust_proxies">`,
+		`<dt>Administration networks</dt><dd class="lines">Any</dd>`, `<dt>Guest kiosk networks</dt><dd class="lines">Any</dd>`,
+		`<dt>Trusted proxies</dt><dd class="lines">None</dd>`, `<dt>Listening addresses</dt><dd class="lines">All</dd>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+
+	with := func(changes ...string) url.Values {
+		form := url.Values{"tls": {"1.3"}, "group": defaults.Groups, "pqc": {"prefer"}, "hsts": {"on"}, "hsts_age": {"63072000"},
+			"hsts_subdomains": {"on"}, "admin_networks": {""}}
+		for i := 0; i < len(changes); i += 2 {
+			form.Set(changes[i], changes[i+1])
+		}
+		return form
+	}
+	twice := func(r *http.Request) { r.Header[web.ClientHeader] = []string{"192.0.2.1", "198.51.100.9"} }
+	for _, refused := range []struct {
+		want string
+		form url.Values
+		edit []func(*http.Request)
+	}{
+		{"Administration networks: at least one address or network is required.", with("admin_access", "restrict"), nil},
+		{"Guest kiosk networks: invalid address or network &#34;kiosks.example.com&#34;.", with("kiosk_access", "restrict", "kiosk_networks", "kiosks.example.com"), nil},
+		{"Trusted proxies: 0.0.0.0/0 is every address.", with("trust_proxies", "on", "proxies", "0.0.0.0/0"), nil},
+		{"Trusted proxies: at least one address or network is required.", with("trust_proxies", "on"), nil},
+		{"Unknown choice of listening addresses.", with("listen", "sometimes"), nil},
+		{"At least one address is required to listen on selected addresses.", with("listen", "selected"), nil},
+		{"Failed to save the settings: 192.0.2.99 is not an address of this server.", with("listen", "selected", "addresses", "192.0.2.5\r\n192.0.2.99"), nil},
+		{"Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Administration networks.",
+			with("admin_access", "restrict", "admin_networks", "198.51.100.0/24\r\n2001:db8::/32"), nil},
+		{"Failed to save the settings: this browser&#39;s address could not be determined",
+			with("admin_access", "restrict", "admin_networks", "192.0.2.0/24"), []func(*http.Request){twice}},
+	} {
+		if w := f.request("POST", "/admin/web", session, refused.form, refused.edit...); w.Code != http.StatusBadRequest ||
+			!strings.Contains(w.Body.String(), refused.want) || f.system.Request().Serial != 0 {
+			t.Errorf("choices that must be refused with %q: status %d, want 400 and nothing saved", refused.want, w.Code)
+		}
+	}
+
+	// A preview shows the lists as they would be stored, what they refuse,
+	// and a list that restricts nothing.
+	w := f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
+		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.77/24"))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Guest kiosk networks: invalid address or network &#34;198.51.100.77/24&#34;. It has address bits after its prefix. Enter 198.51.100.0/24 for the network") {
+		t.Errorf("a network with host bits: status %d, want 400 and the reason: %s", w.Code, w.Body)
+	}
+	w = f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
+		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\r\n::ffff:203.0.113.7", "listen", "selected", "addresses", "2001:DB8::5"))
+	for _, want := range []string{
+		`<dt>Administration networks</dt><dd class="lines"><code>0.0.0.0/0</code></dd>`,
+		`<dt>Guest kiosk networks</dt><dd class="lines"><code>198.51.100.0/24</code><code>203.0.113.7</code></dd>`,
+		`<dt>Listening addresses</dt><dd class="lines"><code>2001:db8::5</code></dd>`,
+		`<p class="notice">Administration networks include 0.0.0.0/0, which is every IPv4 address.</p>`,
+		"<span>requests to the staff pages from networks that are not listed</span>", "<span>requests to the kiosk from networks that are not listed</span>",
+		"<span>connections to addresses of this server that are not selected</span>", "Saving these settings requires confirmation within 3 minutes.",
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the preview lacks %q", want)
+		}
+	}
+	if w.Code != http.StatusOK || f.system.Request().Serial != 0 {
+		t.Errorf("a preview: status %d and serial %d, want 200 and nothing saved", w.Code, f.system.Request().Serial)
+	}
+	// Only a list that is in use and holds every address is remarked on.
+	w = f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "192.0.2.0/24", "kiosk_networks", "::/0"))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "which is every") {
+		t.Errorf("a preview of a restricted list without every address, beside an unused list with it: status %d, want 200 and no remark", w.Code)
+	}
+	w = f.request("POST", "/admin/web", session, with("preview", "1", "kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\n::/0"))
+	if !strings.Contains(w.Body.String(), `<p class="notice">Guest kiosk networks include ::/0, which is every IPv6 address.</p>`) || strings.Count(w.Body.String(), "which is every") != 1 {
+		t.Errorf("a preview of a kiosk list with ::/0: want the one remark about it")
+	}
+
+	// Saved, a list holds each entry once, as net/netip writes it, and the
+	// notice asks for the confirmation that a restriction needs.
+	w = f.request("POST", "/admin/web", session, with("admin_access", "restrict", "admin_networks", "192.0.2.0/24\r\n 2001:DB8::/32 \r\n\r\n192.0.2.0/24",
+		"listen", "ipv4"))
+	saved := f.system.Request().Web
+	if w.Code != http.StatusOK || !saved.AdminRestrict || !slices.Equal(saved.AdminNetworks, []string{"192.0.2.0/24", "2001:db8::/32"}) ||
+		saved.KioskRestrict || saved.Listen != system.ListenIPv4 {
+		t.Fatalf("saving a restriction: status %d and %+v, want 200 and the list in its stored form: %s", w.Code, saved, w.Body)
+	}
+	for _, want := range []string{"requests to the staff pages from networks that are not listed, connections to addresses of this server that are not selected,",
+		"select Confirm on this page within 3 minutes", `<textarea name="admin_networks" aria-describedby="admin-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.0/24">192.0.2.0/24
+2001:db8::/32</textarea>`, `name="admin_access" value="restrict" checked`, `name="listen" value="ipv4" checked`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the answer to a saved restriction lacks %q", want)
+		}
+	}
+
+	// A page from before these settings sends none of their fields: they
+	// stay as saved, and are not read as every network and every address.
+	stale := with("http3", "on")
+	stale.Del("admin_networks")
+	if w = f.request("POST", "/admin/web", session, stale); w.Code != http.StatusOK {
+		t.Fatalf("a form without the network fields: status %d: %s", w.Code, w.Body)
+	}
+	if kept := f.system.Request().Web; !kept.HTTP3 || !kept.AdminRestrict || !slices.Equal(kept.AdminNetworks, saved.AdminNetworks) || kept.Listen != system.ListenIPv4 {
+		t.Errorf("after a form without the network fields the request holds %+v, want the saved networks and addresses kept", kept)
+	}
+
+	// Other proxies can name this browser differently, which nothing shows
+	// before the restart: the list is then not held against the address the
+	// browser has now, and the confirmation decides.
+	w = f.request("POST", "/admin/web", session, with("admin_access", "restrict", "admin_networks", "198.51.100.0/24",
+		"trust_proxies", "on", "proxies", "192.0.2.1\r\n192.0.2.1/32"))
+	if got := f.system.Request().Web; w.Code != http.StatusOK || !got.TrustProxies || !slices.Equal(got.Proxies, []string{"192.0.2.1"}) ||
+		!slices.Equal(got.AdminNetworks, []string{"198.51.100.0/24"}) {
+		t.Errorf("a restriction saved with a change of the trusted proxies: status %d and %+v, want it saved: %s", w.Code, got, w.Body)
+	}
+
+	// Restoring the defaults opens both audiences and every address again.
+	w = f.request("POST", "/admin/web", session, with("defaults", "1"))
+	if got := f.system.Request().Web; w.Code != http.StatusOK || got.AdminRestrict || got.AdminNetworks != nil || got.TrustProxies || got.Proxies != nil || got.Listen != "" {
+		t.Errorf("restoring the defaults: status %d and %+v, want no restriction, no proxy and every address", w.Code, got)
 	}
 }

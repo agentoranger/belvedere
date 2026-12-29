@@ -22,6 +22,7 @@ import (
 	"io"
 	"io/fs"
 	"math/rand/v2"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,6 +132,8 @@ type toolset struct {
 	// Verify connects to the web server as clients of each kind would and
 	// reports what it served.
 	Verify func(ctx context.Context, e expect) system.Verification
+	// Local returns the container's own addresses.
+	Local func() []netip.Addr
 }
 
 // real holds the programs and the health check of a container.
@@ -155,6 +158,7 @@ var real = toolset{
 	},
 	Healthy: healthy,
 	Verify:  verify,
+	Local:   system.Local,
 }
 
 // The files in root's own folder.
@@ -614,7 +618,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		if offered {
 			bundle, refused = taken(data, offer, unfit, now)
 		}
-		if problem = st.closes(p, request); problem == "" {
+		if problem = cmp.Or(st.closes(p, request), absent(tools, request)); problem == "" {
 			problem = st.apply(ctx, p, tools, request.Web, bundle, unattended, request.Serial, now)
 		}
 		if problem == "" {
@@ -660,6 +664,17 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 func (st *state) closes(p Paths, request system.Request) string {
 	if request.Web.HTTP == system.HTTPOff && request.ACME.HTTP01() && st.inForce(p).HTTP != system.HTTPOff {
 		return "Failed to apply the web server change: " + string(system.PortClosed)
+	}
+	return ""
+}
+
+// absent returns why the request's choices cannot be applied here, or "": a
+// selected address is none of the container's. The page lists the addresses
+// and refuses another, and this is the same rule for a request that the
+// service wrote all the same, or whose address is gone since.
+func absent(tools toolset, request system.Request) string {
+	if address := unassigned(tools, request.Web); address != "" {
+		return "Failed to apply the web server change: " + address + " is not an address of this server. Select addresses that the Web Server page lists for this server."
 	}
 	return ""
 }

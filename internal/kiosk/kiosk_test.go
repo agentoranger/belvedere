@@ -2,6 +2,7 @@ package kiosk
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -443,6 +444,30 @@ func (f *fixture) enrollFrom(site, address string) string {
 		f.t.Fatalf("enrolling a kiosk from %s: status %d, redirect to %q, want 1 cookie", address, w.Code, w.Header().Get("Location"))
 	}
 	return cookies[0].Value
+}
+
+// The clients of one trusted proxy each have a limit of their own: it counts
+// by the address the web server resolved, not by the proxy's.
+func TestEnrollmentLimitFollowsTheAddressTheWebServerHandsOver(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	try := func(client, forwarded string) string {
+		return f.request("POST", "/enroll", "", "application/x-www-form-urlencoded", url.Values{"code": {"WRONGCOD"}}.Encode(), func(r *http.Request) {
+			r.Header.Set(web.ClientHeader, client)
+			r.Header.Set("X-Forwarded-For", forwarded)
+		}).Header().Get("Location")
+	}
+	for i := range 5 {
+		if where := try("203.0.113.9", fmt.Sprintf("198.51.100.%d, 203.0.113.9, 192.0.2.10", i)); where != "/?enroll=failed" {
+			t.Fatalf("attempt %d of one client of the proxy: redirect to %q, want \"/?enroll=failed\"", i+1, where)
+		}
+	}
+	if where := try("203.0.113.9", "198.51.100.200, 203.0.113.9, 192.0.2.10"); where != "/?enroll=wait" {
+		t.Errorf("the sixth attempt of that client, with another address written first in the header: redirect to %q, want \"/?enroll=wait\"", where)
+	}
+	if where := try("203.0.113.10", "203.0.113.10, 192.0.2.10"); where != "/?enroll=failed" {
+		t.Errorf("an attempt of another client of the same proxy: redirect to %q, want \"/?enroll=failed\"", where)
+	}
 }
 
 func TestOpenListShowsOnlyTodaysVisitsAtSite(t *testing.T) {

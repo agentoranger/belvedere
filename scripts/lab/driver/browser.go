@@ -566,7 +566,8 @@ func (b *browser) applied(path string) {
 // Host header and with any other headers, named and valued in turn. It
 // follows no redirect and does not verify the certificate, because the tests
 // are about what the web server answers. A client names no server for an
-// address. It returns nil when the kiosk gave no answer.
+// address. A header named twice is sent as two lines. It returns nil when the
+// kiosk gave no answer.
 func asked(kiosk, name, host, path string, header ...string) *http.Response {
 	scheme, port := "https", "443"
 	if name == "" {
@@ -584,7 +585,7 @@ func asked(kiosk, name, host, path string, header ...string) *http.Response {
 	request, err := http.NewRequest(http.MethodGet, scheme+"://"+host+path, nil)
 	must(err)
 	for i := 0; i+1 < len(header); i += 2 {
-		request.Header.Set(header[i], header[i+1])
+		request.Header.Add(header[i], header[i+1])
 	}
 	response, err := client.Do(request)
 	if err != nil {

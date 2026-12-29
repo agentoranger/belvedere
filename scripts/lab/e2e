@@ -1062,11 +1062,32 @@ story_web() {
   esac
 
   # Removing the request restores the default web server settings, which
-  # answer under every name.
+  # answer under every name and at every address.
   step 'the root job restores the default web server settings'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     fail 'the kiosk responds at an IP address while it is restricted to a hostname'
+  # IPv6 only shuts out the driver, which reaches the kiosk over IPv4, so
+  # nobody confirms it. Inside the kiosk the web server then listens on every
+  # IPv6 address and, for the kiosk's own checks, on the IPv4 loopback address
+  # alone. Removing the request is the way back in, without the three minutes.
+  play ipv6-only
+  here="curl --fail --silent --insecure --max-time 5 --resolve visitor.lab.test:443"
+  # The driver is refused from the moment the restart begins, so the web
+  # server may not listen again yet.
+  kiosk_until 30 "$here:[::1] https://visitor.lab.test/healthz >/dev/null" || fail 'the kiosk does not respond at ::1 while it listens on IPv6 only'
+  listeners=$(in_kiosk 'netstat -ltnu')
+  for listener in '^tcp .* :::443 ' '^tcp .* :::80 ' '^udp .* :::443 ' '^tcp .* 127\.0\.0\.1:443 ' '^tcp .* 127\.0\.0\.1:80 '; do
+    printf '%s\n' "$listeners" | grep -Eq "$listener" || fail "the web server has no listener like '$listener' while it listens on IPv6 only"
+  done
+  printf '%s\n' "$listeners" | grep -Eq ' 0\.0\.0\.0:(80|443) ' &&
+    fail 'the web server listens on every IPv4 address while it listens on IPv6 only'
+  in_kiosk "$here:127.0.0.1 https://visitor.lab.test/healthz >/dev/null" ||
+    fail 'the kiosk does not respond at 127.0.0.1, where its own checks ask, while it listens on IPv6 only'
+  in_kiosk "$here:$kiosk https://visitor.lab.test/healthz >/dev/null" && fail 'the kiosk responds at its IPv4 address while it listens on IPv6 only'
+  in_kiosk 'test -e /etc/visitor/web/journal' || fail 'IPv6 only does not wait for a browser to confirm it'
   in_kiosk 'rm /var/lib/visitor/system/request.json'
+  kiosk_until 20 "$here:$kiosk https://visitor.lab.test/healthz >/dev/null" ||
+    fail 'the kiosk did not respond at its IPv4 address within 20 seconds after the request was removed'
   kiosk_until 20 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' ||
     fail 'the kiosk did not respond at an IP address within 20 seconds after the restriction was removed'
   in_kiosk 'curl --fail --silent --insecure --tls-max 1.2 --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
