@@ -28,6 +28,7 @@ Supported browsers are those still updated by their vendor: on the tablet, Chrom
 - **The TLS Certificate page uses established PKI terminology** (Subject, Subject Alternative Names, Issuer, Validity Period, Public Key, Signature Algorithm, Certificate Chain, OCSP Stapling). A key is a private key or a public key.
 - **The staff pages use one set of terms and two date formats.**
   - Terms: guest; kiosk, and its hardware the device; expected guest; the guest's host; the visit log; two-factor authentication with a verification code; theme; check-in and check-out as nouns, check in and check out as verbs; U.S. person.
+  - A feature is Enabled or Disabled, never on or off; the certificate, configuration or settings in use are active; data that is not deleted is retained; a field or a choice is selected; a page displays.
   - A visit's status is On site, Checked out, Closed by staff or Closed by system, from one function for every page and the export; an expected guest shows as Expected.
   - Page titles, navigation entries and section headings in title case; everything else in sentence case. A count says guest or guests to match the number. Numbers have thousands separators; a size is whole KB below 1 MB, then MB with one decimal.
   - A date reads `Dec 13, 2026`, in the site's time zone, and a timestamp `Dec 13, 2026, 12:37:02 AM`, in the reader's, with no zone named; one layout each on every staff page.

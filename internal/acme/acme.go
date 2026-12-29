@@ -217,7 +217,7 @@ func (j Job) run(ctx context.Context, t tools) Result {
 			return ""
 		}
 		if r.Record = persistRecord(out); r.Record != "" {
-			return "Publish the DNS record shown below, then test again. The CA checks it at every order, so it stays in place."
+			return "Publish the DNS record displayed below, then test again. The CA checks the record at every order, so it must remain published."
 		}
 		r.RetryAfter = retryAfter(out)
 		return "The ACME client failed: " + said(out, err)

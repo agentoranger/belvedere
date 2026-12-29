@@ -12,7 +12,7 @@
   <dt>Destination</dt><dd>{{.Destination}}</dd>
 </dl>
 {{else}}
-<p class="note">No backups yet.</p>
+<p class="note">No backup has run.</p>
 {{end}}
 </section>
 
@@ -31,7 +31,7 @@
 
 <section class="card">
 <h2>Backup Schedule and Destination</h2>
-<p class="note">A backup is a database snapshot in a file named for the weekday. Seven are kept, on the server and at the destination.</p>
+<p class="note">A backup is a database snapshot in a file named for the weekday. Seven are retained, on the server and at the destination.</p>
 <p class="note">A snapshot excludes the Authentication, Backups, Integrations, and System settings, log retention, and uploaded logos and backgrounds.</p>
 <p class="note">After the setup script rebuilds a server, restore a snapshot and configure these settings again.</p>
 <form method="post" action="/admin/backup" class="stack wide" data-guard>
@@ -59,13 +59,13 @@
     </div>
     <p class="note" id="ssh_port-hint">Default port: 22.</p>
     {{if .PublicKey}}
-    <p class="note">Key authentication, no password. Add this public key to the authorized keys of the user on the target:</p>
+    <p class="note">Authentication uses a key, not a password. Add this public key to the user's authorized keys on the target:</p>
     <p><code id="key">{{.PublicKey}}</code> {{template "copy" "key"}}</p>
     {{else}}
-    <p class="note">Key authentication, no password. The public key is displayed here once SSH is saved as the destination.</p>
+    <p class="note">Authentication uses a key, not a password. The public key is displayed after SSH is saved as the destination.</p>
     {{end}}
     {{if .HostKeys}}
-    <p class="note">Host key recorded at the first connection. Compare it with the target's. If it changes, backups fail.</p>
+    <p class="note">The host key is recorded at the first connection. Compare it with the target's host key. Backups fail if it changes.</p>
     <ul>
       {{range .HostKeys}}<li><code>{{.}}</code></li>
       {{end}}
@@ -85,7 +85,7 @@
       <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"{{if .HasPassword}} placeholder="************" aria-describedby="smb_password-hint"{{end}}></label>
     </div>
     {{if .HasPassword}}<p class="note" id="smb_password-hint">A password is saved. Leave blank to keep it.</p>
-    <p class="note">A new server requires it again.</p>{{end}}
+    <p class="note">Required again when the server changes.</p>{{end}}
     <p class="note">The password is write-only and is not displayed after it is saved. Connections require SMB 3 or later and are encrypted.</p>
   </fieldset>
 
@@ -100,11 +100,11 @@
 <p class="note">Replaces the entire database with an uploaded snapshot.</p>
 <ul>
   <li>Visits, users, sites, and settings are replaced.</li>
-  <li>Settings that a snapshot excludes are kept.</li>
-  <li>Kiosk enrollments and revocations are kept.</li>
-  <li>Accepted only if complete and its visit log verifies.</li>
+  <li>Settings that a snapshot excludes are retained.</li>
+  <li>Kiosk enrollments and revocations are retained.</li>
+  <li>Accepted only if it is complete and its visit log passes verification.</li>
   <li>The current database is retained for seven days, or until the next restore.</li>
-  <li>An event in the restored visit log references the old one.</li>
+  <li>An event in the restored visit log references the replaced log.</li>
   <li>The service log records the Administrator.</li>
   <li>The service restarts and all sessions end.</li>
 </ul>
@@ -122,12 +122,12 @@
 <ul>
   <li>All visits, Agreements, and kiosks are deleted.</li>
   <li>All users are removed, except the local account <code>admin</code>.</li>
-  <li>That account gets the new password entered below.</li>
-  <li>Sites, settings, and theme are kept.</li>
+  <li>That account is assigned the new password entered below.</li>
+  <li>Sites, settings, and theme are retained.</li>
   <li>The current database is retained for seven days, or until the next reset.</li>
-  <li>The new visit log's first event references the old one.</li>
+  <li>The first event of the new visit log references the replaced log.</li>
   <li>Every kiosk must be enrolled again.</li>
-  <li>No check-in until an Agreement is published.</li>
+  <li>Check-in is unavailable until an Agreement is published.</li>
   <li>The service restarts and all sessions end.</li>
 </ul>
 <form method="post" action="/admin/backup/reset" class="stack">

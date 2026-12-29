@@ -107,7 +107,7 @@ func TestBuildIsJudgedBeforeItIsInstalled(t *testing.T) {
 		t.Errorf("a build on an installation without choices: %q after %q, want it accepted with the release's configuration", got, ran)
 	}
 	b.refuse = true
-	if got := b.ask("verify", b.paths.Stock); got != "The configuration in force was rejected: Error: adapting config: unrecognized directive" {
+	if got := b.ask("verify", b.paths.Stock); got != "The active configuration was rejected: Error: adapting config: unrecognized directive" {
 		t.Errorf("a build that rejects the configuration: %q, want Caddy's reason", got)
 	}
 	b.refuse = false

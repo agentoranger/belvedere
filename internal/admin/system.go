@@ -248,7 +248,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if state.Status.Web.Pending != nil {
 		said += "\nAn earlier change is not confirmed yet." + confirm + "settings from before both changes are restored."
 	} else if page.InForce != nil && page.InForce.Narrows(next) {
-		said += "\nThese settings refuse connections that the current settings accept." + confirm + "previous settings are restored."
+		said += "\nThese settings reject connections that the current settings accept." + confirm + "previous settings are restored."
 	}
 	if leaf != nil && clean.Restrict {
 		var bare []string
@@ -288,7 +288,7 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	changed(r, "web server confirmed")
-	h.reply(w, r, user, http.StatusOK, page(), "Successfully confirmed the change. It stays in force.")
+	h.reply(w, r, user, http.StatusOK, page(), "Successfully confirmed the change. The settings remain active.")
 }
 
 // The TLS Certificate page.
@@ -361,7 +361,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
 	said := append([]string{what + " The web server restarts within one minute, or after a running update.",
-		"After the restart, open this page again from the menu. If it asks for a confirmation, select Confirm within " +
+		"After the restart, reopen this page. If prompted, select Confirm within " +
 			counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the previous certificate is restored."}, notes...)
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), strings.Join(said, "\n"))
 }
@@ -410,7 +410,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR. Its private key stays on the server.")
+	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR. Its private key remains on the server.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -702,7 +702,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
 	h.say(w, r, user, http.StatusAccepted, "Service Restarting", message{
-		Text: "The service is restarting and will be available in a few seconds. Sessions and kiosks are not affected.",
+		Text: "The service is restarting and is available again in a few seconds. Sessions and kiosks are not affected.",
 		Link: "/admin/database", LinkText: "Back to Database",
 	})
 	h.restart()

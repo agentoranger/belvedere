@@ -258,7 +258,7 @@ func (d *Desk) SaveCredentials(provider string, values map[string]string, replac
 	case !ProviderCode(provider):
 		return web.Problem("Unknown DNS provider.")
 	case len(listed) == 0:
-		return web.Problem("The DNS providers are not listed yet. Enter the credentials once they are.")
+		return web.Problem("The DNS providers are not listed yet. Enter the credentials after they are listed.")
 	case at < 0:
 		return web.Problem("The ACME client lists no DNS provider " + provider + ".")
 	}

@@ -256,7 +256,7 @@ func play(scene, kiosk string, args []string) {
 		admin.signIn()
 		p := admin.connection(`<span class="fail">Not connected</span>`)
 		want(strings.Contains(p.body, "Last error: the syslog server did not respond."), "the Auditing page does not say why the collector cannot be reached:\n%s", p.body)
-		waiting := find(p.body, `<dt>Lines waiting</dt><dd>([0-9,]+), since `, "the number of lines waiting for the collector")[1]
+		waiting := find(p.body, `<dt>Lines queued</dt><dd>([0-9,]+), since `, "the number of lines waiting for the collector")[1]
 		say("%s lines wait in the log while the collector cannot be reached", waiting)
 	case "caught-up":
 		caughtUp(admin)
@@ -1163,7 +1163,7 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 	want(strings.Contains(p.body, chosen) && strings.Contains(p.body, `<option value="cloudflare">`) &&
 		strings.Contains(p.body, "<dt>Account binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
 	want(strings.Contains(p.body, "<span>Subscriber agreement: ") && !strings.Contains(p.body, "<span>Certificate authority: passed</span>") &&
-		!strings.Contains(p.body, "<dt>Status</dt><dd>On</dd>"), "the first test does not stop at the CA's agreement, or certificates are on before it is accepted:\n%s", p.body)
+		!strings.Contains(p.body, "<dt>Status</dt><dd>Enabled</dd>"), "the first test does not stop at the CA's agreement, or certificates are on before it is accepted:\n%s", p.body)
 	want(strings.Contains(p.body, `<button class="primary" name="do" value="on">`), "the card does not offer a certificate once the CA named its agreement:\n%s", p.body)
 	// With the agreement accepted, the same button asks for the test that
 	// has not passed, and the order follows it without another step.
@@ -1181,7 +1181,7 @@ func letsEncrypt(admin *browser, kiosk, target string) {
 		return strings.Contains(p.body, "<dt>Installed</dt>")
 	})
 	want(strings.Contains(p.body, "<dt>Next attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
-	want(strings.Contains(p.body, "<span>Order: passed, ") && strings.Contains(p.body, "<span>Install: in force since "),
+	want(strings.Contains(p.body, "<span>Order: passed, ") && strings.Contains(p.body, "<span>Install: active since "),
 		"the progress does not end with the order that passed and the certificate in force:\n%s", p.body)
 
 	// A client that trusts only the CA's root reaches the kiosk under the

@@ -1122,7 +1122,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	}
 	f.rootLists(cloudflareLists, updateLists)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
-	b.Wait("the ACME client to run, and its providers with the fields of the chosen one", `document.querySelector('#renewal dd').textContent === 'Running' && !document.querySelector('#answer[data-live]') &&
+	b.Wait("the ACME client to run, and its providers with the fields of the chosen one", `document.querySelector('#renewal dd').textContent === 'In progress' && !document.querySelector('#answer[data-live]') &&
 		[...document.querySelectorAll('select[name=provider][data-now] option')].map((option) => option.value).join() === 'cloudflare,dnsupdate' && !document.querySelector('#provider[data-live]') &&
 		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' && window.kept === true &&
 		document.querySelector('#progress .steps').textContent.startsWith('Test: running for ')`, patience)
@@ -1259,7 +1259,7 @@ func providerFields(t *testing.T, b *browsertest.Browser) {
 	// Enter in a field is the form's own button, not the first one shown.
 	b.Do(typed(`input[name="var.CLOUDFLARE_DNS_API_TOKEN"]`, "token-of-the-provider") + `; document.querySelector('input[name=name]').focus()`)
 	b.Enter()
-	b.Wait("the answer to Enter in the hostname field", said("Successfully saved the settings. The test starts"), patience)
+	b.Wait("the answer to Enter in the hostname field", said("Successfully saved the settings. A test order is placed"), patience)
 	request, kept := f.system.Request(), f.system.Credentials()
 	if a := request.ACME; a.Name != "typed.example.com" || a.Provider != "cloudflare" || a.Key != certs.KeyRSA || a.Test != request.Serial || a.On ||
 		kept.Provider != "cloudflare" || kept.Values["CLOUDFLARE_DNS_API_TOKEN"] != "token-of-the-provider" {

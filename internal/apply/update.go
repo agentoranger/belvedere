@@ -78,7 +78,7 @@ func judge(ctx context.Context, p Paths, tools toolset, program string) string {
 		return reason(err)
 	}
 	if out, err := validate(ctx, p, tools, config, choices); err != nil {
-		return "The configuration in force was rejected: " + lastLine(out)
+		return "The active configuration was rejected: " + lastLine(out)
 	}
 	return ""
 }

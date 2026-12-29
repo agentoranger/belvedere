@@ -39,7 +39,7 @@
         <form id="site-{{.Code}}" method="post" action="/admin/sites">
           <input type="hidden" name="code" value="{{.Code}}">
           <button aria-label="Save site {{.Code}}">Save</button>
-          <button class="danger" form="remove-{{.Code}}"{{if .Tablets}} disabled{{end}} aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its open visits are closed, and its expected guests, Host assignments and suggestion groups are deleted.">Remove</button>
+          <button class="danger" form="remove-{{.Code}}"{{if .Tablets}} disabled{{end}} aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its open visits are closed, and its expected guests, Host assignments, and suggestion groups are deleted.">Remove</button>
         </form>
         <form id="remove-{{.Code}}" method="post" action="/admin/sites/{{.Code}}/remove" hidden></form>
       </td>
@@ -50,9 +50,9 @@
 </div>
 <p class="note">The backup schedule uses the time zone of the first site (Primary). A site with a registered kiosk cannot be removed.</p>
 <p class="note">Removing a site closes its open visits. Its visits remain in the visit log.</p>
-<p class="note">Its expected guests, Host assignments and suggestion groups (Authentication page) are deleted.</p>
+<p class="note">Its expected guests, Host assignments, and suggestion groups (Authentication page) are deleted.</p>
 {{else}}
-<p class="note">No sites.</p>
+<p class="note">No sites are configured.</p>
 {{end}}
 </section>
 {{end}}

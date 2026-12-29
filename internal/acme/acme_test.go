@@ -564,7 +564,7 @@ func TestRunReportsTheRecordToPublish(t *testing.T) {
 	if want := `_validation-persist.kiosk.example.net TXT "letsencrypt.org; accounturi=https://ca.example.net/acct/42"`; r.Record != want {
 		t.Errorf("record %q, want %q", r.Record, want)
 	}
-	if !strings.HasPrefix(r.Problem, "Publish the DNS record shown below, then test again.") || r.Steps[len(r.Steps)-1].Name != "Test order" {
+	if !strings.HasPrefix(r.Problem, "Publish the DNS record displayed below, then test again.") || r.Steps[len(r.Steps)-1].Name != "Test order" {
 		t.Errorf("problem %q", r.Problem)
 	}
 	for _, out := range []string{"", "_validation-persist.kiosk.example.net. IN TXT \x01bad\n", "other.example.net IN TXT \"x\"\n"} {

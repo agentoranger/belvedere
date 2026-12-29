@@ -1057,8 +1057,8 @@ func TestUsersPageSearch(t *testing.T) {
 			t.Errorf("a search for %q lists %d accounts, want %d", find, rows(page), want)
 		}
 	}
-	if page := f.request("GET", "/admin/users?q=nobody+at+all", session, nil).Body.String(); !strings.Contains(page, "No accounts match the search.") {
-		t.Error("the page of a search with no results lacks \"No accounts match the search.\"")
+	if page := f.request("GET", "/admin/users?q=nobody+at+all", session, nil).Body.String(); !strings.Contains(page, "No matching accounts.") {
+		t.Error("the page of a search with no results lacks \"No matching accounts.\"")
 	}
 	// Each row of a filtered list posts to a URL that carries the search.
 	page := f.request("GET", "/admin/users?q=grace", session, nil).Body.String()
@@ -1132,7 +1132,7 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 		want, absent []string
 	}{
 		{"The boss", []string{administrator, `<span>All sites</span>`, `<small class="facts"><span>boss</span><span>Local account</span>`}, []string{host, reset}},
-		{"The here", []string{host, `aria-label="Sites of The here: NYC"><span>NYC</span>`, `<span class="state">On</span>`, reset}, []string{administrator}},
+		{"The here", []string{host, `aria-label="Sites of The here: NYC"><span>NYC</span>`, `<span class="state">Enabled</span>`, reset}, []string{administrator}},
 		{"The nowhere", []string{host, `<span>No sites</span>`}, []string{administrator, reset}},
 		// The Entra ID sign-in name is the shown name, so not repeated.
 		{"admin@example.com", []string{administrator, `<span>All sites</span>`, ` <span class="tag">You</span><small class="facts"><span>Entra ID</span>`, "Entra ID\n      </td>"}, []string{host, reset}},

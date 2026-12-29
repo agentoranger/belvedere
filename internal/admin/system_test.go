@@ -308,7 +308,7 @@ func TestCertificatePage(t *testing.T) {
 	// With none saved, both start with the page's own hostname.
 	if body := f.request("GET", certificatePath, session, nil).Body.String(); strings.Count(body, `autocomplete="off">visitor.example.com</textarea>`) != 2 {
 		t.Errorf("the forms for a CSR and for a self-signed certificate do not both start with the hostname visitor.example.com: %s", body)
-	} else if limit := counted(int(system.ConfirmWithin/time.Minute), "minute"); strings.Count(body, "open this page again from the menu: if it asks for a confirmation, select Confirm within "+limit+".</p>") != 2 {
+	} else if limit := counted(int(system.ConfirmWithin/time.Minute), "minute"); strings.Count(body, "Reopen this page and select Confirm within "+limit+" if prompted.</p>") != 2 {
 		t.Errorf("an import and a self-signed certificate do not both say that they may have to be confirmed within %s: %s", limit, body)
 	}
 	// The certificate being served, as copied by the root job.
@@ -435,7 +435,7 @@ func TestCertificatePage(t *testing.T) {
 			t.Errorf("creating a CSR for an invalid name: status %d, want 400 and the form as it was sent, with %s", w.Code, want)
 		}
 	}
-	const without = "leave out the private key: it is on the server."
+	const without = "omit the private key. It is stored on the server."
 	if strings.Contains(w.Body.String(), without) {
 		t.Error("with no pending CSR, the import form says to leave out the private key")
 	}
@@ -480,7 +480,7 @@ func TestCertificatePage(t *testing.T) {
 		t.Fatalf("uploading the certificate issued for the CSR: status %d, want 200 with \"paired it with the private key of the CSR\" and the certificate with its key offered to the root job; body %s", w.Code, w.Body)
 	}
 	if !strings.Contains(w.Body.String(), "select Confirm within 3 minutes, or the previous certificate is restored.") ||
-		!strings.Contains(w.Body.String(), "The CSR stays here until that certificate is in force.") {
+		!strings.Contains(w.Body.String(), "The CSR is retained until that certificate is active.") {
 		t.Errorf("the answer to an import does not say that it may have to be confirmed, or why the CSR is still shown: %s", w.Body)
 	}
 	// Until the certificate is in force for good the CSR and its key stay, so
@@ -1077,7 +1077,7 @@ telemetry-go/sdk/log|https://gitlab.com/example/telemetry-go gitlab/example/tele
 		strings.Contains(table, "Modules of Caddy") || strings.Contains(table, "Cryptographic") {
 		t.Errorf("with Alpine's web server, the list is\n%s", table)
 	}
-	if !strings.Contains(body, "<dd>Caddy <code>v2.11.8</code><small>From Alpine's package. An update builds the newest one.</small></dd>") {
+	if !strings.Contains(body, `<dd>Caddy <code>v2.11.8</code></dd>`) || !strings.Contains(body, `<p class="note">Caddy is the Alpine package. An update builds the newest version.</p>`) {
 		t.Error("with Alpine's web server, the page does not say that an update builds one")
 	}
 	// Built with the same Go as the service, it needs no line for it.
@@ -1477,7 +1477,7 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 	for verified, wants := range map[*system.Verification][]string{
 		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", `<dt>Result</dt><dd><span class="pass">`, "Passed</span> &middot; 14 handshakes</dd>",
 			`<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`,
-			`<dt>SHA-256 fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
+			`<dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
 		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code class="print" id="fingerprint">C5:99</code>`},
 	} {
 		f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Verified: verified}})
@@ -1514,11 +1514,11 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
 			[]string{support, "Reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
 		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Off</dd>", "Available. Approved mode is checked at each restart."}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Disabled</dd>", "Available. Approved mode is verified at each restart."}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
 		{"the mode is on and verified", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", verified}, []string{unverified}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Enabled</dd>", verified}, []string{unverified}},
 		{"the mode is on and its verification failed", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now, Problem: "Approved mode was not verified."}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>On</dd>", unverified}, []string{verified}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Enabled</dd>", unverified}, []string{verified}},
 		{"the mode is on and not verified yet", system.WebState{Capabilities: caps, Active: &required}, []string{unverified}, []string{verified}},
 	} {
 		f.rootStatus(system.Status{Caddy: caps.Caddy, Web: c.web})
@@ -1581,7 +1581,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	}
 	for want, form := range map[string]url.Values{
 		"is Required, but a classical group is selected":                          with(url.Values{"pqc": {"require"}}),
-		"Post-quantum key exchange is Off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
+		"Post-quantum key exchange is Disabled, but a hybrid group is selected":   with(url.Values{"pqc": {"off"}}),
 		"does not support the key exchange group NIST P-256 &#43; ML-KEM-768":     with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
 		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
 		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
@@ -1671,7 +1671,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			t.Errorf("%s: want the primary button %s, and Test only beside it: %t: %s", what, primary, beside, form)
 		}
 	}
-	const unnamed = "Shown here seconds after Get certificate or Test only."
+	const unnamed = "Displayed within seconds of Get certificate or Test only."
 	if body := page(); !strings.Contains(body, unnamed) || strings.Contains(body, `name="terms"`) || strings.Contains(body, `<ol class="steps">`) {
 		t.Error("before the CA named its agreement, the card does not say which buttons bring it, has a box for it, or shows a progress of nothing")
 	} else {
@@ -1698,7 +1698,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	get := url.Values{"do": {"on"}, "name": {"kiosk.example.com"}}
 	w = f.request("POST", "/admin/certificate/acme", session, get)
 	asked := f.system.Request()
-	if a := asked.ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The certificate authority is asked for its subscriber agreement, which is shown within seconds") ||
+	if a := asked.ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The subscriber agreement is requested from the certificate authority and displayed within seconds") ||
 		a.On || a.Test != asked.Serial || !strings.Contains(w.Body.String(), starting) || !strings.Contains(w.Body.String(), `<div class="slot" id="progress" data-live="2">`) {
 		t.Errorf("Get certificate before the CA named its agreement: status %d and the request %+v; want 200, the notice that the agreement comes, a test asked for, nothing turned on and the test shown as starting: %s", w.Code, a, w.Body)
 	}
@@ -1707,7 +1707,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	for _, do := range []string{"on", "test"} {
 		get.Set("do", do)
 		w = f.request("POST", "/admin/certificate/acme", session, get)
-		if a := f.system.Request().ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The test of these settings that was asked for has not ended: its progress is below.") || a.Test != asked.Serial {
+		if a := f.system.Request().ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "A test of these settings is in progress. Its progress is displayed below.") || a.Test != asked.Serial {
 			t.Errorf("the button %q pressed again before the test reported: status %d and the test %d; want 200, the notice that the test has not ended and the test %d as before: %s", do, w.Code, a.Test, asked.Serial, w.Body)
 		}
 	}
@@ -1729,7 +1729,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa3072"},
 		"method": {system.MethodPersist}, "provider": {"cloudflare"}}
 	w = f.request("POST", "/admin/certificate/acme", session, form)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. The test starts now") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. A test order is placed") {
 		t.Fatalf("save and test: %d %s", w.Code, w.Body)
 	}
 	// The agreement and the progress of the test follow the test beside a
@@ -1745,7 +1745,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		a.Method != system.MethodPersist || a.Provider != "" {
 		t.Errorf("saved %+v", a)
 	}
-	if body := page(); !strings.Contains(body, `value="persist" checked> Persistent DNS record (DNS-PERSIST-01) <small>A draft that`) ||
+	if body := page(); !strings.Contains(body, `value="persist" checked> Persistent DNS record (DNS-PERSIST-01) <small>A draft standard that`) ||
 		!strings.Contains(body, `name="source" value="acme" checked`) {
 		t.Error("the page does not open on Let's Encrypt with DNS-PERSIST-01 chosen, as a draft")
 	}
@@ -1796,7 +1796,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	if strings.Contains(body, "<dt>Installed</dt>") {
 		t.Errorf("the card after a test, while a self-signed certificate is served, says when Let's Encrypt installed the certificate: %s", body)
 	}
-	for terms, want := range map[string]string{"https://ca.example.net/old.pdf": "the subscriber agreement changed", "": "Accept the subscriber agreement first."} {
+	for terms, want := range map[string]string{"https://ca.example.net/old.pdf": "the subscriber agreement changed", "": "The subscriber agreement must be accepted."} {
 		form := url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}}
 		if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().ACME.On {
 			t.Errorf("turning on with the agreement %q: %d, want 400 with %q", terms, w.Code, want)
@@ -1808,7 +1808,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	} else {
 		buttons("once certificates are turned on", w.Body.String(), only, false)
 	}
-	if body := page(); !strings.Contains(body, `data-confirm="Turn off certificates from Let's Encrypt? The certificate in force stays until it expires or is replaced."`) ||
+	if body := page(); !strings.Contains(body, `data-confirm="Disable Let's Encrypt? The active certificate remains until it expires or is replaced."`) ||
 		strings.Contains(body, "is removed") {
 		t.Errorf("the question before turning off does not say what stays, or says that the ACME client is removed: %s", body)
 	}
@@ -1822,7 +1822,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		Certificate: certs.Describe(served.Leaf, nil).Fingerprint, Uninstalled: "The issued certificate is not for kiosk.example.com alone."}
 	f.rootStatus(system.Status{ACME: installed})
 	body = page()
-	for _, want := range []string{"<dt>Installed</dt>", "<dt>Next attempt</dt>", `<li class="pass">`, "<span>Hostname: passed</span>", "<span>Test: passed, ", "<span>Order: passed, ", "<span>Install: in force since ",
+	for _, want := range []string{"<dt>Installed</dt>", "<dt>Next attempt</dt>", `<li class="pass">`, "<span>Hostname: passed</span>", "<span>Test: passed, ", "<span>Order: passed, ", "<span>Install: active since ",
 		"is not for kiosk.example.com alone", `value="renew"`, `name="terms" value="` + terms + `" checked>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card of an installed certificate lacks %q", want)
@@ -1851,7 +1851,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	began := f.now.Add(-83 * time.Second)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: true, Started: began, Tested: &passed}})
-	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>Running</dd>") {
+	if body := page(); !strings.Contains(body, follows) || !strings.Contains(body, "<dt>Status</dt><dd>In progress</dd>") {
 		t.Errorf("while the ACME client runs, the page is not refreshed, or does not say so: %s", body)
 	} else if !strings.Contains(body, `id="progress" data-live="2">`) || !strings.Contains(body, "<span>Test: passed, ") || !strings.Contains(body, "<span>Order: running for 1:23</span>") ||
 		strings.Contains(body, "<span>Test: running") || strings.Contains(body, `id="agreement" data-live`) {
@@ -1862,7 +1862,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	// The certificate will not cover the name this page is open at, which the
 	// card says before the web server restarts with it.
-	const elsewhere = "After the install, open this page at <code>kiosk.example.com</code>: the certificate does not cover <code>visitor.example.com</code>."
+	const elsewhere = "After installation, open this page at <code>kiosk.example.com</code>. The certificate does not cover <code>visitor.example.com</code>."
 	if !strings.Contains(page(), elsewhere) || strings.Contains(body, elsewhere) {
 		t.Error("the card says where to open the page after the install while nothing runs, or does not say so while an order runs")
 	}
@@ -1879,7 +1879,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	for running, want := range map[bool]string{true: "<span>Test: running for 1:23</span>", false: starting} {
 		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Running: running, Started: began, Tested: &earlier}})
 		if body := page(); !strings.Contains(body, want) || strings.Contains(body, "<span>Test: passed") || !strings.Contains(body, `id="progress" data-live="2">`) ||
-			!strings.Contains(body, "<span>Order: after a test that passes</span>") || !strings.Contains(body, "<span>Install: when an order brings a certificate</span>") {
+			!strings.Contains(body, "<span>Order: pending a passed test</span>") || !strings.Contains(body, "<span>Install: pending an issued certificate</span>") {
 			t.Errorf("while the test that was asked for has not reported (running: %t), the progress lacks %s or the order that waits for it, shows the test before it, or is not followed: %s", running, want, body)
 		}
 	}
@@ -1920,10 +1920,10 @@ func TestLetsEncryptCard(t *testing.T) {
 		tested                    *system.ACMERun
 		ready, want, status, line string
 	}{
-		"the last test failed":                  {&failed, "", untested, "On", `<li class="fail">` + "\x00<span>Test order: The name server refused the update.</span>"},
-		"the last test was of another hostname": {&other, "", untested, "On", "<span>Order: after a test that passes</span>"},
-		"there was no test":                     {nil, "", untested, "Running", starting},
-		"port 80 is closed since the last test": {&passed, "Port 80 is closed.", "the ACME client is not ready. Port 80 is closed.", "On", "<span>Order: after the ACME client is ready</span>"},
+		"the last test failed":                  {&failed, "", untested, "Enabled", `<li class="fail">` + "\x00<span>Test order: The name server refused the update.</span>"},
+		"the last test was of another hostname": {&other, "", untested, "Enabled", "<span>Order: pending a passed test</span>"},
+		"there was no test":                     {nil, "", untested, "In progress", starting},
+		"port 80 is closed since the last test": {&passed, "Port 80 is closed.", "the ACME client is not ready. Port 80 is closed.", "Enabled", "<span>Order: pending the ACME client</span>"},
 	} {
 		serial := f.system.Request().Serial
 		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Next: f.now.Add(23 * time.Hour), Tested: tt.tested, Ready: tt.ready}})
@@ -1957,7 +1957,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"off"}}); w.Code != http.StatusOK || f.system.Request().ACME != (system.ACME{}) {
 		t.Errorf("turning off: %d %+v", w.Code, f.system.Request().ACME)
 	}
-	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Let&#39;s Encrypt are not turned on.") {
+	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Let&#39;s Encrypt is disabled.") {
 		t.Errorf("renewing while off: %d, want 400 and that reason: %s", w.Code, w.Body)
 	}
 }
@@ -2051,7 +2051,7 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		!strings.Contains(body, `<select name="provider" aria-describedby="provider-hint"><option value="dnsupdate" selected>dnsupdate</option></select>`) {
 		t.Errorf("the card before the client is installed: want the part followed, with the note %q, the default provider alone and no field or preview: %s", soon, body)
 	}
-	send("values are sent before the providers are listed", http.StatusBadRequest, "The DNS providers are not listed yet. Enter the credentials once they are.",
+	send("values are sent before the providers are listed", http.StatusBadRequest, "The DNS providers are not listed yet. Enter the credentials after they are listed.",
 		url.Values{"var.DNSUPDATE_NAMESERVER": {server}})
 	stored("a refused form", "", nil)
 	preview("a provider is chosen before the providers are listed", http.StatusBadRequest, unlisted, url.Values{"provider": {"cloudflare"}})
@@ -2151,7 +2151,7 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		"a variable is another provider's":                      {url.Values{"var.CLOUDFLARE_DNS_API_TOKEN": {"token-of-the-other-provider"}}, "CLOUDFLARE_DNS_API_TOKEN is not a variable of the DNS provider dnsupdate."},
 		"a variable is the program's own":                       {url.Values{"var.LEGO_PATH": {"/etc/shadow"}}, "Unknown variable of the DNS provider dnsupdate."},
 		"the hostname is refused":                               {url.Values{"name": {"kiosk.local"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "The hostname ends in .local"},
-		"the agreement is not accepted":                         {url.Values{"do": {"on"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "Accept the subscriber agreement first."},
+		"the agreement is not accepted":                         {url.Values{"do": {"on"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "The subscriber agreement must be accepted."},
 		"the agreement is another one":                          {url.Values{"do": {"on"}, "terms": {"https://ca.example.net/old.pdf"}, "var.DNSUPDATE_NAMESERVER": {other}, "replace": {"on"}}, "the subscriber agreement changed"},
 		"another provider is chosen with the first one's value": {url.Values{"provider": {"cloudflare"}, "var.DNSUPDATE_NAMESERVER": {other}}, "DNSUPDATE_NAMESERVER is not a variable of the DNS provider cloudflare."},
 		"an unlisted provider is chosen with a value":           {url.Values{"provider": {"zonomi"}, "var.DNSUPDATE_NAMESERVER": {other}}, "The ACME client lists no DNS provider zonomi."},
@@ -2222,7 +2222,7 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		t.Errorf("the log does not record the refused value's variable: %s", logged)
 	}
 
-	send("Let's Encrypt is turned off", http.StatusOK, "Successfully turned off", url.Values{"do": {"off"}})
+	send("Let's Encrypt is turned off", http.StatusOK, "Successfully disabled Let", url.Values{"do": {"off"}})
 	stored("turning off", "", nil)
 	if _, err := os.Lstat(filepath.Join(f.dir, system.Folder, system.CredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("after turning off, the file of the credentials: %v, want that it does not exist", err)
@@ -2236,8 +2236,8 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 func TestLetsEncryptTurnOnTestsWhatIsUntested(t *testing.T) {
 	t.Parallel()
 	const terms = "https://ca.example.net/terms.pdf"
-	const tests, orders = "A test starts now, and a certificate is ordered and installed once it has passed.",
-		"A certificate is ordered now and installed when it passes its checks."
+	const tests, orders = "A test starts now. A certificate is ordered and installed after the test passes.",
+		"A certificate is ordered, and installed after it passes its checks."
 	passed := system.ACME{Name: "kiosk.example.com"}.For(time.Time{}, 1)
 	failed, other, rsa := passed, passed, passed
 	failed.Problem, other.Name, rsa.Key = "The name server refused the update.", "other.example.com", certs.KeyRSA
@@ -2267,7 +2267,7 @@ func TestLetsEncryptTurnOnTestsWhatIsUntested(t *testing.T) {
 		if tt.test {
 			want = tests
 		}
-		if a := request.ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully turned on certificates from Let&#39;s Encrypt. "+want) ||
+		if a := request.ACME; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully enabled Let&#39;s Encrypt. "+want) ||
 			!a.On || a.Terms != terms || a.Name != "kiosk.example.com" {
 			t.Errorf("turning on when %s: status %d and the request %+v; want 200, the notice %q and the choices saved as turned on: %s", what, w.Code, a, want, w.Body)
 		}
@@ -2285,7 +2285,7 @@ func TestLetsEncryptTurnOnTestsWhatIsUntested(t *testing.T) {
 		if tt.test && tt.form == nil {
 			w := f.request("POST", "/admin/certificate/acme", session, form)
 			if again := f.system.Request().ACME; w.Code != http.StatusOK || again.Test != request.ACME.Test || !again.On ||
-				!strings.Contains(w.Body.String(), "The test of these settings has not ended, and a certificate is ordered and installed once it has passed.") {
+				!strings.Contains(w.Body.String(), "A test of these settings is in progress. A certificate is ordered and installed after the test passes.") {
 				t.Errorf("turning on again when %s: status %d and the test %d; want 200, the test %d as before and the notice that it has not ended: %s", what, w.Code, again.Test, request.ACME.Test, w.Body)
 			}
 		}

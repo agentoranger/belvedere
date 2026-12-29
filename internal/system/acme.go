@@ -123,7 +123,7 @@ func (a ACME) Clean() (ACME, error) {
 	}
 	if a.Name == "" {
 		if a.On || a.Test != 0 || a.Renew != 0 {
-			return a, web.Problem("Enter the hostname the certificate is for.")
+			return a, web.Problem("Hostname is required.")
 		}
 	} else if why := PublicName(a.Name); why != "" {
 		return a, web.Problem(why)
@@ -137,7 +137,7 @@ func (a ACME) Clean() (ACME, error) {
 		return a, web.Problem("Unknown subscriber agreement.")
 	}
 	if a.On && a.Terms == "" {
-		return a, web.Problem("Accept the subscriber agreement first.")
+		return a, web.Problem("The subscriber agreement must be accepted.")
 	}
 	return a, nil
 }
@@ -157,7 +157,7 @@ func PublicName(name string) string {
 		return "Enter a fully qualified hostname, such as kiosk.example.com."
 	}
 	if !certs.ValidName(name) {
-		return "The hostname may contain only letters, digits and hyphens, in labels separated by dots."
+		return "The hostname may contain only letters, digits, and hyphens, in labels separated by dots."
 	}
 	// A top-level label of digits only would make an IPv4 address valid.
 	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {

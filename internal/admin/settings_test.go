@@ -249,7 +249,7 @@ func TestLogRetentionPeriodIsRequestedOfTheRootJob(t *testing.T) {
 	if page := get("/admin/settings"); strings.Contains(page, `name="log_days"`) || !strings.Contains(page, "The current period is reported within one minute.") {
 		t.Error("before the root job's first report, the Settings page has the field of the logs' period or lacks the note in its place")
 	}
-	if page := get("/admin/log"); strings.Contains(page, "Lines are kept for") {
+	if page := get("/admin/log"); strings.Contains(page, "Lines are retained for") {
 		t.Error("before the root job's first report, the Service Log page names a period")
 	}
 	if w := f.request("POST", "/admin/settings", session, url.Values{"organization": {"Example Aerospace"}}); w.Code != http.StatusOK || f.system.Request().Serial != 0 {
@@ -260,7 +260,7 @@ func TestLogRetentionPeriodIsRequestedOfTheRootJob(t *testing.T) {
 	if page := get("/admin/settings"); !strings.Contains(page, `name="log_days" value="1095"`) || strings.Contains(page, "The current period is reported") {
 		t.Error("the Settings page does not show the reported period of 1095 days in its field")
 	}
-	if page := get("/admin/log"); !strings.Contains(page, `Lines are kept for 1,095 days, as configured on the <a href="/admin/settings">Settings</a> page.`) {
+	if page := get("/admin/log"); !strings.Contains(page, `Lines are retained for 1,095 days, as configured on the <a href="/admin/settings">Settings</a> page.`) {
 		t.Error("the Service Log page does not name the reported period of 1,095 days")
 	}
 	save := func(organization, days string) (int, string) {
@@ -287,7 +287,7 @@ func TestLogRetentionPeriodIsRequestedOfTheRootJob(t *testing.T) {
 	if code, page := save("Example Works", " 30 "); code != http.StatusOK || !strings.Contains(page, `name="log_days" value="30"`) || f.system.Request().LogDays != 30 || !strings.Contains(f.logs.String(), `"log_days":30,"changed":"settings"`) {
 		t.Errorf("saving a period of 30 days: status %d, request %+v; want 200, the period requested, shown and logged: %s", code, f.system.Request(), f.logs)
 	}
-	if page := get("/admin/log"); !strings.Contains(page, "Lines are kept for 30 days,") {
+	if page := get("/admin/log"); !strings.Contains(page, "Lines are retained for 30 days,") {
 		t.Error("the Service Log page does not name the requested period of 30 days")
 	}
 

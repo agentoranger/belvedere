@@ -494,12 +494,12 @@ func TestIssuedCertificatesAreChecked(t *testing.T) {
 		{"good", ca, ecKey(t), []string{acmeName}, a, ""},
 		{"another name", ca, ecKey(t), []string{"other.example.net"}, a, "is not for kiosk.example.net alone"},
 		{"a name more", ca, ecKey(t), []string{acmeName, "other.example.net"}, a, "alone"},
-		{"RSA for ECDSA", ca, rsaKey, []string{acmeName}, a, "not the type chosen"},
-		{"ECDSA for RSA", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: certs.KeyRSA}, "not the type chosen"},
+		{"RSA for ECDSA", ca, rsaKey, []string{acmeName}, a, "not of the selected type"},
+		{"ECDSA for RSA", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: certs.KeyRSA}, "not of the selected type"},
 		{"RSA as chosen", ca, rsaKey, []string{acmeName}, system.ACME{Name: acmeName, Key: "rsa2048"}, ""},
-		{"RSA of another size", ca, rsaKey, []string{acmeName}, system.ACME{Name: acmeName, Key: certs.KeyRSA}, "not the type chosen"},
-		{"ECDSA on another curve", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: "ec384"}, "not the type chosen"},
-		{"a type that is none", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: "dsa"}, "not the type chosen"},
+		{"RSA of another size", ca, rsaKey, []string{acmeName}, system.ACME{Name: acmeName, Key: certs.KeyRSA}, "not of the selected type"},
+		{"ECDSA on another curve", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: "ec384"}, "not of the selected type"},
+		{"a type that is none", ca, ecKey(t), []string{acmeName}, system.ACME{Name: acmeName, Key: "dsa"}, "not of the selected type"},
 		{"untrusted", other, ecKey(t), []string{acmeName}, a, "does not chain to a trusted root"},
 	} {
 		certificate, key := x.ca.issue(t, x.key, x.names...)
@@ -1116,7 +1116,7 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran, ready := step(system.ACME{Method: system.MethodHTTP}); strings.Contains(ran, startedRun) ||
-		ready != "Port 80 is closed on the Web Server page. HTTP-01 validation needs it open." {
+		ready != "Port 80 is disabled on the Web Server page. HTTP-01 validation requires it." {
 		t.Errorf("HTTP-01 with port 80 closed: %q, %q", ran, ready)
 	}
 }

@@ -26,7 +26,7 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
-	const line = "Failed to load the stored settings"
+	const line = "Failed to load the saved settings"
 	pages := []string{"/admin/notifications", "/admin/auditing", "/admin/m365"}
 	for _, path := range pages {
 		if page := f.request("GET", path, session, nil).Body.String(); strings.Contains(page, line) {
@@ -70,9 +70,9 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	}
 
 	wants := map[string]string{
-		"/admin/notifications": `<p class="problem">Failed to load the stored settings: email: mail/settings.json: unexpected end of JSON input. No notifications are sent until this page is saved.</p>`,
-		"/admin/auditing":      `<p class="problem">Failed to load the stored settings: audit: audit/settings.json: unexpected end of JSON input. Nothing is forwarded or written until this page is saved.</p>`,
-		"/admin/m365":          `<p class="problem">Failed to load the stored settings: microsoft 365: m365/settings.json: unexpected end of JSON input; microsoft 365: m365/next.pem: no key in the file. Microsoft 365 is not used until this page is saved.</p>`,
+		"/admin/notifications": `<p class="problem">Failed to load the saved settings: email: mail/settings.json: unexpected end of JSON input. No notifications are sent until this page is saved.</p>`,
+		"/admin/auditing":      `<p class="problem">Failed to load the saved settings: audit: audit/settings.json: unexpected end of JSON input. Nothing is forwarded or written until this page is saved.</p>`,
+		"/admin/m365":          `<p class="problem">Failed to load the saved settings: microsoft 365: m365/settings.json: unexpected end of JSON input; microsoft 365: m365/next.pem: no key in the file. Microsoft 365 is not used until this page is saved.</p>`,
 	}
 	for _, path := range pages {
 		if page := f.request("GET", path, session, nil).Body.String(); !strings.Contains(page, wants[path]) {

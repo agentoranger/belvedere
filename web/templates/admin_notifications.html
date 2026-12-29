@@ -5,7 +5,7 @@
   <div class="flow">
   <section class="card stack wide switched">
   <h2>Email</h2>
-  {{if .Unread}}<p class="problem">Failed to load the stored settings: {{.Unread}}. No notifications are sent until this page is saved.</p>{{end}}
+  {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. No notifications are sent until this page is saved.</p>{{end}}
   <label>Delivery method
     <select name="way">
       <option value="">Disabled</option>
@@ -20,21 +20,21 @@
   <p class="note graph">Scope the role to this mailbox only.</p>
   <p class="note graph">Do not grant the Microsoft Graph permission <code>Mail.Send</code>.</p>
   <label>Alert email address (optional) <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false" aria-describedby="alerts-hint"></label>
-  <p class="note" id="alerts-hint">Notified when an alert is raised or cleared.</p>
+  <p class="note" id="alerts-hint">Receives an email when an alert is raised or cleared.</p>
   <p class="note">A host is notified at the address synchronized from the directory.</p>
-  <p class="note">No single match: the site's front desk address (<a href="/admin/sites">Sites</a> page).</p>
+  <p class="note">With no single match, the site's <a href="/admin/sites">front desk</a> is notified.</p>
   <p class="note">A notification not sent within one hour is discarded.</p>
   <p class="note">Guests receive no notifications.</p>
-  {{with .Refused}}<p class="notice">Addresses refused in the last seven days: {{.}}. Correct an address in the directory, or on the <a href="/admin/users">Users</a>, <a href="/admin/sites">Sites</a> or this page. A test email shows the reason. Saving this page clears the list.</p>{{end}}
+  {{with .Refused}}<p class="notice">Addresses refused in the last seven days: {{.}}. Correct an address in the directory, or on the <a href="/admin/users">Users</a> page, the <a href="/admin/sites">Sites</a> page, or this page. A test email reports the reason. Saving this page clears the list.</p>{{end}}
   </section>
 
   <section class="card stack wide">
   <h2>Teams</h2>
   <label class="choice"><input type="checkbox" name="teams"{{if .Teams}} checked{{end}}> Enable Teams notifications</label>
   {{if and .Teams (not .HasTeams)}}<p class="notice">No Teams notifications are sent. {{if .Registered}}Enter the Teams endpoint{{else}}Configure the app registration{{end}} on the <a href="/admin/m365">Microsoft 365</a> page.</p>{{end}}
-  <p class="note">Appears in the Teams activity feed, with a banner.</p>
-  <p class="note">Reaches only users the Teams app is installed for (<a href="/admin/m365">Microsoft 365</a>).</p>
-  <p class="note">Email, if enabled, reaches a host with or without the app.</p>
+  <p class="note">Notifications appear in the Teams activity feed, with a banner.</p>
+  <p class="note">Delivered only to users with the <a href="/admin/m365">Teams app</a> installed.</p>
+  <p class="note">Email, if enabled, is sent to a host with or without the app.</p>
   <p class="note">The front desk and alert addresses receive email only.</p>
   {{if .Missed}}<p class="notice">Rejected by Teams in the last seven days: {{count .Missed "user" "users"}}. The Teams app is not installed for them, or they were not found.</p>{{end}}
   </section>
@@ -50,20 +50,20 @@
       <option value="plain"{{if eq .Security "plain"}} selected{{end}}>None (port 25, unencrypted)</option>
     </select>
   </label>
-  {{if and (eq .Way "smtp") (eq .Security "plain")}}<p class="problem">Not encrypted. Messages, with guest names, are sent in plain text.</p>{{end}}
+  {{if and (eq .Way "smtp") (eq .Security "plain")}}<p class="problem">Not encrypted. Messages, including guest names, are sent in plain text.</p>{{end}}
+  <p class="note">With STARTTLS, nothing is sent to a server that does not support it.</p>
   <label>Port (optional) <input name="smtp_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="smtp_port-hint"></label>
   <p class="note" id="smtp_port-hint">Default: 587 for STARTTLS, 465 for implicit TLS, 25 for none.</p>
   <label>CA certificate (PEM, optional)
     <textarea name="smtp_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="smtp_ca-hint">{{.CA}}</textarea></label>
   <p class="note" id="smtp_ca-hint">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .}}
-  <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false"></label>
+  <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false" aria-describedby="smtp_user-hint"></label>
+  <p class="note" id="smtp_user-hint">Leave blank for a relay that authenticates by IP address.</p>
   <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} placeholder="************" aria-describedby="smtp_password-hint"{{end}}></label>
   {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it.</p>
-  <p class="note">A new hostname requires it again.</p>{{end}}
-  <p class="note">STARTTLS: nothing is sent to a server that does not support it.</p>
+  <p class="note">Required again when the hostname changes.</p>{{end}}
   <p class="note">Credentials are sent only over an encrypted connection.</p>
-  <p class="note">No username for a relay that authorizes by IP address.</p>
   </section>
   </div>
 

@@ -36,7 +36,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// Off until configured: two methods offered, no test email.
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
-		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Exchange Online role <code>Application Mail.Send</code>, this mailbox only."} {
+		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Requires the Exchange Online role <code>Application Mail.Send</code>."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Notifications page of a new installation does not contain %q", want)
 		}
@@ -98,7 +98,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// delivery failed, and its recipient is no longer among them.
 	f.missed[store.ByMail] = []string{"lee@example.com", "sam@example.com"}
 	f.alerts.Set(web.MailRefused, true)
-	if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, refused+"lee@example.com, sam@example.com. Correct an address in the directory, or on the <a href=\"/admin/users\">Users</a>, ") ||
+	if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, refused+"lee@example.com, sam@example.com. Correct an address in the directory, or on the <a href=\"/admin/users\">Users</a> page, ") ||
 		!strings.Contains(page, "Emails to one or more addresses were refused. See the Notifications page.") {
 		t.Errorf("with two refused addresses, the Notifications page lacks them or the banner: %s", page)
 	}

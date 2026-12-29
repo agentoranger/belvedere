@@ -308,7 +308,7 @@ func (k *acmeKept) entered(data *os.Root, code string) ([]byte, string) {
 func (k *acmeKept) ready(p Paths, request system.Request) string {
 	a := request.ACME
 	if a.Method == system.MethodHTTP && request.Web.HTTP == system.HTTPOff {
-		return "Port 80 is closed on the Web Server page. HTTP-01 validation needs it open."
+		return "Port 80 is disabled on the Web Server page. HTTP-01 validation requires it."
 	}
 	code := a.DNSProvider()
 	if code == "" {
@@ -804,7 +804,7 @@ func issued(certificate, key []byte, a system.ACME, c acmeConfig, now time.Time)
 		return nil, "The issued certificate is not for " + a.Name + " alone."
 	}
 	if chosen, _ := certs.KeyFor(a.Key); !chosen.Is(leaf.PublicKey) {
-		return nil, "The issued certificate's key is not the type chosen."
+		return nil, "The issued certificate's key is not of the selected type."
 	}
 	for _, cert := range append([]*x509.Certificate{leaf}, bundle.Chain...) {
 		if issuer := strings.ToUpper(cert.Issuer.String()); strings.Contains(issuer, "STAGING") || strings.Contains(issuer, "FAKE LE") {

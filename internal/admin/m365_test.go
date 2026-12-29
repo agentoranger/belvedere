@@ -124,7 +124,7 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	// the connection test says so.
 	w = f.request("POST", "/admin/m365/certificate", session, url.Values{})
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.") ||
-		!strings.Contains(body, "SHA-256 fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
+		!strings.Contains(body, "SHA-256 Fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
 		t.Fatalf("generating the certificate: status %d, want 200 with \"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.\", the fingerprint and the download link; body %s", w.Code, body)
 	}
 	key, err := os.ReadFile(filepath.Join(f.dir, m365test.CredentialFile))
@@ -305,7 +305,7 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
-	const waits = "Pending certificate, valid until"
+	const waits = "A certificate is pending, valid until"
 	first := download()
 	inUse, _ := f.m365.Certificates()
 
@@ -395,7 +395,7 @@ func TestTeamsAppPackageDownload(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	page := f.request("GET", "/admin/m365", session, nil).Body.String()
-	if !strings.Contains(page, "<h2>Teams App</h2>") || !strings.Contains(page, "once the application (client) ID is saved") || strings.Contains(page, "teams.zip") {
+	if !strings.Contains(page, "<h2>Teams App</h2>") || !strings.Contains(page, "after the application (client) ID is saved") || strings.Contains(page, "teams.zip") {
 		t.Errorf("the Microsoft 365 page of a new installation offers the Teams app package before an application (client) ID is saved, or lacks the Teams App section: %s", page)
 	}
 	if w := f.request("GET", "/admin/m365/teams.zip", session, nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "The application (client) ID is not configured.") {

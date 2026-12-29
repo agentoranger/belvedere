@@ -186,7 +186,7 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 	}
 	switch tested := !c.Testing && s.Tested.Passed(c.ACME); {
 	case !tested:
-		add("todo", "Order: after a test that passes")
+		add("todo", "Order: pending a passed test")
 	case s.Running:
 		running("Order")
 	case s.Ordered != nil && s.Ordered.Problem != "":
@@ -196,17 +196,17 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 	case c.Paused:
 		add("todo", "Order: renewal is paused")
 	case s.Ready != "":
-		add("todo", "Order: after the ACME client is ready")
+		add("todo", "Order: pending the ACME client")
 	default:
 		running("Order")
 	}
 	switch {
 	case c.Source:
-		add("pass", "Install: in force since "+c.Installed)
+		add("pass", "Install: active since "+c.Installed)
 	case s.Uninstalled != "":
 		add("fail", "Install: "+s.Uninstalled)
 	default:
-		add("todo", "Install: when an order brings a certificate")
+		add("todo", "Install: pending an issued certificate")
 	}
 }
 
@@ -349,7 +349,7 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		why := ""
 		switch reported := state.Status.ACME; {
 		case !a.On:
-			why = "certificates from Let's Encrypt are not turned on."
+			why = "Let's Encrypt is disabled."
 		case !reported.Tested.Passed(a):
 			why = "no test of these settings has passed. Select Save and test."
 		case reported.Ready != "":
@@ -379,27 +379,26 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 	}
 	changed(r, "lets encrypt "+do)
 	said := map[string]string{
-		"test": "Successfully saved the settings. The test starts now and orders a certificate from the " +
-			"staging environment, which is not installed.",
-		"on": "Successfully turned on certificates from Let's Encrypt. A certificate is ordered now " +
-			"and installed when it passes its checks.",
-		"renew":  "Successfully requested a renewal. Let's Encrypt is asked within ten minutes whether the certificate is due.",
+		"test": "Successfully saved the settings. A test order is placed with the staging environment. " +
+			"The test certificate is not installed.",
+		"on":     "Successfully enabled Let's Encrypt. A certificate is ordered, and installed after it passes its checks.",
+		"renew":  "Successfully requested a renewal check. The certificate is renewed within ten minutes if it is due.",
 		"pause":  "Successfully paused automatic renewal. The certificate expires unless it is renewed or replaced.",
 		"resume": "Successfully resumed automatic renewal.",
-		"off":    "Successfully turned off certificates from Let's Encrypt. The certificate in force stays until it is replaced.",
+		"off":    "Successfully disabled Let's Encrypt. The active certificate remains until it is replaced.",
 	}[do]
 	switch {
 	case repeated && do == "on":
-		said = "Successfully turned on certificates from Let's Encrypt. The test of these settings has not ended, " +
-			"and a certificate is ordered and installed once it has passed."
+		said = "Successfully enabled Let's Encrypt. A test of these settings is in progress. " +
+			"A certificate is ordered and installed after the test passes."
 	case repeated:
-		said = "Successfully saved the settings. The test of these settings that was asked for has not ended: its progress is below."
+		said = "Successfully saved the settings. A test of these settings is in progress. Its progress is displayed below."
 	case unnamed:
-		said = "Successfully saved the settings. The certificate authority is asked for its subscriber agreement, " +
-			"which is shown within seconds: accept it, then select Get certificate."
+		said = "Successfully saved the settings. The subscriber agreement is requested from the certificate authority " +
+			"and displayed within seconds. Accept it, then select Get certificate."
 	case do == "on" && test:
-		said = "Successfully turned on certificates from Let's Encrypt. A test starts now, " +
-			"and a certificate is ordered and installed once it has passed."
+		said = "Successfully enabled Let's Encrypt. A test starts now. " +
+			"A certificate is ordered and installed after the test passes."
 	}
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), said)
 }

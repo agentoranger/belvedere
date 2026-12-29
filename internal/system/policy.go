@@ -35,7 +35,7 @@ const HTTPOff = "off"
 
 // Modes lists the modes of post-quantum key exchange with their labels.
 var Modes = []Option{
-	{PQCOff, "Off", "Classical key exchange only."},
+	{PQCOff, "Disabled", "Classical key exchange only."},
 	{PQCPrefer, "Preferred", "Use hybrid key exchange when supported."},
 	{PQCRequire, "Required", "Require TLS 1.3 and hybrid key exchange."},
 }
@@ -236,18 +236,18 @@ func (w Web) checkModes() error {
 	switch w.PQC {
 	case PQCOff:
 		if hybrids {
-			return web.Problem("Post-quantum key exchange is Off, but a hybrid group is selected. Clear the hybrid group, or choose Preferred or Required.")
+			return web.Problem("Post-quantum key exchange is Disabled, but a hybrid group is selected. Clear the hybrid group, or select Preferred or Required.")
 		}
 	case PQCPrefer:
 		if !hybrids {
-			return web.Problem("Post-quantum key exchange is Preferred, but no hybrid group is selected. Select one, or choose Off.")
+			return web.Problem("Post-quantum key exchange is Preferred, but no hybrid group is selected. Select one, or select Disabled.")
 		}
 		if !classical {
-			return web.Problem("Post-quantum key exchange is Preferred, but no classical group is selected for clients without a hybrid group. Select one, or choose Required.")
+			return web.Problem("Post-quantum key exchange is Preferred, but no classical group is selected for clients without a hybrid group. Select one, or select Required.")
 		}
 	case PQCRequire:
 		if classical {
-			return web.Problem("Post-quantum key exchange is Required, but a classical group is selected. Clear the classical groups, or choose Preferred.")
+			return web.Problem("Post-quantum key exchange is Required, but a classical group is selected. Clear the classical groups, or select Preferred.")
 		}
 		if w.TLS12 {
 			return web.Problem("Post-quantum key exchange is Required, but TLS 1.2 is enabled. Select TLS 1.3 only: TLS 1.2 has no hybrid key exchange.")

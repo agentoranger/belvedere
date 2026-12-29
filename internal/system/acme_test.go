@@ -31,10 +31,10 @@ func TestPublicName(t *testing.T) {
 		"kiosk.corp":                             "only private networks use",
 		"kiosk.home.arpa":                        "ends in .home.arpa",
 		"kiosk.test":                             "ends in .test",
-		"kiosk..example.com":                     "only letters, digits and hyphens",
-		"-kiosk.example.com":                     "only letters, digits and hyphens",
-		"kiosk_1.example.com":                    "only letters, digits and hyphens",
-		strings.Repeat("a", 64) + ".example.com": "only letters, digits and hyphens",
+		"kiosk..example.com":                     "only letters, digits, and hyphens",
+		"-kiosk.example.com":                     "only letters, digits, and hyphens",
+		"kiosk_1.example.com":                    "only letters, digits, and hyphens",
+		strings.Repeat("a", 64) + ".example.com": "only letters, digits, and hyphens",
 		strings.Repeat("a.", 127) + "com":        "too long",
 	} {
 		if got := PublicName(name); !strings.Contains(got, want) || (want == "") != (got == "") {
@@ -60,9 +60,9 @@ func TestACMEClean(t *testing.T) {
 		{ACME{}, ""},
 		{ACME{Name: " Kiosk.Example.com. ", Contact: " it@example.com "}, ""},
 		{ACME{On: true, Name: "kiosk.example.com", Terms: terms}, ""},
-		{ACME{On: true, Name: "kiosk.example.com"}, "Accept the subscriber agreement first."},
-		{ACME{On: true, Terms: terms}, "Enter the hostname"},
-		{ACME{Test: 1}, "Enter the hostname"},
+		{ACME{On: true, Name: "kiosk.example.com"}, "The subscriber agreement must be accepted."},
+		{ACME{On: true, Terms: terms}, "Hostname is required."},
+		{ACME{Test: 1}, "Hostname is required."},
 		{ACME{Name: "kiosk.local"}, "only private networks use"},
 		{ACME{Name: "kiosk.example.com", Key: "dsa"}, "Unknown key type."},
 		{ACME{Name: "kiosk.example.com", Contact: "Jane <it@example.com>"}, "single email address"},
@@ -461,7 +461,7 @@ func TestDeskKeepsTheCredentialsOfOneProvider(t *testing.T) {
 	none("before anything is entered")
 	// Until the root job has listed the providers, nothing says which
 	// variables one reads.
-	for provider, want := range map[string]string{"example": "The DNS providers are not listed yet. Enter the credentials once they are.", "Not A Code": "Unknown DNS provider."} {
+	for provider, want := range map[string]string{"example": "The DNS providers are not listed yet. Enter the credentials after they are listed.", "Not A Code": "Unknown DNS provider."} {
 		if err := d.SaveCredentials(provider, map[string]string{"A_TOKEN": "t0ken"}, false); err == nil || err.Error() != want {
 			t.Errorf("values for %q before the providers are listed: %v, want %q", provider, err, want)
 		}

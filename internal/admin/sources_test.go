@@ -308,7 +308,7 @@ func TestSourcesPage(t *testing.T) {
 // the Authentication page says so, with the reason, until it is saved.
 func TestAuthenticationPageSaysThatSavedSettingsWereRejected(t *testing.T) {
 	t.Parallel()
-	const said = `<p class="problem">The stored settings were rejected at startup, and both directories are disabled.`
+	const said = `<p class="problem">The saved settings were rejected at startup, and both directories are disabled.`
 	for _, test := range []struct{ name, stored, want string }{
 		{"a file that is not JSON", "{not json", said + "</p>"},
 		{"a group that is not an object ID", `{"oidc":{"on":true,"admin_group":"Kiosk Admins"}}`,
@@ -1273,7 +1273,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	// The group is moved, and the site's group gets a member.
 	server.Set(append(renamed(entries, hosts, moved), person("katherine", "Katherine Johnson", staff))...)
 	w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
-	const gone = "Failed to synchronize the Hosts group from Active Directory: the group does not exist. The previous list is kept."
+	const gone = "Failed to synchronize the Hosts group from Active Directory: the group does not exist. The previous list is retained."
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), gone) {
 		t.Errorf("a sync after the Hosts group was moved: status %d, body %s, want 502 and %q", w.Code, w.Body, gone)
 	}
@@ -1345,7 +1345,7 @@ func TestSyncKeepsSuggestionsWhenASiteGroupNoLongerExists(t *testing.T) {
 	// The group of NYC is renamed, and the group of STL gets a member.
 	server.Set(append(renamed(entries, newYork, "CN=NYC Staff,OU=Groups,"+base), person("katherine", "Katherine Johnson", stLouis))...)
 	w := f.request("POST", "/admin/sources", session, url.Values{"action": {"sync"}})
-	const gone = "Failed to synchronize the suggestion group for NYC from Active Directory: the group does not exist. The previous list is kept."
+	const gone = "Failed to synchronize the suggestion group for NYC from Active Directory: the group does not exist. The previous list is retained."
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), gone) || !strings.Contains(w.Body.String(), "Successfully synchronized the suggestion groups: STL 2 members.") {
 		t.Errorf("a sync after the group of NYC was renamed: status %d, body %s, want 502, %q and \"Successfully synchronized the suggestion groups: STL 2 members.\"", w.Code, w.Body, gone)
 	}
@@ -1907,7 +1907,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	// names, and the alert names Entra ID.
 	delete(f.provider.Groups, nycGroup)
 	code, body := sync()
-	const gone = "Failed to synchronize the suggestion group for NYC from Entra ID: the group does not exist. The previous list is kept."
+	const gone = "Failed to synchronize the suggestion group for NYC from Entra ID: the group does not exist. The previous list is retained."
 	if code != http.StatusBadGateway || !strings.Contains(body, gone) || !strings.Contains(body, directory) {
 		t.Errorf("a sync after the site's group was deleted in the tenant: status %d, body %s, want 502, %q and the Active Directory result", code, body, gone)
 	}
@@ -1945,7 +1945,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 		crowd = append(crowd, oidctest.Person(fmt.Sprintf("p%d@example.com", i), fmt.Sprintf("Person %04d", i)))
 	}
 	f.provider.Groups[nycGroup] = crowd
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to synchronize the suggestion group for NYC from Entra ID: the group has more than 1,000 members. The previous list is kept.") {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to synchronize the suggestion group for NYC from Entra ID: the group has more than 1,000 members. The previous list is retained.") {
 		t.Errorf("a sync of a tenant group with more than 1000 members: status %d, body %s, want 502 and the message that the group was not synchronized and the previous list is kept", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1959,7 +1959,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	server.Set(many...)
 	f.provider.Groups[nycGroup] = crowd[:600]
-	if code, body := sync(); code != http.StatusBadGateway || strings.Count(body, "Failed to synchronize the suggestion groups for NYC from ") != 2 || strings.Count(body, ": the groups have more than 1,000 members combined. The previous list is kept.") != 2 {
+	if code, body := sync(); code != http.StatusBadGateway || strings.Count(body, "Failed to synchronize the suggestion groups for NYC from ") != 2 || strings.Count(body, ": the groups have more than 1,000 members combined. The previous list is retained.") != 2 {
 		t.Errorf("a sync of two suggestion groups with more than 1000 members combined: status %d, body %s, want 502 and the message about the combined limit twice", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1979,7 +1979,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	// (a Host who never signed in) among them.
 	server.Close()
 	delete(f.provider.Groups, adminGroup)
-	const noAdmins = "Failed to synchronize the Administrators group from Entra ID: the group does not exist. The previous list is kept."
+	const noAdmins = "Failed to synchronize the Administrators group from Entra ID: the group does not exist. The previous list is retained."
 	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, noAdmins) || !strings.Contains(body, "Failed to connect to Active Directory") {
 		t.Errorf("a sync while both directories fail: status %d, body %s, want 502, %q and \"Failed to connect to Active Directory\"", code, body, noAdmins)
 	}

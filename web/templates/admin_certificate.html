@@ -34,7 +34,7 @@ on it would accept another one. */ -}}
 <section class="card" id="renewal"{{if $follows}} data-live="2"{{end}}>
 <h2>Let's Encrypt</h2>
 <dl>
-  <dt>Status</dt><dd>{{if .Busy}}Running{{else if not .On}}Off{{else if .Paused}}Paused{{else}}On{{end}}</dd>
+  <dt>Status</dt><dd>{{if .Busy}}In progress{{else if not .On}}Disabled{{else if .Paused}}Paused{{else}}Enabled{{end}}</dd>
   <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
   {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
   {{if and (not .On) $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
@@ -48,9 +48,9 @@ on it would accept another one. */ -}}
 {{with .Ordered}}{{if .Problem}}<p class="problem">{{.Problem}}</p>{{end}}{{end}}
 {{with .State.Uninstalled}}<p class="problem">Not installed: {{.}}</p>{{end}}
 <div class="actions">
-  {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Renew when due</span></button></form>
+  {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Check renewal</span></button></form>
   <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume renewal{{else}}Pause renewal{{end}}</span></button></form>{{end}}
-  <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Turn off certificates from Let's Encrypt? The certificate in force stays until it expires or is replaced.">{{icon "deny"}}<span>Turn off</span></button></form>
+  <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>Disable</span></button></form>
 </div>
 </section>
 {{else}}
@@ -67,8 +67,8 @@ on it would accept another one. */ -}}
 {{with .Pending}}
 <section class="card">
 <h2>Certificate Signing Request</h2>
-<p class="note">Import the certificate the CA issues for it.</p>
-<p class="note">The CSR stays here until that certificate is in force.</p>
+<p class="note">Import the certificate that the CA issues for this CSR.</p>
+<p class="note">The CSR is retained until that certificate is active.</p>
 <textarea id="request" class="pem" rows="7" readonly spellcheck="false" aria-label="CSR">{{.}}</textarea>
 <div class="actions">
   <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
@@ -114,9 +114,9 @@ lists a provider's fields. */ -}}
   </fieldset>
   <fieldset>
     <legend>Validation</legend>
-    <label class="choice"><input type="radio" name="method" value="" {{if not .Form.Method}}checked{{end}}> DNS (DNS-01) <small>Through a DNS provider. No inbound port.</small></label>
-    <label class="choice"><input type="radio" name="method" value="http" {{if eq .Form.Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Port 80 reachable from the internet.</small></label>
-    <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Form.Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>A draft that Let's Encrypt does not offer yet.</small></label>
+    <label class="choice"><input type="radio" name="method" value="" {{if not .Form.Method}}checked{{end}}> DNS (DNS-01) <small>Uses the DNS provider's API. Requires no inbound port.</small></label>
+    <label class="choice"><input type="radio" name="method" value="http" {{if eq .Form.Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Requires port 80 to be reachable from the internet.</small></label>
+    <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Form.Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>A draft standard that Let's Encrypt does not offer yet.</small></label>
   </fieldset>
   {{/* The fields are those of the provider that the list shows as chosen,
   from the ACME client's own list. Another provider's fields come with a
@@ -153,7 +153,7 @@ lists a provider's fields. */ -}}
   <fieldset>
     <legend>Subscriber Agreement</legend>
     {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
-    {{else}}<p class="note">Shown here seconds after Get certificate or Test only.</p>{{end}}
+    {{else}}<p class="note">Displayed within seconds of Get certificate or Test only.</p>{{end}}
     <p class="note">Certificate Transparency logs publish the hostname.</p>
   </fieldset>
   </div>
@@ -167,7 +167,7 @@ lists a provider's fields. */ -}}
   {{if .Lines}}<div>
     <ol class="steps">{{range .Lines}}<li class="{{.State}}">{{if eq .State "pass"}}{{icon "complete"}}{{else if eq .State "fail"}}{{icon "deny"}}{{else if eq .State "wait"}}{{icon "wait"}}{{else}}{{icon "queue"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol>
     {{if .Busy}}<p class="note">A run takes from seconds to a few minutes.</p>
-    {{if and .On (ne $.Here .Name)}}<p class="note">After the install, open this page at <code>{{.Name}}</code>: the certificate does not cover <code>{{$.Here}}</code>.</p>{{end}}{{end}}
+    {{if and .On (ne $.Here .Name)}}<p class="note">After installation, open this page at <code>{{.Name}}</code>. The certificate does not cover <code>{{$.Here}}</code>.</p>{{end}}{{end}}
   </div>{{end}}
   </div>
   </div>
@@ -176,17 +176,17 @@ lists a provider's fields. */ -}}
 {{end}}
 
 <div class="source import">
-{{if .Pending}}<p class="note">For the pending CSR, leave out the private key: it is on the server.</p>{{end}}
+{{if .Pending}}<p class="note">For the pending CSR, omit the private key. It is stored on the server.</p>{{end}}
 {{template "import" "/admin/certificate"}}
 {{template "confirms"}}
 </div>
 
 <div class="source request">
 {{if .Pending}}
-<p class="note">A CSR is pending: import the issued certificate, or discard the CSR to generate another.</p>
+<p class="note">A CSR is pending. Import the issued certificate, or discard the CSR to generate another.</p>
 {{else}}
 <p class="note">Generates a private key and a CSR to submit to the CA.</p>
-<p class="note">The private key stays on the server.</p>
+<p class="note">The private key remains on the server.</p>
 <form method="post" action="/admin/certificate/request" class="split" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
@@ -200,7 +200,7 @@ lists a provider's fields. */ -}}
 </div>
 
 <div class="source self">
-<p class="note">Valid for two years, with a browser warning until it is trusted.</p>
+<p class="note">Valid for two years. Browsers display a warning until the certificate is trusted.</p>
 <form method="post" action="/admin/certificate/self" class="split" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
@@ -219,8 +219,8 @@ lists a provider's fields. */ -}}
 only once the page is opened again. A reload could send a form again. Where it
 has seen a trusted one, Strict-Transport-Security lets nobody past the new one
 (RFC 6797, 8.4 and 12.1), and the change is best left to be undone. */}}
-{{define "confirms"}}<p class="note">After the web server restarts, open this page again from the menu: if it asks for a confirmation, select Confirm within 3 minutes.</p>
-<p class="note">A kiosk or browser that has opened this hostname with a trusted certificate refuses an untrusted one.</p>{{end}}
+{{define "confirms"}}<p class="note">The web server restarts. Reopen this page and select Confirm within 3 minutes if prompted.</p>
+<p class="note">Kiosks and browsers that trusted this hostname before reject an untrusted certificate.</p>{{end}}
 {{/* The key algorithms of a new certificate, with the chosen one selected. */}}
 {{define "keys"}}{{$chosen := .}}<fieldset>
     <legend>Private Key</legend>

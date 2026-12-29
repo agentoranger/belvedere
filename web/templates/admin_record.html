@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="actions screen"><a href="/admin/visits">Back to Visits</a> <span class="note">Print this page to PDF to create a file copy.</span></p>
+<p class="actions screen"><a href="/admin/visits">Back to Visits</a> <span class="note">Print this page to PDF to retain a copy.</span></p>
 
 <p class="statement">{{.Statement}}</p>
 
@@ -14,7 +14,7 @@
   <dt>Status</dt><dd>{{if .Open}}<span class="tag">{{.State}}</span>{{else}}{{.State}}{{end}}{{with .Ended}}, {{.}}{{end}}</dd>
 </dl>
 {{if .Open}}
-<p class="note screen">For a guest who left without checking out:</p>
+<p class="note screen">Closes the visit of a guest who left without checking out.</p>
 <form method="post" action="/admin/visits/{{.ID}}/checkout" class="screen">
   <button>{{icon "sign-out"}}<span>Check out guest</span></button>
 </form>

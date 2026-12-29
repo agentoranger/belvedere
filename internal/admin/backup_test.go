@@ -162,8 +162,8 @@ func TestBackupSettings(t *testing.T) {
 	// Fresh install: backups off, no key generated, no program started.
 	page := f.backupPage(session)
 	for _, want := range []string{
-		"No backups yet.", `value="off" checked`, `value="local" checked`, `name="time" required value="01:00"`,
-		"Time (America/New_York)", "The public key is displayed here once SSH is saved as the destination",
+		"No backup has run.", `value="off" checked`, `value="local" checked`, `name="time" required value="01:00"`,
+		"Time (America/New_York)", "The public key is displayed after SSH is saved as the destination",
 		`<code>visitor.example.com</code>`, `pattern="visitor\.example\.com"`,
 	} {
 		if !strings.Contains(page, want) {

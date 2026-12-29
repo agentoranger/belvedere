@@ -14,7 +14,7 @@
   <label class="grow">Message or detail <input type="search" name="q" value="{{.Search.Query}}" maxlength="100" placeholder="status=500" autocomplete="off" spellcheck="false"></label>
   <button class="primary">{{icon "search"}}<span>Search</span></button>
 </form>
-{{with .Kept}}<p class="note">Lines are kept for {{.}}, as configured on the <a href="/admin/settings">Settings</a> page.</p>{{end}}
+{{with .Kept}}<p class="note">Lines are retained for {{.}}, as configured on the <a href="/admin/settings">Settings</a> page.</p>{{end}}
 </section>
 
 {{with .Unread}}<p class="problem">Failed to read a file of the log: {{.}}. Older lines are not displayed.</p>{{end}}

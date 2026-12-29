@@ -462,7 +462,7 @@ func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Tim
 	v := system.Verification{At: now}
 	e := st.expecting(p, choices, next, chain)
 	if err != nil {
-		v.Problem = "The choices in force no longer fit the web server: " + reason(err)
+		v.Problem = "The active settings are no longer supported by the web server: " + reason(err)
 	} else if err = tools.Healthy(ctx, e.Host); err != nil {
 		// An update run or a person may be restarting the web server, so it
 		// is given the time a restart takes before what it serves is judged.

@@ -5,7 +5,7 @@
   <div class="flow">
   <section class="card stack wide switched">
   <h2>Syslog Forwarding</h2>
-  {{if .Unread}}<p class="problem">Failed to load the stored settings: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
+  {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
   <label>Protocol
     <select name="syslog_way">
       <option value="">Disabled</option>
@@ -25,8 +25,8 @@
   {{template "trusted" .}}
   <p class="note">Sends every line of the service log as RFC 5424 (facility local0).</p>
   <p class="note">Sign-ins, staff actions, alerts, and chain heads. No guest names.</p>
-  <p class="note">While the server is unreachable, lines wait in the service log.</p>
-  <p class="note">An alert is raised after five minutes unreachable.</p>
+  <p class="note">Unsent lines are queued in the service log.</p>
+  <p class="note">An alert is raised after five minutes without a connection.</p>
   </section>
 
   <section class="card stack wide switched">
@@ -47,7 +47,7 @@
       {{end}}
     </ul>
   </div>
-  <p class="note">One item per visit: created at check-in, updated when it ends.</p>
+  <p class="note">One item per visit, created at check-in and updated at its end.</p>
   <p class="note">Items are never deleted. A purged visit is flagged, not cleared.</p>
   <p class="note">Visits from before the log was enabled are not written.</p>
   </section>
@@ -63,7 +63,7 @@
 <dl>
   <dt>Connection</dt><dd>{{if .Away}}<span class="fail">Not connected</span>{{else if .Datagrams}}UDP. Delivery is not acknowledged.{{else if .Connected}}<span class="pass">Connected</span>{{else}}Connecting. Reload the page to check.{{end}}</dd>
   <dt>Last line sent</dt><dd>{{if .Last}}{{.Last}}{{else}}None{{end}}</dd>
-  <dt>Lines waiting</dt><dd>{{if .Unread}}Unknown. The service log cannot be read.{{else if .Waiting}}{{count .Waiting}}, since {{.Since}}{{else}}None{{end}}</dd>
+  <dt>Lines queued</dt><dd>{{if .Unread}}Unknown. The service log cannot be read.{{else if .Waiting}}{{count .Waiting}}, since {{.Since}}{{else}}None{{end}}</dd>
 </dl>
 <p class="note">Uses the saved settings. Save any changes first.</p>
 <form method="post" action="/admin/auditing/test" class="actions">

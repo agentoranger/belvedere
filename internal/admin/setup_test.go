@@ -153,10 +153,10 @@ func TestSetupCodeEndsTheSessionsOfTheFirstAccount(t *testing.T) {
 func TestSetupRefusals(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, `<a href="/admin/setup">First setup or lost Administrator access</a>`) {
+	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, `<a href="/admin/setup">Initial setup or Administrator recovery</a>`) {
 		t.Errorf("the sign-in page does not lead to the setup page: %s", page)
 	}
-	if w := f.request("GET", "/admin/setup", nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<code>visitor system setup</code>") || !strings.Contains(w.Body.String(), "Works once, for 10 minutes.") ||
+	if w := f.request("GET", "/admin/setup", nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<code>visitor system setup</code>") || !strings.Contains(w.Body.String(), "Valid once, for 10 minutes.") ||
 		!strings.Contains(w.Body.String(), `name="code" value=""`) {
 		t.Errorf("GET /admin/setup: status %d, body %s; want 200, the command and how long a code works", w.Code, w.Body)
 	}

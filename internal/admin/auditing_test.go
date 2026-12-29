@@ -110,7 +110,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 		t.Errorf("saving the same destination again: status %d, want 200 and only that the settings were saved: %s", code, body)
 	}
 	page = shows(`<dt>Connection</dt><dd><span class="pass">Connected</span></dd>`)
-	for _, want := range []string{"<dt>Last line sent</dt><dd>None</dd>", "<dt>Lines waiting</dt><dd>None</dd>"} {
+	for _, want := range []string{"<dt>Last line sent</dt><dd>None</dd>", "<dt>Lines queued</dt><dd>None</dd>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Auditing page of a connection that has carried nothing lacks %q: %s", want, page)
 		}
@@ -127,7 +127,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	server.Close()
 	shows("Not connected since Dec 10, 2026, 12:00:00 PM. Last error: ")
 	f.wrote("", `{"time":"2026-12-11T15:00:01Z","level":"INFO","msg":"a later line"}`, `{"time":"2026-12-11T15:00:02Z","level":"INFO","msg":"the last line"}`)
-	shows("<dt>Lines waiting</dt><dd>3, since Dec 11, 2026, 10:00:00 AM</dd>")
+	shows("<dt>Lines queued</dt><dd>3, since Dec 11, 2026, 10:00:00 AM</dd>")
 	test(http.StatusBadGateway, `role="alert">Failed to send the test message: the syslog server did not respond.</p>`)
 	if logs := f.logs.String(); !strings.Contains(logs, `"auditing":"test message","syslog_error":"dial tcp `) {
 		t.Errorf("the log of a test message to a collector that is down lacks the network's error: %s", logs)
@@ -139,7 +139,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	if err := errors.Join(os.Rename(string(f.log), string(f.log)+".aside"), os.Mkdir(string(f.log), 0o700)); err != nil {
 		t.Fatal(err)
 	}
-	shows("<dt>Lines waiting</dt><dd>Unknown. The service log cannot be read.</dd>")
+	shows("<dt>Lines queued</dt><dd>Unknown. The service log cannot be read.</dd>")
 	if logs := f.logs.String(); !strings.Contains(logs, `"log_error":"visitor.log: `) {
 		t.Errorf("the log lacks the reason why the lines cannot be counted: %s", logs)
 	}

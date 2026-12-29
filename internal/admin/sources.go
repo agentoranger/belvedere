@@ -52,7 +52,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 		trust: h.authorities(settings.LDAP.CA),
 	}
 	if err := h.sources.Fault(); err != nil {
-		page.Fault = "The stored settings were rejected at startup, and both directories are disabled."
+		page.Fault = "The saved settings were rejected at startup, and both directories are disabled."
 		// Any other reason, such as a file that does not parse, is in the
 		// log.
 		if problem, ok := problemOf(err); ok {
@@ -206,11 +206,11 @@ func (s SourceRead) words() string {
 	case errors.Is(s.Err, errUnsaved):
 		return "Failed to save the accounts from " + s.Label + ". See the service log for details."
 	case errors.Is(s.Err, errTogether):
-		return fmt.Sprintf("Failed to synchronize the %s from %s: the groups have more than %s members combined. The previous list is kept.", group, s.Label, thousands(store.MaxSuggested))
+		return fmt.Sprintf("Failed to synchronize the %s from %s: the groups have more than %s members combined. The previous list is retained.", group, s.Label, thousands(store.MaxSuggested))
 	case errors.Is(s.Err, auth.ErrTooMany):
-		return fmt.Sprintf("Failed to synchronize the %s from %s: the group has more than %s members. The previous list is kept.", group, s.Label, thousands(auth.MaxPeople))
+		return fmt.Sprintf("Failed to synchronize the %s from %s: the group has more than %s members. The previous list is retained.", group, s.Label, thousands(auth.MaxPeople))
 	case errors.Is(s.Err, auth.ErrNoGroup):
-		return fmt.Sprintf("Failed to synchronize the %s from %s: the group does not exist. The previous list is kept.", group, s.Label)
+		return fmt.Sprintf("Failed to synchronize the %s from %s: the group does not exist. The previous list is retained.", group, s.Label)
 	case s.Err != nil && s.Source == store.SourceOIDC:
 		return "Failed to synchronize from Entra ID: " + whyNotMicrosoft(s.Err)
 	case errors.Is(s.Err, auth.ErrSearch):

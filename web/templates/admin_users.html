@@ -61,9 +61,9 @@
       </td>
       <td>
         {{if .Factor}}<form method="post" action="{{.Action}}">
-          <span class="state">On</span>
+          <span class="state">Enabled</span>
           <button class="danger" name="action" value="factor-off" aria-label="Reset two-factor authentication for {{.Name}}" data-confirm="Reset two-factor authentication for {{.Name}}? Codes from the account's current authenticator app are no longer accepted.">Reset</button>
-        </form>{{else if eq .Source "Entra ID"}}Entra ID{{else}}Off{{end}}
+        </form>{{else if eq .Source "Entra ID"}}Entra ID{{else}}Disabled{{end}}
       </td>
       <td>
         <form method="post" action="{{.Action}}" class="end">
@@ -91,7 +91,7 @@
 </div>
 <p class="note">Role and site changes apply immediately. Edit opens the email address and password of a local account.</p>
 {{else}}
-<p class="note">No accounts match the search.</p>
+<p class="note">No matching accounts.</p>
 {{end}}
 </section>
 {{end}}

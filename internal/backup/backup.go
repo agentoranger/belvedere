@@ -254,7 +254,7 @@ func New(o Options) (*Service, error) {
 	}
 	if err != nil {
 		s.settings, s.unread = unset, true
-		s.last = Result{At: time.Now(), Error: "The stored backup settings could not be loaded, so no backup is scheduled: " + err.Error()}
+		s.last = Result{At: time.Now(), Error: "The saved backup settings could not be loaded, so no backup is scheduled: " + err.Error()}
 	} else if _, err := atomicfile.ReadJSON(s.root, lastFile, &s.last); err != nil {
 		// An unreadable last result counts as no backup attempted.
 		s.last = Result{}
