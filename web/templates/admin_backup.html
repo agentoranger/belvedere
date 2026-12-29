@@ -39,7 +39,7 @@
     <legend>Schedule</legend>
     <label class="choice"><input type="radio" name="schedule" value="off"{{if eq .Settings.Schedule "off"}} checked{{end}}> Disabled</label>
     <label class="choice"><input type="radio" name="schedule" value="daily"{{if eq .Settings.Schedule "daily"}} checked{{end}}> Daily</label>
-    <label>Time ({{.Zone}}) <input type="time" name="time" required value="{{.Settings.Time}}"></label>
+    <label class="daily">Time ({{.Zone}}) <input type="time" name="time" required value="{{.Settings.Time}}"></label>
   </fieldset>
 
   <fieldset>
@@ -49,7 +49,7 @@
     <label class="choice"><input type="radio" name="destination" value="smb"{{if eq .Settings.Destination "smb"}} checked{{end}}> SMB</label>
   </fieldset>
 
-  <fieldset>
+  <fieldset class="ssh">
     <legend>SSH</legend>
     <div class="fields">
       <label>Hostname <input name="ssh_host" maxlength="253" spellcheck="false" autocomplete="off" value="{{.Settings.SSHHost}}"></label>
@@ -74,7 +74,7 @@
     {{end}}
   </fieldset>
 
-  <fieldset>
+  <fieldset class="smb">
     <legend>SMB</legend>
     <div class="fields">
       <label>Server <input name="smb_server" maxlength="253" spellcheck="false" autocomplete="off" value="{{.Settings.SMBServer}}"></label>
@@ -89,7 +89,7 @@
     <p class="note">The password is write-only and is not displayed after it is saved. Connections require SMB 3 or later and are encrypted.</p>
   </fieldset>
 
-  <p class="note">Allowed: letters, digits, periods, hyphens, and underscores. In a folder, also forward slashes.</p>
+  <p class="note remote">Allowed: letters, digits, periods, hyphens, and underscores. Folders also allow forward slashes.</p>
   <button class="primary">{{icon "save"}}<span>Save</span></button>
 </form>
 </section>

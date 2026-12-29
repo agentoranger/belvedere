@@ -3,7 +3,7 @@
 
 <form method="post" action="/admin/auditing" class="cards" data-guard>
   <div class="flow">
-  <section class="card stack wide">
+  <section class="card stack wide switched">
   <h2>Syslog Forwarding</h2>
   {{if .Unread}}<p class="problem">Failed to load the stored settings: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
   <label>Protocol
@@ -29,7 +29,7 @@
   <p class="note">An alert is raised after five minutes unreachable.</p>
   </section>
 
-  <section class="card stack wide">
+  <section class="card stack wide switched">
   <h2>SharePoint Visitor Log</h2>
   <label class="choice"><input type="checkbox" name="sharepoint"{{if .SharePoint.On}} checked{{end}}> Enable SharePoint visitor log</label>
   <label>Site URL <input name="sharepoint_site" value="{{.SharePoint.Site}}" maxlength="400" placeholder="https://example.sharepoint.com/sites/frontdesk" autocomplete="off" spellcheck="false"></label>

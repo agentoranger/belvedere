@@ -687,6 +687,9 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	// defects lists what does not fit, by element name or first words.
 	defects := `(() => {
 		for (const folded of document.querySelectorAll('details')) folded.open = true;
+		// A card whose first field disables its feature is measured enabled.
+		for (const box of document.querySelectorAll('.switched > label:first-of-type > input')) box.checked = true;
+		for (const list of document.querySelectorAll('.switched > label:first-of-type > select')) list.selectedIndex ||= 1;
 		const found = [];
 		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
 		const shown = (el) => el.getClientRects().length > 0;
@@ -739,8 +742,9 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		if (out.top < 0 || out.bottom > innerHeight) found.push('Sign out is outside the window, at ' + Math.round(out.bottom) + ' of ' + innerHeight + ' pixels');
 		return found.join('; ');
 	})()`
-	// fits measures the page, and again with each of the sources selected.
-	fits := func(path string, sources ...string) {
+	// fits measures the page, and again with each choice that shows fields of
+	// its own: a radio button by its selector, or a list's option as list=value.
+	fits := func(path string, choices ...string) {
 		t.Helper()
 		b.Resize(1366, 768)
 		b.Open(server.URL + path)
@@ -755,9 +759,13 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 			}
 		}
 		measure(path)
-		for _, source := range sources {
-			b.Click(`input[name=source][value=` + source + `]`)
-			measure(path + " with the source " + source)
+		for _, choice := range choices {
+			if list, value, ok := strings.Cut(choice, "="); ok && !strings.Contains(choice, "[") {
+				b.Do(`document.querySelector('select[name=` + list + `]').value = '` + value + `'`)
+			} else {
+				b.Click(choice)
+			}
+			measure(path + " with " + choice)
 		}
 		// On a phone, both bars have more lines.
 		b.Resize(390, 844)
@@ -766,7 +774,11 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		}
 	}
 	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database log account") {
-		fits("/admin/" + strings.TrimSuffix(page, "home"))
+		fits("/admin/"+strings.TrimSuffix(page, "home"), map[string][]string{
+			"backup":        {`input[name=schedule][value=daily]`, `input[name=destination][value=ssh]`, `input[name=destination][value=smb]`},
+			"notifications": {"way=graph", "way=smtp"},
+			"m365":          {"cloud=other"},
+		}[page]...)
 	}
 	// The kiosk's own build has a validated module, which the page names. A
 	// change waits for its confirmation, which three pages ask for.
@@ -775,7 +787,7 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web, Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)},
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: build, Module: "v1.26.0-cd900eea",
 			Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
-	fits("/admin/certificate", "acme", "request", "self")
+	fits("/admin/certificate", `input[name=source][value=acme]`, `input[name=source][value=request]`, `input[name=source][value=self]`)
 	fits("/admin/updates")
 	// What there is to notice about a component is marked in a color.
 	if colors := b.Do(`(() => {

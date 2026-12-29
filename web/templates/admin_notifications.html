@@ -3,7 +3,7 @@
 
 <form method="post" action="/admin/notifications" class="cards" data-guard>
   <div class="flow">
-  <section class="card stack wide">
+  <section class="card stack wide switched">
   <h2>Email</h2>
   {{if .Unread}}<p class="problem">Failed to load the stored settings: {{.Unread}}. No notifications are sent until this page is saved.</p>{{end}}
   <label>Delivery method
@@ -15,9 +15,10 @@
   </label>
   <label>From address <input type="email" name="from" value="{{.From}}" maxlength="254" placeholder="visitors@example.com" autocomplete="off" spellcheck="false"></label>
   {{if and (eq .Way "graph") (not .Registered)}}<p class="notice">No email is sent. Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page.</p>{{end}}
-  <p class="note">Microsoft 365: a tenant mailbox. A shared one needs no license.</p>
-  <p class="note">Exchange Online role <code>Application Mail.Send</code>, this mailbox only.</p>
-  <p class="note">Do not grant the Microsoft Graph permission <code>Mail.Send</code>.</p>
+  <p class="note graph">A tenant mailbox. A shared mailbox requires no license.</p>
+  <p class="note graph">Requires the Exchange Online role <code>Application Mail.Send</code>.</p>
+  <p class="note graph">Scope the role to this mailbox only.</p>
+  <p class="note graph">Do not grant the Microsoft Graph permission <code>Mail.Send</code>.</p>
   <label>Alert email address (optional) <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false" aria-describedby="alerts-hint"></label>
   <p class="note" id="alerts-hint">Notified when an alert is raised or cleared.</p>
   <p class="note">A host is notified at the address synchronized from the directory.</p>
@@ -38,7 +39,7 @@
   {{if .Missed}}<p class="notice">Rejected by Teams in the last seven days: {{count .Missed "user" "users"}}. The Teams app is not installed for them, or they were not found.</p>{{end}}
   </section>
 
-  <section class="card stack wide">
+  <section class="card stack wide smtp">
   <h2>SMTP Server</h2>
   <label>Hostname <input name="smtp_host" value="{{.Host}}" maxlength="253" placeholder="mail.example.com" autocomplete="off" spellcheck="false" aria-describedby="smtp_host-hint"></label>
   <p class="note" id="smtp_host-hint">Must match the server's TLS certificate.</p>

@@ -399,8 +399,10 @@ main,
    warning while the hostnames are restricted, TLS 1.2's cipher suites while
    TLS 1.2 is on (a refused TLS 1.2 keeps its tick but is off), why a
    post-quantum or FIPS mode refuses an option while that mode is selected,
-   the DNS provider and its variables while DNS-01 is, and the form of the
-   chosen way to replace the certificate. Hidden fields stay in the form, so
+   the DNS provider and its variables while DNS-01 is, the form of the
+   chosen way to replace the certificate, the fields of the chosen schedule,
+   destination, delivery method and cloud, and all of a card (switched)
+   whose first field, a box or a list, turns its feature off. Hidden fields stay in the form, so
    their values are still saved and come back with the choice. The values of
    a DNS provider's variables are the exception: they are taken only with
    DNS-01. */
@@ -414,7 +416,16 @@ form:not(:has(input[name="method"][value=""]:checked)) .provider,
 .replace:not(:has(input[name="source"][value="acme"]:checked)) > .acme,
 .replace:not(:has(input[name="source"][value="import"]:checked)) > .import,
 .replace:not(:has(input[name="source"][value="request"]:checked)) > .request,
-.replace:not(:has(input[name="source"][value="self"]:checked)) > .self {
+.replace:not(:has(input[name="source"][value="self"]:checked)) > .self,
+form:not(:has(input[name="schedule"][value="daily"]:checked)) .daily,
+form:not(:has(input[name="destination"][value="ssh"]:checked)) .ssh,
+form:not(:has(input[name="destination"][value="smb"]:checked)) .smb,
+form:has(input[name="destination"][value="local"]:checked) .remote,
+form:not(:has(option[value="graph"]:checked)) .graph,
+form:not(:has(option[value="smtp"]:checked)) .smtp,
+form:not(:has(option[value="other"]:checked)) .other,
+.switched:has(> label:first-of-type > input:not(:checked)) > :not(h2, label:first-of-type, .problem, .notice, button),
+.switched:has(> label:first-of-type > select > option[value=""]:checked) > :not(h2, label:first-of-type, .problem, .notice, button) {
   display: none;
 }
 
@@ -1967,13 +1978,3 @@ dialog {
   }
 }
 
-/* A switched-off source keeps its fields, still saved and readable, so a tag
-   by the heading says they are not in use. */
-.idle {
-  display: none;
-
-  .switched:has(> label.choice:first-of-type > input:not(:checked)) > h2 > &,
-  .stack:not(:has(option[value="other"]:checked)) > fieldset.other > legend > & {
-    display: inline-block;
-  }
-}

@@ -147,7 +147,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 - **Muted text, field borders, state colors, hover colors and the backgrounds that ink is read on are mixed to a target contrast, not a fixed proportion.** A fixed proportion gives 4.5 on one palette and 4.1 on another, and a fixed darkening left an orange accent at 3.1 with its text. An ink at the minimum leaves the page, the fields and the notices the surface's own color.
 - **A palette is dark when its ink is lighter than its surface.** A middle gray reads with black ink as well as with white; judged by the surface alone, a valid palette of black ink on such a gray got a darker page behind its cards, where its text had a contrast of 2.9 against the 4.5 required.
 - **Every field has a border in the edge color.** A field told from its card only by a slightly different fill fails the 3 to 1 a control's boundary needs.
-- **No text is dimmed.** A lowered opacity takes any color below its tested contrast; a section switched off carries the tag Off and keeps full contrast, because an Administrator reads it to decide.
+- **No text is dimmed.** A lowered opacity takes any color below its tested contrast.
 - **The accent is mixed with ink where it is text.** Requiring 4.5 of the accent itself would reject palettes whose accent is a good fill, and would still leave a link in a tinted notice under 4.5.
 - **The theme is data, never a CSS rule.** A color is seven characters that parse as hex and every other choice a word from a fixed set, so the Appearance page cannot inject CSS into every page.
 - **The stylesheet draws a drop-down list,** because WebKit otherwise draws its own box next to fields the theme has drawn.

@@ -50,7 +50,7 @@ or undone: no run starts before that. */ -}}
 
 <section class="card">
 <h2>Update Schedule</h2>
-<form method="post" action="/admin/updates" class="stack wide" data-guard>
+<form method="post" action="/admin/updates" class="stack wide switched" data-guard>
   <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Enable automatic updates <small>Recommended. When disabled, no updates are installed, including security updates, until Update now is selected.</small></label>
   <div class="fields">
   <label>Start time ({{.Zone}})
