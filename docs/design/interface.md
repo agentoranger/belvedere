@@ -44,7 +44,7 @@ The Dashboard, Account, Visits and Expected pages are for Staff; every other pag
 | Sites | Add, edit (name, time zone, front desk email address) and remove sites. Adding rejects an existing code |
 | Settings | Organization name, public address, how long guests' details and the logs are kept |
 | Appearance | Mode, theme, welcome message, background and logos, each saved separately |
-| Web Server | TLS versions, key exchange groups, cipher suites, HTTP/3, compression, the names it answers to |
+| Web Server | TLS versions, key exchange groups, cipher suites, HTTP/3, compression, port 80, the `Strict-Transport-Security` header, the names it answers to and whether the TLS server name must match; Verify now, Refresh capabilities and the configuration in force (`POST /admin/web/check` makes the two requests and changes no setting) |
 | TLS Certificate | The active certificate beside how it is renewed (Let's Encrypt or by hand) and any pending CSR; then one way at a time to replace it: Let's Encrypt, import as PEM, DER or PKCS #12, a private key and CSR generated here, or self-signed |
 | Updates | The running release, the last update run and its output, the schedule, the components, Update now, Check for updates |
 | Database | Properties, tuning, maintenance (check, checkpoint, optimize, compact), restart |
@@ -69,7 +69,7 @@ Six more settings concern this container, not the record, so they are not stored
 
 | Setting | Page | Meaning |
 | --- | --- | --- |
-| Web server | Web Server | Values from fixed lists, those the installed Caddy lacks disabled, and those the selected post-quantum mode refuses disabled while it is selected. Defaults: TLS 1.3 only; post-quantum key exchange preferred (X25519 + ML-KEM-768, X25519, NIST P-256, NIST P-384); FIPS 140-3 mode off; HTTP/3 off; port 80 redirects to HTTPS; Caddy's own timeouts; Zstandard and gzip; every name answered. FIPS mode needs a Caddy built with a Go Cryptographic Module that has a FIPS 140-3 certificate; platform coverage stays the operator's attestation. |
+| Web server | Web Server | Values from fixed lists, those the installed Caddy lacks disabled, and those the selected post-quantum mode refuses disabled while it is selected. Defaults: TLS 1.3 only; post-quantum key exchange preferred (X25519 + ML-KEM-768, X25519, NIST P-256, NIST P-384); FIPS 140-3 mode off; HTTP/3 off; port 80 redirects to HTTPS (the other settings: ACME challenges only, disabled); HSTS enabled for one year without subdomains, and on an installation set up before the setting, two years with subdomains; Caddy's own timeouts; Zstandard and gzip; every name answered, and no matching TLS server name required. FIPS mode needs a Caddy built with a Go Cryptographic Module that has a FIPS 140-3 certificate; platform coverage stays the operator's attestation. |
 | Certificate | TLS Certificate | The served certificate, key and chain; or Let's Encrypt: hostname, contact, key type, validation method, accepted subscriber agreement, renewal on or paused; for DNS-01 the DNS provider and a value for each of its variables, which no page shows again. |
 | Update schedule | Updates | Automatic or not, days, after which hour, maximum random delay (none, 15 or 30 minutes, 1 or 2 hours). Default: every day after 02:00, up to 30 minutes. |
 | Log retention period | Settings | Days the service log and the update run's log are kept: 90 on a new installation, two years on one first set up with a release that had no such setting. |
@@ -106,6 +106,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Logo | 1 MB; a PNG, an SVG or a GIF |
 | Background | A PNG or JPEG of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
 | Names the web server answers to | 16, each a host name or an IPv4 address |
+| HSTS maximum age | 1 hour, 1 day, 7 days, 30 days, 6 months (180 days), 1 year (365 days) or 2 years |
 | A value of a DNS provider's variable | One line of 1 to 4,096 bytes, no control character, no space at either end; 16 KB for one provider's values together |
 | Visit id | A well-formed version 4 UUID |
 | Name, company, host | 1 to 100 characters (company may be empty) |

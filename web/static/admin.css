@@ -310,51 +310,62 @@ main,
    no card waits below a taller card's row. Two columns need room for a
    cipher suite's name, and three for three of them. */
 .board.web {
-  grid-template-areas: "active" "verified" "hosts" "http" "tls" "groups" "suites";
+  grid-template-areas: "active" "verified" "hosts" "http" "tls" "groups" "suites" "hsts";
 
-  & > .card:not(.active, .verified, .hosts) {
+  /* The settings' form is no box of its own: its cards are laid out with the
+     two status cards, which stay outside it. */
+  & > form {
+    display: contents;
+  }
+
+  & .card:not(.active, .verified, .hosts) {
     align-self: start;
   }
 
-  & > .active {
+  & .active {
     grid-area: active;
   }
 
-  & > .verified {
+  & .verified {
     grid-area: verified;
   }
 
-  & > .hosts {
+  & .hosts {
     grid-area: hosts;
   }
 
-  & > .http {
+  & .http {
     grid-area: http;
   }
 
-  & > .tls {
+  & .tls {
     grid-area: tls;
   }
 
-  & > .groups {
+  & .groups {
     grid-area: groups;
   }
 
-  & > .suites {
+  & .suites {
     grid-area: suites;
+  }
+
+  & .hsts {
+    grid-area: hsts;
   }
 }
 
 @container (width >= 58rem) {
   .board.web {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr auto auto;
+    grid-template-rows: auto auto 1fr auto auto auto;
     grid-template-areas:
       "active verified"
       "hosts  tls"
       "http   tls"
       "http   groups"
-      "http   suites";
+      "http   suites"
+      "http   hsts";
   }
 
   /* Side by side, the two status cards' values start at one line. */
@@ -366,11 +377,12 @@ main,
 @container (width >= 86rem) {
   .board.web {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     grid-template-areas:
       "active verified hosts"
       "http   tls      groups"
-      "http   tls      suites";
+      "http   tls      suites"
+      "http   tls      hsts";
   }
 }
 
@@ -1560,6 +1572,15 @@ dd.lines {
     font: var(--text-small)/1.55 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+}
+
+/* A file is read from its start, and keeps its lines. */
+.output.file {
+  flex-direction: column;
+
+  & pre {
+    white-space: pre;
   }
 }
 

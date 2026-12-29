@@ -7,7 +7,7 @@
 //   data-confirm     a button's confirmation question, asked before its form is submitted
 //   data-copy="id"   a button that copies the text of the element with that id
 //   data-guard       a form with unsaved changes is not left without confirmation;
-//                    it can name the action of another form that may go ahead
+//                    it can name how the actions of forms that may go ahead begin
 //   data-now         a form, or one field, whose form is submitted as soon as a field of it
 //                    changes, by the form's preview button if it has one
 //   data-off="sel"   a choice disabled while a field of its form matching sel is checked
@@ -28,15 +28,15 @@ const ours = (page) => page.querySelector(`script[src="${new URL(import.meta.url
 
 // The forms with unsaved input. A data-guard form is not left without
 // confirmation, by a link, closing the window, or submitting another form (the
-// script leaves that submission to the browser, which asks). The form whose
-// action it names goes ahead: the answer to it, unless it is the sign-in page or
-// an error, leaves the input as it is. Nor is a page with two POSTs unanswered:
+// script leaves that submission to the browser, which asks). A form whose action
+// begins as it names goes ahead: the answer to it, unless it is the sign-in page
+// or an error, leaves the input as it is. Nor is a page with two POSTs unanswered:
 // the second waits for its turn and is not sent yet.
 const touched = new WeakSet();
 let unanswered = 0;
 const guards = (form) => touched.has(form) && 'guard' in form.dataset;
-const unsent = (but) => [...document.forms].some((form) =>
-  form !== but && guards(form) && form.dataset.guard !== but?.getAttribute('action'));
+const unsent = (but) => [...document.forms].some((form) => form !== but && guards(form)
+  && !but?.getAttribute('action')?.startsWith(form.dataset.guard || ' '));
 addEventListener('beforeunload', (event) => (unsent() || unanswered > 1) && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
 // A data-now form's answer is a new page, whose refusals follow() applies. A

@@ -560,3 +560,36 @@ func (b *browser) applied(path string) {
 		return "timed out after 30 seconds waiting for the root job to apply the change requested on " + path
 	})
 }
+
+// asked makes one request to the kiosk as a client that is no browser: over
+// TLS with the given server name, or over port 80 with none, under the given
+// Host header and with any other headers, named and valued in turn. It
+// follows no redirect and does not verify the certificate, because the tests
+// are about what the web server answers. A client names no server for an
+// address. It returns nil when the kiosk gave no answer.
+func asked(kiosk, name, host, path string, header ...string) *http.Response {
+	scheme, port := "https", "443"
+	if name == "" {
+		scheme, port = "http", "80"
+	}
+	client := &http.Client{Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: name},
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(kiosk, port))
+			},
+		}}
+	defer client.CloseIdleConnections()
+	request, err := http.NewRequest(http.MethodGet, scheme+"://"+host+path, nil)
+	must(err)
+	for i := 0; i+1 < len(header); i += 2 {
+		request.Header.Set(header[i], header[i+1])
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil
+	}
+	response.Body.Close()
+	return response
+}

@@ -72,10 +72,11 @@ func (a answer) reload() int {
 	return 0
 }
 
-// choice is one value of a fixed list; Off marks it unavailable.
+// choice is one value of a fixed list. Off marks it unavailable: the web
+// server refuses it, or with Open has not said yet whether it accepts it.
 type choice struct {
 	system.Option
-	On, Off bool
+	On, Off, Open bool
 }
 
 func choices(options []system.Option, on []string) []choice {
@@ -94,8 +95,10 @@ type webPage struct {
 	Groups   []choice
 	Suites   []choice
 	Compress []choice
-	// Headers and Idles are the timeout choices.
-	Headers, Idles []numberChoice
+	// Headers and Idles are the timeout choices, and Ages those of the HSTS
+	// header's maximum age. HSTS and Subdomains are the header's two ticks.
+	Headers, Idles, Ages []numberChoice
+	HSTS, Subdomains     bool
 	// Names holds the host names, one per line; Here is this request's.
 	Names  string
 	Here   string
@@ -106,9 +109,17 @@ type webPage struct {
 	Caps        system.Capabilities
 	Unavailable string
 	Validated   string
+	// Asked is when the web server last answered every question about what
+	// it accepts, or empty.
+	Asked string
 	// InForce is the policy the root job reports in force, and Preview the
-	// policy of the choices a Preview sent.
+	// policy of the choices a Preview sent. Refuses lists what the policy in
+	// force accepts and the previewed one refuses.
 	InForce, Preview *system.Effective
+	Refuses          []string
+	// Config is the configuration the web server started with, as the root
+	// job last copied it.
+	Config string
 	// Problem is why the choices in force no longer resolve, if they do not.
 	Problem  string
 	Verified *verified
@@ -163,14 +174,28 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		Idles:   timeouts(system.IdleTimeouts, w.IdleTimeout, "Caddy default (5 minutes)"),
 		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(r, state),
 		Caps: reported.Capabilities, Unavailable: reported.Capabilities.FIPSReady(), Validated: reported.Capabilities.Certificate(),
+		HSTS: w.HSTS != system.HSTSOff, Subdomains: w.HSTSSubdomains, Config: h.system.Configuration(),
+	}
+	// The header of a release before it was a choice is shown as the choices
+	// that amount to it.
+	age := cmp.Or(w.HSTSAge, system.Defaults().Web.HSTSAge)
+	if w.HSTS == "" {
+		age, page.Subdomains = 63072000, true
+	}
+	for _, a := range system.HSTSAges {
+		page.Ages = append(page.Ages, numberChoice{Value: a.Seconds, Label: a.Label, On: a.Seconds == age})
+	}
+	if at := reported.Capabilities.At; !at.IsZero() {
+		page.Asked = h.when(r, at)
 	}
 	// A group or suite the web server rejects is shown, so the page says
-	// what is missing, but cannot be selected.
-	for i := range page.Groups {
-		page.Groups[i].Off = !slices.Contains(caps.Groups, page.Groups[i].Value)
-	}
-	for i := range page.Suites {
-		page.Suites[i].Off = !slices.Contains(caps.Suites, page.Suites[i].Value)
+	// what is missing, but cannot be selected; nor can one it has not
+	// answered about.
+	for _, list := range [][]choice{page.Groups, page.Suites} {
+		for i := range list {
+			list[i].Open = slices.Contains(caps.Unsure, list[i].Value)
+			list[i].Off = list[i].Open || !slices.Contains(caps.Groups, list[i].Value) && !slices.Contains(caps.Suites, list[i].Value)
+		}
 	}
 	leaf, _ := h.system.Served()
 	if leaf != nil {
@@ -207,11 +232,21 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		Groups: r.PostForm["group"], Suites: r.PostForm["suite"], Compress: r.PostForm["compress"],
 		Names: names(r), PQC: r.PostFormValue("pqc"), FIPS: r.PostFormValue("fips"), HTTP: r.PostFormValue("http"),
 		HeaderTimeout: timeout(r, "header_timeout"), IdleTimeout: timeout(r, "idle_timeout"),
+		StrictSNI: ticked(r, "strict_sni"), HSTS: system.HSTSOff, HSTSAge: number(r, "hsts_age"), HSTSSubdomains: ticked(r, "hsts_subdomains"),
+	}
+	if ticked(r, "hsts") {
+		wanted.HSTS = system.HSTSOn
+	}
+	state := h.system.Look()
+	// A page of a release before the header was a choice sends no field of
+	// it, and no tick would read as the header turned off: it stays as saved.
+	if _, sent := r.PostForm["hsts_age"]; !sent {
+		saved := state.Request.Web
+		wanted.HSTS, wanted.HSTSAge, wanted.HSTSSubdomains = saved.HSTS, saved.HSTSAge, saved.HSTSSubdomains
 	}
 	if r.PostFormValue("defaults") != "" {
 		wanted = system.Defaults().Web
 	}
-	state := h.system.Look()
 	submitted := func() content { return h.webData(r, h.system.Look(), wanted) }
 	clean, err := wanted.Clean()
 	leaf, _ := h.system.Served()
@@ -225,6 +260,9 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if r.PostFormValue("preview") != "" {
 		page := h.webData(r, state, clean)
 		page.Preview = &next
+		if page.InForce != nil {
+			page.Refuses = page.InForce.Lost(next)
+		}
 		h.reply(w, r, user, http.StatusOK, page, "Successfully generated a preview without saving the settings. The preview is at the end of this page.")
 		return
 	}
@@ -233,6 +271,13 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
 		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not a listed hostname. Add "+
 			hostOf(r)+" to the list, or open this page under a listed hostname.")
+		return
+	}
+	// A browser names no server for an address, so one that opened this page
+	// by address could not open it again, nor confirm the change.
+	if clean.StrictSNI && system.Address(hostOf(r)) {
+		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened by the IP address "+hostOf(r)+
+			", and a browser sends no TLS server name for an address. Open this page under a hostname, then save again.")
 		return
 	}
 	if h.unsaved(w, r, user, h.system.SaveWeb(clean), submitted) {
@@ -248,7 +293,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if state.Status.Web.Pending != nil {
 		said += "\nAn earlier change is not confirmed yet." + confirm + "settings from before both changes are restored."
 	} else if page.InForce != nil && page.InForce.Narrows(next) {
-		said += "\nThese settings reject connections that the current settings accept." + confirm + "previous settings are restored."
+		said += "\nThese settings refuse " + strings.Join(page.InForce.Lost(next), ", ") + ", which the current settings accept." +
+			confirm + "previous settings are restored."
 	}
 	if leaf != nil && clean.Restrict {
 		var bare []string
@@ -289,6 +335,30 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 	}
 	changed(r, "web server confirmed")
 	h.reply(w, r, user, http.StatusOK, page(), "Successfully confirmed the change. The settings remain active.")
+}
+
+// checkWeb asks the root job to verify again what the web server serves, or
+// to ask the web server's program again what it accepts. Neither changes a
+// setting, so the page keeps what was typed into it.
+func (h *Handler) checkWeb(w http.ResponseWriter, r *http.Request, user store.User) {
+	page := func() content {
+		state := h.system.Look()
+		return h.webData(r, state, state.Request.Web)
+	}
+	ask, what, said := h.system.VerifyNow, "web server verification", "Successfully requested a verification."
+	switch r.PostFormValue("do") {
+	case "verify":
+	case "refresh":
+		ask, what, said = h.system.RefreshNow, "web server capabilities", "Successfully requested the web server's capabilities."
+	default:
+		h.reject(w, r, user, page(), "Failed to start the check: select Verify now or Refresh capabilities.")
+		return
+	}
+	if h.unsaved(w, r, user, ask(), page) {
+		return
+	}
+	changed(r, what)
+	h.reply(w, r, user, http.StatusOK, page(), said+" The result appears under Verification within one minute, or after a running update.")
 }
 
 // The TLS Certificate page.

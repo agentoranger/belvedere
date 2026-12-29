@@ -42,7 +42,7 @@ func Stack(logger *slog.Logger, bodies map[string]int64, routes http.Handler) ht
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		h.Set("Strict-Transport-Security", transport(r.Header.Get(HSTSHeader)))
 		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
@@ -50,6 +50,31 @@ func headers(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// HSTSHeader is the request header in which the web server hands the service
+// the value of Strict-Transport-Security to send. The web server's
+// configuration states the value, so the header in force changes, is proven
+// and is restored with that file, and no request reads a file for it.
+const HSTSHeader = "X-Visitor-HSTS"
+
+// EarlierHSTS is the Strict-Transport-Security header of every release
+// before the header was a choice. An installation of such a release keeps it
+// until an Administrator saves another one.
+const EarlierHSTS = "max-age=63072000; includeSubDomains"
+
+// transport returns the Strict-Transport-Security header for what the web
+// server handed over: that value, if it is a max-age of up to eight digits,
+// with or without includeSubDomains. Anything else is a request that came
+// through a configuration without the value, as during an upgrade from an
+// earlier release, and gets that release's header.
+func transport(handed string) string {
+	age, _ := strings.CutSuffix(handed, "; includeSubDomains")
+	digits, named := strings.CutPrefix(age, "max-age=")
+	if !named || digits == "" || len(digits) > 8 || strings.Trim(digits, "0123456789") != "" {
+		return EarlierHSTS
+	}
+	return handed
 }
 
 func limitBodies(bodies map[string]int64, next http.Handler) http.Handler {

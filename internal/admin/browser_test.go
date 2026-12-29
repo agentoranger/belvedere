@@ -876,7 +876,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		}
 		return b.Do(`(() => {
 			const at = {};
-			for (const card of document.querySelectorAll('.board > .card')) at[card.classList[card.classList.length - 1]] = card.getBoundingClientRect();
+			for (const card of document.querySelectorAll('.board .card')) at[card.classList[card.classList.length - 1]] = card.getBoundingClientRect();
 			const gap = parseFloat(getComputedStyle(document.querySelector('.board')).rowGap);
 			const near = (a, b) => Math.abs(a - b) <= 1;
 			const under = (card, above) => near(at[card].top, at[above].bottom + gap) && near(at[card].left, at[above].left);
@@ -888,14 +888,14 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		})()`)
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
-		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('suites', 'groups')"}
+		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('suites', 'groups')", "under('hsts', 'suites')"}
 		switch {
 		case width >= 1920:
 			wants = []string{"fits()", "columns(3)", "beside('active', 'verified', 'hosts')", "level('active', 'verified', 'hosts')",
-				"under('http', 'active')", "under('tls', 'verified')", "under('groups', 'hosts')", "under('suites', 'groups')"}
+				"under('http', 'active')", "under('tls', 'verified')", "under('groups', 'hosts')", "under('suites', 'groups')", "under('hsts', 'suites')"}
 		case width >= 1280:
 			wants = []string{"fits()", "columns(2)", "beside('active', 'verified')", "level('active', 'verified')",
-				"under('hosts', 'active')", "under('http', 'hosts')", "under('tls', 'verified')", "under('groups', 'tls')", "under('suites', 'groups')"}
+				"under('hosts', 'active')", "under('http', 'hosts')", "under('tls', 'verified')", "under('groups', 'tls')", "under('suites', 'groups')", "under('hsts', 'suites')"}
 		}
 		b.Resize(width, 900)
 		b.Open(server.URL + "/admin/web")

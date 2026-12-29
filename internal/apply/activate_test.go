@@ -267,7 +267,9 @@ func TestChangeThatDoesNotServeItsPolicyIsUndone(t *testing.T) {
 		problem != "Failed to apply the web server change: the web server did not serve what was expected. Port 80 accepts connections, but it is off. The previous settings were restored." {
 		t.Errorf("a change whose proof failed ran %q and reported %q; want two restarts, no generated file left and the reason", ran, problem)
 	}
-	if !slices.ContainsFunc(b.proved, func(e expect) bool { return e.HTTPOff && e.Host == "localhost" && e.Address == "127.0.0.1:443" }) {
+	if !slices.ContainsFunc(b.proved, func(e expect) bool {
+		return e.Effective.HTTP == system.HTTPOff && e.Host == "localhost" && e.Address == "127.0.0.1:443"
+	}) {
 		t.Errorf("the proofs expected %+v, want one with port 80 off on localhost", b.proved)
 	}
 }
@@ -650,6 +652,10 @@ func TestLostFilesChangeNothingInForce(t *testing.T) {
 						web = system.Defaults().Web
 						web.TLS12, web.Restrict, web.Names = true, true, []string{"visitor.example.com"}
 						b.save(web)
+						b.run(noon.Add(-time.Minute))
+						if err := b.desk.Confirm(1); err != nil {
+							t.Fatal(err)
+						}
 						b.run(noon)
 					}
 					saved, wants := filepath.Join(b.paths.Data, system.Folder, system.RequestFile), web

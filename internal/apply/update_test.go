@@ -128,6 +128,16 @@ func TestBuildIsJudgedBeforeItIsInstalled(t *testing.T) {
 	if got := b.ask("verify", b.paths.Stock); !strings.Contains(got, "does not support the key exchange group X25519 + ML-KEM-768") {
 		t.Errorf("a build without a group in force: %q, want the group named", got)
 	}
+	// A build that was cut off while it was asked is not judged by what a
+	// program before it answered.
+	b.reject, b.vague = nil, []string{"secp384r1mlkem1024"}
+	if got := b.ask("verify", b.paths.Stock); got != "The web server's program gave no definite answer about secp384r1mlkem1024." {
+		t.Errorf("a build that gave no definite answer about a group: %q, want it refused for that", got)
+	}
+	b.vague, b.broken = nil, true
+	if got := b.ask("verify", b.paths.Stock); got != "The web server's program does not answer." {
+		t.Errorf("a build whose validation does not run: %q, want that it does not answer", got)
+	}
 }
 
 // After it started a build, the update run asks whether the web server serves

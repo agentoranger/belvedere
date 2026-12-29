@@ -3,6 +3,8 @@ package system
 import (
 	"strconv"
 	"strings"
+
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The paths of the web server's files, named in the configuration. The root
@@ -55,6 +57,9 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 		protocols h1 h2`)
 	if w.HTTP3 {
 		b.WriteString(" h3")
+	}
+	if w.StrictSNI {
+		b.WriteString("\n\t\t# A choice: a request whose Host header is not the server name of its\n\t\t# TLS connection is refused.\n\t\tstrict_sni_host on")
 	}
 	if w.HeaderTimeout != 0 || w.IdleTimeout != 0 {
 		// Neither limits a body or a response, which uploads, the export
@@ -109,6 +114,10 @@ https:// {
 		# waits for it here and is answered by the new start: a tablet and a
 		# page that follows an update run ride the restart out.
 		lb_try_duration 15s
+		# A choice: the Strict-Transport-Security header, which the service
+		# sends as it is named here. No value that a client sent under this
+		# name reaches the service.
+		header_up ` + web.HSTSHeader + ` "` + w.StrictTransport() + `"
 	}
 }
 `)
@@ -116,23 +125,32 @@ https:// {
 		// Without a site for http:// and with automatic HTTPS off, Caddy
 		// does not listen on port 80 at all.
 		b.WriteString("\n# A choice: nothing listens on port 80.\n")
-	} else {
-		// The path is passed on whatever the method, so that a change of
-		// method never restarts the web server.
-		b.WriteString(`
+		return b.String()
+	}
+	// The path is passed on whatever the validation method and the hostname,
+	// so that a change of either never restarts the web server. The client
+	// answers only for the hostname and the token of its own order.
+	b.WriteString(`
 http:// {
 	# HTTP-01 validation of certificates from Let's Encrypt, which the ACME
 	# client answers itself while it orders one; at any other time nothing
-	# listens there and the path answers 502. Every other request is
-	# redirected to HTTPS.
+	# listens there and the path answers 502.
 	handle /.well-known/acme-challenge/* {
 		reverse_proxy ` + Challenges + `
 	}
-	handle {
-		redir https://{host}{uri} permanent
-	}
-}
 `)
+	switch {
+	case w.HTTP == HTTPChallenges:
+		b.WriteString("\t# A choice: no other request is answered or redirected.\n\thandle {\n\t\trespond 404\n\t}\n")
+	case w.Restrict:
+		// A redirect names the host that the request named, so only a listed
+		// name is redirected. Two blocks, because Caddy runs redir before
+		// abort within one.
+		b.WriteString("\t# Every other request for a listed name is redirected to HTTPS, and one\n\t# for any other name is not answered.\n\t@listed host " +
+			strings.Join(w.Names, " ") + "\n\thandle @listed {\n\t\tredir https://{host}{uri} permanent\n\t}\n\thandle {\n\t\tabort\n\t}\n")
+	default:
+		b.WriteString("\t# Every other request is redirected to HTTPS.\n\thandle {\n\t\tredir https://{host}{uri} permanent\n\t}\n")
 	}
+	b.WriteString("}\n")
 	return b.String()
 }

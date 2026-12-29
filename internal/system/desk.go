@@ -73,7 +73,14 @@ func (d *Desk) Request() Request {
 func (d *Desk) stored() (Request, error) {
 	text, err := d.read(RequestFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Defaults(), nil
+		// On an installation that an earlier release set up, the root job
+		// reports choices that name no Strict-Transport-Security header: they
+		// are in force, and no save of another setting changes the header.
+		request := Defaults()
+		if active := d.Status().Web.Active; active != nil && active.HSTS == "" {
+			request.Web = request.Web.Earlier()
+		}
+		return request, nil
 	}
 	if err != nil {
 		return Defaults(), err
@@ -146,8 +153,53 @@ func (d *Desk) SaveWeb(web Web) error {
 			r.Retry = r.Serial + 1
 		}
 		r.Web = web
+		return r.portClosed()
+	})
+}
+
+// errAsked ends a change that would only ask again for what the root job has
+// not answered yet.
+var errAsked = errors.New("asked already")
+
+// once sets one of the request's serials that ask the root job to do
+// something once, unless the root job has not answered the last time it was
+// set: a button pressed again asks for no second run.
+func (d *Desk) once(serial func(*Request) *int64) error {
+	answered := d.Status().Serial
+	err := d.change(func(r *Request) error {
+		if at := serial(r); *at > answered {
+			return errAsked
+		} else {
+			*at = r.Serial + 1
+		}
 		return nil
 	})
+	if errors.Is(err, errAsked) {
+		return nil
+	}
+	return err
+}
+
+// VerifyNow asks the root job to prove now what the web server serves. It
+// changes nothing of the web server.
+func (d *Desk) VerifyNow() error {
+	return d.once(func(r *Request) *int64 { return &r.VerifyNow })
+}
+
+// RefreshNow asks the root job to ask the web server's program again what it
+// can do, also when the program's file is the one it asked before.
+func (d *Desk) RefreshNow() error {
+	return d.once(func(r *Request) *int64 { return &r.RefreshNow })
+}
+
+// Configuration returns the configuration that the web server runs, as the
+// root job copied it, or "" until it has.
+func (d *Desk) Configuration() string {
+	text, err := d.answer(ConfigFile)
+	if err != nil {
+		return ""
+	}
+	return string(text)
 }
 
 // Confirm records that a browser reached the web server after the change
@@ -175,7 +227,7 @@ func (d *Desk) SaveACME(a ACME) error {
 			a.Test, a.Renew = r.ACME.Test, r.ACME.Renew
 		}
 		r.ACME = a
-		return nil
+		return r.portClosed()
 	})
 	if saved, _ := a.Clean(); err != nil || saved.Name != "" {
 		return err
@@ -297,7 +349,7 @@ func (d *Desk) dropCredentials() error {
 // TestACME asks the root job to test the configuration for Let's Encrypt
 // with an order from the CA's staging environment, which installs nothing.
 func (d *Desk) TestACME() error {
-	return d.change(func(r *Request) error { r.ACME.Test = r.Serial + 1; return nil })
+	return d.change(func(r *Request) error { r.ACME.Test = r.Serial + 1; return r.portClosed() })
 }
 
 // RenewACME asks the root job to renew the certificate from Let's Encrypt

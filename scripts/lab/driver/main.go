@@ -856,6 +856,7 @@ func webServer(admin *browser, kiosk string) {
 		"handshake with a new installation: TLS version %x, key exchange group %v, want TLS 1.3 (304) with X25519MLKEM768", agreed.Version, agreed.CurveID)
 	want(answers(kiosk, kiosk), "a new installation does not respond to a request that uses its address as the host name")
 	want(!overHTTP3(kiosk, chaCha20), "a new installation responds over HTTP/3, want it off by default")
+	httpPolicy(admin, kiosk)
 
 	// The web server built here has a validated cryptographic module, whose
 	// certificate the page names, so FIPS mode is offered, but not with a
@@ -907,6 +908,10 @@ func webServer(admin *browser, kiosk string) {
 	p = admin.get("/admin/web")
 	want(strings.Contains(p.body, `<dt>Result</dt><dd><span class="pass">`) && strings.Contains(p.body, `<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code>`),
 		"the Web server page does not show the settings in force as verified, with the hybrid group negotiated:\n%s", p.body)
+	// The root job's own connection over QUIC, on the kiosk, beside the one
+	// that this client made from outside it.
+	want(strings.Contains(p.body, `<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>`),
+		"the Web server page does not show that the root job connected over QUIC:\n%s", p.body)
 	say("the web server applied TLS 1.2, HTTP/3, port 80 off and the single host name once this browser confirmed them, " +
 		"serves a classical client under Prefer post-quantum, and does not serve a request for any other name")
 
@@ -950,6 +955,101 @@ func webServer(admin *browser, kiosk string) {
 	taken, said := offer(kiosk, chaCha20)
 	want(!taken && strings.Contains(said, "alert number 40"), "a client with only ChaCha20-Poly1305 under Require post-quantum in FIPS mode: served %t:\n%s", taken, said)
 	say("Require post-quantum and FIPS mode are in force unconfirmed: a classical client, TLS 1.2 and ChaCha20-Poly1305 are refused, a hybrid client is served")
+}
+
+// httpPolicy plays the settings of port 80, of the Strict-Transport-Security
+// header and of the TLS server name on a kiosk with the default settings,
+// with a client that looks at what the web server then answers, and leaves
+// the kiosk with the defaults.
+func httpPolicy(admin *browser, kiosk string) {
+	const stranger, challenge, health = "elsewhere.lab.test", "/.well-known/acme-challenge/lab", "/healthz?from=lab"
+	// What a client sends under the name of the web server's own hand-over
+	// never reaches the service.
+	header := func() string {
+		r := asked(kiosk, kioskHost, kioskHost, "/healthz", "X-Visitor-HSTS", "max-age=1")
+		want(r != nil && r.StatusCode == http.StatusOK, "the health route does not answer a request for the kiosk's host name")
+		return strings.Join(r.Header.Values("Strict-Transport-Security"), " | ")
+	}
+	status := func(r *http.Response) int {
+		if r == nil {
+			return 0
+		}
+		return r.StatusCode
+	}
+	redirects := func(when string) {
+		r := asked(kiosk, "", kioskHost, health)
+		want(r != nil && (r.StatusCode == http.StatusMovedPermanently || r.StatusCode == http.StatusPermanentRedirect) &&
+			r.Header.Get("Location") == "https://"+kioskHost+health, "port 80 %s: status %d, want a permanent redirect to HTTPS with the path and the query", when, status(r))
+	}
+	shows := func(when string, texts ...string) {
+		p := admin.get("/admin/web")
+		for _, text := range texts {
+			want(strings.Contains(p.body, text), "the Web server page, %s, lacks %q:\n%s", when, text, p.body)
+		}
+	}
+
+	// As provisioned: one year, a redirect, and any Host header answered.
+	want(header() == "max-age=31536000", "a new installation sends the Strict-Transport-Security header %q, want max-age=31536000 once", header())
+	redirects("on a new installation")
+	want(status(asked(kiosk, kioskHost, stranger, "/healthz")) == http.StatusOK, "a new installation does not answer a request whose Host header is not its TLS server name")
+
+	// One day with subdomains, the listed host name alone, and a server name
+	// that must match: the last two may shut a browser out, so this one
+	// confirms them.
+	form := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519", "secp256r1", "secp384r1"}, "compress": {"zstd", "gzip"},
+		"names": {kioskHost}, "restrict": {"on"}, "strict_sni": {"on"}, "http": {""}, "hsts": {"on"}, "hsts_age": {"86400"}, "hsts_subdomains": {"on"}}
+	admin.post("/admin/web", form).shows("saving a header of one day, the host name alone and a matching server name", http.StatusOK)
+	admin.applied("/admin/web")
+	admin.confirm()
+	want(header() == "max-age=86400; includeSubDomains", "the header after one day with subdomains was saved is %q", header())
+	want(status(asked(kiosk, kioskHost, stranger, "/healthz")) == http.StatusMisdirectedRequest,
+		"a request whose Host header is not its TLS server name is not refused with 421 while a matching server name is required")
+	want(status(asked(kiosk, kiosk, kioskHost, "/healthz")) == http.StatusMisdirectedRequest,
+		"a request without a TLS server name is not refused with 421 while a matching server name is required")
+	redirects("with the host names restricted")
+	want(asked(kiosk, "", stranger, health) == nil, "port 80 answers a request for a host name that is not listed")
+	want(status(asked(kiosk, "", stranger, challenge)) == http.StatusBadGateway && status(asked(kiosk, "", kioskHost, challenge)) == http.StatusBadGateway,
+		"port 80 does not pass the path of HTTP-01 validation on while no ACME client listens")
+	shows("with a matching server name required", `<dt>Result</dt><dd><span class="pass">`, " HTTP requests</dd>", "<dt>TLS server name</dt><dd>Must match the Host header</dd>",
+		"<dt>HSTS header</dt><dd><code>max-age=86400; includeSubDomains</code></dd>", `id="configuration">`, "strict_sni_host on", "@listed host "+kioskHost)
+
+	// Challenges only: nothing that a browser on port 443 loses, so nobody
+	// confirms it.
+	form.Set("http", "acme")
+	admin.post("/admin/web", form).shows("saving port 80 for ACME challenges only", http.StatusOK)
+	admin.applied("/admin/web")
+	want(!strings.Contains(admin.get("/admin/web").body, `action="/admin/web/confirm"`), "the Web server page asks to confirm that port 80 answers challenges only")
+	r := asked(kiosk, "", kioskHost, health)
+	want(status(r) == http.StatusNotFound && r.Header.Get("Location") == "", "port 80 answers another request with %d while it answers challenges only, want 404 and no address", status(r))
+	want(status(asked(kiosk, "", kioskHost, challenge)) == http.StatusBadGateway, "port 80 does not pass the path of HTTP-01 validation on while it answers challenges only")
+	shows("with challenges only", "<dt>Port 80</dt><dd>ACME challenges only</dd>", `<dt>Result</dt><dd><span class="pass">`)
+
+	// The two requests of the Verification card.
+	verified := func() string {
+		return find(admin.get("/admin/web").body, `<dt>Last verified</dt><dd>([^<]*)</dd>`, "the time of the last verification")[1]
+	}
+	before := verified()
+	time.Sleep(time.Second)
+	admin.post("/admin/web/check", url.Values{"do": {"verify"}}).shows("asking for a verification", http.StatusOK)
+	admin.applied("/admin/web")
+	want(verified() != before, "the Web server page shows the verification of %s after another was asked for", before)
+	admin.post("/admin/web/check", url.Values{"do": {"refresh"}}).shows("asking for the web server's capabilities", http.StatusOK)
+	admin.applied("/admin/web")
+	shows("after the capabilities were asked for", "<dt>Capabilities</dt><dd>Confirmed &middot; ", `<dt>Result</dt><dd><span class="pass">`)
+
+	// Disabled is max-age=0, and Restore defaults is the header, the port and
+	// the names of a new installation again.
+	form.Del("hsts")
+	admin.post("/admin/web", form).shows("disabling HSTS", http.StatusOK)
+	admin.applied("/admin/web")
+	want(header() == "max-age=0", "the header after HSTS was disabled is %q, want max-age=0", header())
+	admin.post("/admin/web", url.Values{"defaults": {"1"}}).shows("restoring the defaults of the Web server page", http.StatusOK)
+	admin.applied("/admin/web")
+	want(header() == "max-age=31536000", "the header after the defaults were restored is %q", header())
+	redirects("after the defaults were restored")
+	want(status(asked(kiosk, kiosk, kiosk, "/healthz")) == http.StatusOK, "the kiosk does not answer at its address after the defaults were restored")
+	say("port 80 redirects listed names only, or answers challenges alone; the header is the one chosen, max-age=0 when disabled; " +
+		"a server name that does not match is refused with 421; and a verification and the capabilities are made again when asked for")
 }
 
 // Two cipher suites of TLS 1.3: one that FIPS mode does not allow, and one

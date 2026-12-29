@@ -5,7 +5,10 @@
 in force follow it until then. */ -}}
 {{$follows := or .Answer.Waiting .Answer.Pending}}
 
-<form method="post" action="/admin/web" class="cards" data-guard="/admin/web/confirm">
+{{/* The two cards that show what the root job reports are outside the settings'
+form, so they are renewed while it holds unsaved input, and the Verification
+card holds a form of its own. The form's cards are laid out with them. */ -}}
+<div class="cards">
   <div class="board web">
   <section class="card active" id="active"{{if $follows}} data-live="2"{{end}}>
   <h2>Active Configuration</h2>
@@ -16,8 +19,11 @@ in force follow it until then. */ -}}
   <h2>Verification</h2>
   <dl>
     {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}</dd>
-    <dt>Result</dt><dd>{{with .Problem}}<span class="fail">{{icon "deny"}}Failed</span>: {{.}}{{else}}<span class="pass">{{icon "complete"}}Passed</span> &middot; {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
+    <dt>Result</dt><dd>{{with .Problem}}<span class="fail">{{icon "deny"}}Failed</span>: {{.}}{{else}}<span class="pass">{{icon "complete"}}Passed</span> &middot; {{count $.Verified.Checks "handshake" "handshakes"}}{{with $.Verified.Requests}} &middot; {{count . "HTTP request" "HTTP requests"}}{{end}}{{end}}</dd>
+    {{if eq .QUIC "passed"}}<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>
+    {{else if eq .QUIC "untested"}}<dt>HTTP/3</dt><dd>Advertised &middot; Connectivity not tested</dd>{{end}}{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
     {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
+    <dt>Capabilities</dt><dd>{{if eq .Caps.State "confirmed"}}Confirmed{{with .Asked}} &middot; {{.}}{{end}}{{else if eq .Caps.State "stale"}}<span class="due">Stale</span> &middot; {{with .Asked}}{{.}}{{else}}never confirmed{{end}}{{else}}Unknown &middot; Caddy 2.11 assumed{{end}}</dd>
     {{with .Caps.Go}}<dt>Go version</dt><dd>{{.}}</dd>{{end}}
     <dt>FIPS 140-3 module</dt><dd>{{if .Unavailable}}Unavailable{{else}}{{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
     {{with .InForce}}{{if .FIPS}}<dt>Approved mode</dt><dd>{{with $.Verified}}{{if .Problem}}Not verified{{else}}Verified{{end}}{{else}}Not verified{{end}}</dd>{{end}}{{end}}
@@ -25,8 +31,19 @@ in force follow it until then. */ -}}
     {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}
     <dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Print}}</code> {{template "copy" "fingerprint"}}</dd>{{end}}
   </dl>
+  {{with .Caps.Problem}}<p class="notice">{{.}}</p>{{end}}
+  <form method="post" action="/admin/web/check" class="actions">
+    <button name="do" value="verify">{{icon "verified"}}<span>Verify now</span></button>
+    <button name="do" value="refresh">{{icon "sync"}}<span>Refresh capabilities</span></button>
+  </form>
+  <details>
+    <summary>View configuration</summary>
+    {{if .Config}}<div class="output file"><pre id="configuration">{{.Config}}</pre></div>
+    <p class="actions">{{template "copy" "configuration"}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}
+  </details>
   </section>
 
+  <form method="post" action="/admin/web" id="settings" data-guard="/admin/web/">
   <section class="card stack wide hosts">
   <h2>Hostnames</h2>
   <dl>
@@ -37,9 +54,14 @@ in force follow it until then. */ -}}
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com">{{.Names}}</textarea></label>
   <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for other hostnames are dropped.</small></label>
   <p class="notice lockout">Save from a hostname included in the list.</p>
+  <label class="choice"><input type="checkbox" name="strict_sni"{{if .Web.StrictSNI}} checked{{end}}> Require matching TLS server name (SNI) <small>A Host header that differs is refused (421).</small></label>
+  <p class="note">Recommended when every listed hostname is a DNS name.</p>
+  <p class="note">Clients that connect by IP address are refused.</p>
   <details>
     <summary>Recovery instructions</summary>
     <p class="note">As root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
+    <p class="note">Every setting of this page returns to its default.</p>
+    <p class="note">Any hostname is answered, and no server name is required.</p>
   </details>
   </section>
 
@@ -49,7 +71,8 @@ in force follow it until then. */ -}}
   <fieldset>
     <legend>Port 80</legend>
     <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS (default)</label>
-    <label class="choice"><input type="radio" name="http" value="off"{{if .Web.HTTP}} checked{{end}}> Disabled</label>
+    <label class="choice"><input type="radio" name="http" value="acme"{{if eq .Web.HTTP "acme"}} checked{{end}}> ACME challenges only <small>Every other request receives 404.</small></label>
+    <label class="choice"><input type="radio" name="http" value="off"{{if eq .Web.HTTP "off"}} checked{{end}}> Disabled <small>HTTP-01 validation requires port 80.</small></label>
   </fieldset>
   <fieldset>
     <legend>Timeouts</legend>
@@ -107,33 +130,50 @@ in force follow it until then. */ -}}
   <fieldset class="tls12">
     <legend>TLS 1.2</legend>
     <p class="note">At least one must match the certificate's key.</p>
-    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if .Off}} <small>{{template "unsupported"}}</small>{{else if not (fips .Value)}} <small>{{template "not-fips"}}</small>{{end}}</label>
+    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if .Off}} <small>{{template "unsupported" .}}</small>{{else if not (fips .Value)}} <small>{{template "not-fips"}}</small>{{end}}</label>
     {{end}}
   </fieldset>
   </section>
+
+  <section class="card stack wide hsts">
+  <h2>HTTP Strict Transport Security</h2>
+  <label class="choice"><input type="checkbox" name="hsts"{{if .HSTS}} checked{{end}}> Enable HSTS <small>Browsers use only HTTPS for this hostname.</small></label>
+  <label>Max age <select name="hsts_age" aria-describedby="hsts-hint">{{range .Ages}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <p class="note" id="hsts-hint">A browser keeps the policy for this time.</p>
+  <label class="choice"><input type="checkbox" name="hsts_subdomains"{{if .Subdomains}} checked{{end}}> Include subdomains <small>Applies to every subdomain of this hostname.</small></label>
+  <p class="note">Disabled sends <code>max-age=0</code>, which clears the policy.</p>
+  <p class="note">Restoring settings does not clear a policy in a browser.</p>
+  <p class="note">A parent domain's policy for subdomains still applies.</p>
+  <p class="note">Browsers ignore the header after a certificate warning.</p>
+  </section>
+  </form>
   </div>
 
-  {{with .Preview}}<section class="card" id="preview">
+  {{/* Always there, so that a preview adds no element beside the board, which
+  the script would then replace with what was typed into it. */ -}}
+  <div class="slot">{{with .Preview}}<section class="card" id="preview">
   <h2>Preview</h2>
-  <dl>{{template "effective" .}}</dl>
+  <dl>{{template "effective" .}}
+  {{with $.Refuses}}<dt>Refuses</dt><dd class="lines">{{range .}}<span>{{.}}</span>{{end}}</dd>{{end}}</dl>
+  {{if $.Refuses}}<p class="notice">Saving these settings requires confirmation within 3 minutes.</p>{{end}}
   <p class="note">Not saved. Save to apply these settings.</p>
-  </section>{{end}}
+  </section>{{end}}</div>
 
   <p class="save">
-    <button class="primary">{{icon "save"}}<span>Save</span></button>
-    <button name="preview" value="1">{{icon "search"}}<span>Preview</span></button>
-    <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
+    <button form="settings" class="primary">{{icon "save"}}<span>Save</span></button>
+    <button form="settings" name="preview" value="1">{{icon "search"}}<span>Preview</span></button>
+    <button form="settings" name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
   </p>
-</form>
+</div>
 {{end}}
 {{/* A choice the installed web server lacks says so in place of its note; one
 the selected policy refuses says why while that policy is selected. */}}
 {{define "group"}}{{$mode := "require"}}{{if hybrid .Value}}{{$mode = "off"}}{{end -}}
     <label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{else}}{{template "refused-by" $mode}}{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
-    {{- if .Off}}{{template "unsupported"}}{{else}}{{.Note}}{{template "pqc" $mode}}
+    {{- if .Off}}{{template "unsupported" .}}{{else}}{{.Note}}{{template "pqc" $mode}}
     {{- if not (fips .Value)}}{{template "not-fips"}}{{end}}{{end}}</small></label>
     {{end}}
-{{define "unsupported"}}Unsupported by the installed web server.{{end}}
+{{define "unsupported"}}{{if .Open}}Not determined yet. Select Refresh capabilities.{{else}}Unsupported by the installed web server.{{end}}{{end}}
 {{/* The post-quantum mode that refuses a choice disables it, by the script, and
 says so while selected. */}}
 {{define "refused-by"}} data-off="[name=pqc][value={{.}}]"{{end}}
@@ -142,6 +182,10 @@ says so while selected. */}}
 {{define "effective"}}
   <dt>Listening ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>HTTP versions</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+  <dt>Port 80</dt><dd>{{if eq .HTTP "off"}}Disabled{{else if eq .HTTP "acme"}}ACME challenges only{{else}}Redirect to HTTPS{{end}}</dd>
+  <dt>HSTS header</dt><dd><code>{{.HSTS}}</code></dd>
+  <dt>Hostnames</dt><dd class="lines">{{if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
+  <dt>TLS server name</dt><dd>{{if .StrictSNI}}Must match the Host header{{else}}Not required{{end}}</dd>
   <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3, TLS 1.2{{else}}TLS 1.3{{end}}</dd>
   <dt>FIPS 140-3 mode</dt><dd>{{if .FIPS}}Enabled{{else}}Disabled{{end}}</dd>
   <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Disabled{{end}}</dd>

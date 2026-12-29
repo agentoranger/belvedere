@@ -53,6 +53,15 @@ type box struct {
 	info   string
 	reject []string
 	weak   bool
+	// vague names what its validation gives no definite answer about, as
+	// one that ran out of time, and broken makes every validation fail so.
+	vague  []string
+	broken bool
+	// quic is what OpenSSL's QUIC client prints for the web server, and
+	// quicFails makes it end with an error. Without either, OpenSSL has no
+	// QUIC client.
+	quic      string
+	quicFails bool
 	// rooted makes a change of owner fail, as for a run cut off before it.
 	rooted bool
 	// offline makes the installation of a package fail, and silent names
@@ -162,11 +171,24 @@ func (b *box) tools() toolset {
 			if inventoried(question) {
 				line = question
 			}
+			// Every proof with HTTP/3 on asks OpenSSL what it can do: the
+			// question is no step of a change, and is not recorded.
+			if line == "openssl s_client -help" {
+				if b.quic != "" || b.quicFails {
+					return "Usage: s_client [options] [host:port]\n -quic  Use QUIC\n", nil
+				}
+				return "Usage: s_client [options] [host:port]\n", nil
+			}
 			b.ran = append(b.ran, line)
 			if b.during != nil {
 				b.during(line)
 			}
 			switch {
+			case name == "su" && slices.Contains(args, "nobody"):
+				if b.quicFails {
+					return b.quic, errors.New("exit status 1")
+				}
+				return b.quic, nil
 			case line == "caddy version" || line == "caddy build-info":
 				if line == "caddy version" {
 					b.queries++
@@ -183,10 +205,18 @@ func (b *box) tools() toolset {
 				}
 				return b.version, nil
 			case name == "su" && strings.Contains(args[len(args)-1], probeFile):
+				// Caddy names the first name it does not know, in these
+				// words for a group; a validation cut off names none.
 				probe := b.read(filepath.Join(b.paths.Web, probeFile))
-				for _, rejected := range b.reject {
-					if strings.Contains(probe, rejected) {
-						return "Error: Wrong curve name or curve not supported", errors.New("exit status 1")
+				if b.broken {
+					return "", errors.New("signal: killed")
+				}
+				for _, word := range strings.Fields(probe) {
+					if slices.Contains(b.vague, word) {
+						return "", errors.New("signal: killed")
+					}
+					if slices.Contains(b.reject, word) {
+						return "Error: adapting config using caddyfile: parsing caddyfile tokens for 'tls': Wrong curve name or curve not supported: '" + word + "'", errors.New("exit status 1")
 					}
 				}
 			case name == "openssl" && !b.weak && slices.Contains(args, "TLS_CHACHA20_POLY1305_SHA256"):

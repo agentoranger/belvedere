@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,9 +30,57 @@ const FIPSRequired = "required"
 // before the root job restores the settings before it.
 const ConfirmWithin = 3 * time.Minute
 
-// HTTPOff turns off the listener on port 80. The default, empty, redirects
-// every request on port 80 to HTTPS.
-const HTTPOff = "off"
+// The settings of port 80 besides the default, empty, which redirects every
+// request to HTTPS. HTTPOff opens no listener. HTTPChallenges answers only
+// the HTTP-01 validation of certificates from Let's Encrypt, and every other
+// request with 404.
+const (
+	HTTPOff        = "off"
+	HTTPChallenges = "acme"
+)
+
+// The values of Web.HSTS. The empty value is neither: a request saved before
+// the header was a choice sends the header its release sent, web.EarlierHSTS.
+const (
+	HSTSOn  = "on"
+	HSTSOff = "off"
+)
+
+// Age is one choice for how long a browser keeps the HSTS policy.
+type Age struct {
+	Seconds int
+	Label   string
+}
+
+// HSTSAges are the choices for the header's max-age. A month is 30 days, six
+// months are 180, and a year is 365.
+var HSTSAges = []Age{
+	{3600, "1 hour"}, {86400, "1 day"}, {604800, "7 days"}, {2592000, "30 days"},
+	{15552000, "6 months"}, {31536000, "1 year"}, {63072000, "2 years"},
+}
+
+// StrictTransport returns the value of the Strict-Transport-Security header
+// that the choices put in force. Disabled is max-age=0, which makes a
+// browser forget the policy.
+func (w Web) StrictTransport() string {
+	switch w.HSTS {
+	case HSTSOff:
+		return "max-age=0"
+	case HSTSOn:
+		if w.HSTSSubdomains {
+			return "max-age=" + strconv.Itoa(w.HSTSAge) + "; includeSubDomains"
+		}
+		return "max-age=" + strconv.Itoa(w.HSTSAge)
+	}
+	return web.EarlierHSTS
+}
+
+// Earlier returns the choices with the header of an installation that an
+// earlier release set up and on which nobody has chosen one.
+func (w Web) Earlier() Web {
+	w.HSTS, w.HSTSAge, w.HSTSSubdomains = "", 0, false
+	return w
+}
 
 // Modes lists the modes of post-quantum key exchange with their labels.
 var Modes = []Option{
@@ -95,6 +144,38 @@ type Capabilities struct {
 	// built with (GOFIPS140), or empty for Go's development module, which no
 	// certificate covers.
 	Module string `json:"module,omitempty"`
+	// At is when the program last answered every question. Unsure are the
+	// values of the two lists about which it gave no definite answer: its
+	// validation neither accepted the name nor refused it by name. Problem is
+	// why the last attempt to ask did not finish; with it, the rest is what
+	// an earlier attempt found for the same program, or nothing.
+	At      time.Time `json:"at,omitzero"`
+	Unsure  []string  `json:"unsure,omitempty"`
+	Problem string    `json:"problem,omitempty"`
+}
+
+// The three states of what is known of the web server's program.
+const (
+	// CapabilitiesUnknown: the program has not answered, and the lists of
+	// Caddy 2.11 are assumed.
+	CapabilitiesUnknown = "unknown"
+	// CapabilitiesStale: the program answered, and a later attempt to ask it
+	// again did not finish.
+	CapabilitiesStale = "stale"
+	// CapabilitiesConfirmed: the program answered every question when it was
+	// last asked.
+	CapabilitiesConfirmed = "confirmed"
+)
+
+// State returns which of the three states the capabilities are in.
+func (c Capabilities) State() string {
+	switch {
+	case !c.Known():
+		return CapabilitiesUnknown
+	case c.Problem != "":
+		return CapabilitiesStale
+	}
+	return CapabilitiesConfirmed
 }
 
 // Known reports whether the root job has reported the capabilities. Until
@@ -184,6 +265,14 @@ type Effective struct {
 	// listens on.
 	Protocols []string
 	Ports     []string
+	// HTTP is the setting of port 80, and HSTS the value of the
+	// Strict-Transport-Security header.
+	HTTP, HSTS string
+	// Restrict limits the hostnames answered to Names, and StrictSNI refuses
+	// a request whose Host header is not the TLS server name.
+	Restrict  bool
+	Names     []string
+	StrictSNI bool
 }
 
 // RequireFIPS returns the choices with FIPS mode required, without the groups
@@ -225,8 +314,15 @@ func (w Web) checkModes() error {
 	if w.FIPS != "" && w.FIPS != FIPSRequired {
 		return web.Problem("Unknown FIPS mode.")
 	}
-	if w.HTTP != "" && w.HTTP != HTTPOff {
+	if w.HTTP != "" && w.HTTP != HTTPOff && w.HTTP != HTTPChallenges {
 		return web.Problem("Unknown HTTP listener setting.")
+	}
+	listed := slices.ContainsFunc(HSTSAges, func(a Age) bool { return a.Seconds == w.HSTSAge })
+	switch {
+	case w.HSTS != "" && w.HSTS != HSTSOn && w.HSTS != HSTSOff, w.HSTS == "" && (w.HSTSAge != 0 || w.HSTSSubdomains):
+		return web.Problem("Unknown HSTS setting.")
+	case w.HSTS == HSTSOn && !listed, w.HSTS == HSTSOff && w.HSTSAge != 0 && !listed:
+		return web.Problem("Maximum age must be one of the listed durations.")
 	}
 	if !slices.Contains(HeaderTimeouts, w.HeaderTimeout) || !slices.Contains(IdleTimeouts, w.IdleTimeout) {
 		return web.Problem("Unknown timeout.")
@@ -263,8 +359,15 @@ func (w Web) checkModes() error {
 // the web server cannot honour is an error that names it, never dropped.
 func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, error) {
 	caps = caps.Assumed()
-	e := Effective{Mode: w.Mode(), FIPS: w.FIPS == FIPSRequired, TLS12: w.TLS12, Groups: w.Groups}
+	e := Effective{Mode: w.Mode(), FIPS: w.FIPS == FIPSRequired, TLS12: w.TLS12, Groups: w.Groups,
+		HTTP: w.HTTP, HSTS: w.StrictTransport(), Restrict: w.Restrict, StrictSNI: w.StrictSNI}
+	if w.Restrict {
+		e.Names = w.Names
+	}
 	for _, group := range w.Groups {
+		if slices.Contains(caps.Unsure, group) {
+			return e, web.Problem("Caddy's support for the key exchange group " + label(Groups, group) + " is not determined yet. Select Refresh capabilities, then save again.")
+		}
 		if !slices.Contains(caps.Groups, group) {
 			return e, web.Problem("Caddy does not support the key exchange group " + label(Groups, group) + ".")
 		}
@@ -272,6 +375,9 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	if w.TLS12 {
 		e.Suites = w.Suites
 		for _, suite := range w.Suites {
+			if slices.Contains(caps.Unsure, suite) {
+				return e, web.Problem("Caddy's support for the cipher suite " + suite + " is not determined yet. Select Refresh capabilities, then save again.")
+			}
 			if !slices.Contains(caps.Suites, suite) {
 				return e, web.Problem("Caddy does not support the cipher suite " + suite + ".")
 			}
@@ -313,18 +419,52 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	return e, nil
 }
 
-// Narrows reports whether the policy e accepts a handshake that n refuses:
-// a TLS version, a group or a suite taken away, or FIPS mode turned on. A
-// browser that connected under e may then be shut out, so such a change
-// waits for a browser to confirm it over a new connection.
+// Lost lists what the policy e accepts and n refuses, each as the end of the
+// sentence "These settings refuse ...": a TLS version, a group or a suite
+// taken away, FIPS mode turned on, a hostname no longer answered, or a server
+// name that must match. Port 80 is not among them: the browser that asks for
+// a change is connected to port 443.
+func (e Effective) Lost(n Effective) []string {
+	var lost []string
+	if e.TLS12 && !n.TLS12 {
+		lost = append(lost, "TLS 1.2 connections")
+	}
+	if !e.FIPS && n.FIPS {
+		lost = append(lost, "clients without an algorithm that FIPS 140-3 mode allows")
+	}
+	for _, group := range e.Groups {
+		if !slices.Contains(n.Groups, group) {
+			lost = append(lost, "the key exchange group "+label(Groups, group))
+		}
+	}
+	if n.TLS12 {
+		for _, suite := range e.Suites {
+			if !slices.Contains(n.Suites, suite) {
+				lost = append(lost, "the TLS 1.2 cipher suite "+suite)
+			}
+		}
+	}
+	switch {
+	case n.Restrict && !e.Restrict:
+		lost = append(lost, "requests for a hostname or address that is not listed")
+	case n.Restrict:
+		for _, name := range e.Names {
+			if !slices.Contains(n.Names, name) {
+				lost = append(lost, "requests for "+name)
+			}
+		}
+	}
+	if !e.StrictSNI && n.StrictSNI {
+		lost = append(lost, "requests whose Host header is not the TLS server name, and clients that connect by IP address")
+	}
+	return lost
+}
+
+// Narrows reports whether the policy e accepts a connection or a request
+// that n refuses. A browser that connected under e may then be shut out, so
+// such a change waits for a browser to confirm it over a new connection.
 func (e Effective) Narrows(n Effective) bool {
-	if e.TLS12 && !n.TLS12 || !e.FIPS && n.FIPS {
-		return true
-	}
-	if slices.ContainsFunc(e.Groups, func(g string) bool { return !slices.Contains(n.Groups, g) }) {
-		return true
-	}
-	return n.TLS12 && slices.ContainsFunc(e.Suites, func(s string) bool { return !slices.Contains(n.Suites, s) })
+	return len(e.Lost(n)) > 0
 }
 
 // label returns an option's label, or its value if it has none.

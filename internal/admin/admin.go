@@ -340,6 +340,7 @@ func (h *Handler) routes() []route {
 		{pattern: "GET /admin/web", needs: admin, run: h.webPage},
 		{pattern: "POST /admin/web", needs: admin, run: h.saveWeb},
 		{pattern: "POST /admin/web/confirm", needs: admin, run: h.confirmWeb},
+		{pattern: "POST /admin/web/check", needs: admin, run: h.checkWeb},
 		{pattern: "GET " + certificatePath, needs: admin, run: h.certificatePage},
 		{pattern: "POST " + certificatePath, needs: admin, body: maxCertificate, run: h.uploadCertificate},
 		{pattern: "POST /admin/certificate/self", needs: admin, run: h.selfSign},

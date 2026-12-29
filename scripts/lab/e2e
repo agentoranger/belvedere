@@ -468,6 +468,13 @@ updated_kiosk() {
   # Otherwise a scheduled run could build a release before the story asks.
   play updates-off
   play health v0.1.0 none
+  # An earlier release set this kiosk up, so it keeps that release's
+  # Strict-Transport-Security header, which the root job puts in force with a
+  # configuration of its own.
+  kiosk_until 90 "grep -q 'max-age=63072000; includeSubDomains' /etc/visitor/web/Caddyfile &&
+      curl --silent --insecure --max-time 5 --output /dev/null --dump-header - https://127.0.0.1/healthz | tr -d '\r' |
+      grep -qix 'strict-transport-security: max-age=63072000; includeSubDomains'" ||
+    fail 'the upgraded kiosk does not keep the Strict-Transport-Security header of the release that set it up'
 }
 
 # offered PROXY: has the kiosk ask this one of the lab's module proxies

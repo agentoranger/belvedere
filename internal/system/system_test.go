@@ -273,6 +273,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	earlier(t, answers)
 
 	// No request yet: the defaults apply, and nothing is pending.
 	if request := desk.Request(); request.Serial != 0 || request.Web.TLS12 || !request.Updates.Automatic || desk.Look().Waiting() {
@@ -285,7 +286,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 		t.Errorf("Outcome before any update run: %+v, error %v; want the zero value and no error", outcome, err)
 	}
 
-	web := Defaults().Web
+	web := Defaults().Web.Earlier()
 	web.TLS12 = true
 	if err := desk.SaveWeb(web); err != nil {
 		t.Fatal(err)
@@ -364,6 +365,8 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	for what, change := range map[string]func() error{
 		"UpdateNow":   desk.UpdateNow,
 		"CheckNow":    desk.CheckNow,
+		"VerifyNow":   desk.VerifyNow,
+		"RefreshNow":  desk.RefreshNow,
 		"SaveWeb":     func() error { return desk.SaveWeb(Defaults().Web) },
 		"SaveUpdates": func() error { return desk.SaveUpdates(Defaults().Updates) },
 	} {

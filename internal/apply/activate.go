@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io/fs"
 	"os"
@@ -345,6 +346,8 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	// made while an earlier one waits, unless no browser asked for it.
 	confirm := !unattended && (waiting || st.narrows(p, next, installed, chain))
 	e := st.expecting(p, choices, next, chain)
+	// What is placed now is this release's text for the choices.
+	e.Current = true
 	problem, down := place(ctx, p, tools, choices, bundle, e.Host)
 	if problem == "" && down == nil {
 		v := prove(ctx, p, tools, e, now)
@@ -447,13 +450,14 @@ func (st *state) narrows(p Paths, next system.Effective, installed, chain []*x50
 
 // check proves again that the web server serves what is in force, whenever
 // the configuration, the certificate, the program or its process changed,
-// and at least every hour; after a failure, every minute until it passes.
+// when an Administrator asks for it (again), and at least every hour; after
+// a failure, every minute until it passes.
 // A failure is reported and changes nothing: the web server is never moved
 // to a weaker policy to make it pass.
-func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Time) {
+func (st *state) check(ctx context.Context, p Paths, tools toolset, again bool, now time.Time) {
 	now = now.Round(0)
 	stamp := mark(p)
-	if st.Verified != nil && st.Verified.Problem == "" && stamp == st.Checked && now.Sub(st.Verified.At) < time.Hour && !now.Before(st.Verified.At) {
+	if !again && st.Verified != nil && st.Verified.Problem == "" && stamp == st.Checked && now.Sub(st.Verified.At) < time.Hour && !now.Before(st.Verified.At) {
 		return
 	}
 	choices := st.inForce(p)
@@ -486,7 +490,51 @@ func prove(ctx context.Context, p Paths, tools toolset, e expect, now time.Time)
 		v.Checks += 2
 		v.Problem = unapproved(ctx, tools, e)
 	}
+	if v.Problem == "" && e.HTTP3 {
+		v.QUIC, v.Problem = reached(ctx, tools, e)
+		if v.QUIC != system.QUICUntested {
+			v.Checks++
+		}
+	}
 	return v
+}
+
+// reached connects to the web server over QUIC, which the root job's own
+// client does not speak, and returns system.QUICPassed, system.QUICUntested
+// where the server has no client for it, or why the connection failed. The
+// client is OpenSSL's, run as a user without privileges and with nothing of
+// the request in its command line but arguments: it connects over UDP alone,
+// so nothing falls back to TCP, to the loopback address, and completes the
+// handshake only with HTTP/3 as the protocol. The certificate it was shown
+// must be the installed one. It makes no request, and a connection from this
+// server says nothing about UDP port 443 from the network.
+func reached(ctx context.Context, tools toolset, e expect) (state, problem string) {
+	limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if help, _ := tools.Run(limited, "openssl", "s_client", "-help"); !strings.Contains(help, "-quic") {
+		return system.QUICUntested, ""
+	}
+	// A client names no server for an address.
+	named := []string{"-servername", e.Host}
+	if system.Address(e.Host) {
+		named = []string{"-noservername"}
+	}
+	// The two dashes end su's own options: BusyBox would read the client's
+	// -servername, behind the user, as its own -s.
+	out, err := tools.Run(limited, "su", append([]string{"-s", "/bin/sh", "-c",
+		`exec openssl s_client -quic -alpn h3 -connect "$@" </dev/null`, "--", "nobody", "sh", e.Address}, named...)...)
+	const failed = "HTTP/3 is on and advertised, but a QUIC connection to the web server on this server failed: "
+	switch block, _ := pem.Decode([]byte(out[max(strings.Index(out, "-----BEGIN CERTIFICATE-----"), 0):])); {
+	case limited.Err() != nil:
+		return "", failed + "no answer within 10 seconds."
+	case err != nil:
+		return "", failed + reason(errors.New(cmp.Or(lastLine(out), err.Error())))
+	case !strings.Contains(out, "ALPN protocol: h3"):
+		return "", failed + "HTTP/3 was not the protocol of the connection."
+	case block == nil || !bytes.Equal(block.Bytes, e.Leaf):
+		return "", "The web server serves a certificate over QUIC other than the installed one."
+	}
+	return system.QUICPassed, ""
 }
 
 // misplaced returns why the web server's process does not run the installed
@@ -561,7 +609,7 @@ func checkedHost(choices system.Web) string {
 // expected is what the web server must show for choices whose policy is
 // next, serving chain.
 func expected(choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
-	e := expect{Host: checkedHost(choices), Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3, HTTPOff: choices.HTTP == system.HTTPOff}
+	e := expect{Host: checkedHost(choices), Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3}
 	if len(chain) > 0 {
 		e.Leaf = chain[0].Raw
 		for _, cert := range chain[1:] {
@@ -576,6 +624,8 @@ func expected(choices system.Web, next system.Effective, chain []*x509.Certifica
 // installed, so that every later proof checks it is still trusted.
 func (st *state) expecting(p Paths, choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
 	e := expected(choices, next, chain)
+	live, _ := os.ReadFile(started(p))
+	e.Current = string(live) == choices.Caddyfile()
 	leaf := first(chain)
 	if leaf == nil || st.ACME.Certificate == "" || len(leaf.DNSNames) != 1 ||
 		certs.Describe(leaf, nil).Fingerprint != st.ACME.Certificate {
@@ -586,6 +636,17 @@ func (st *state) expecting(p Paths, choices system.Web, next system.Effective, c
 		e.Roots = c.Roots
 	}
 	return e
+}
+
+// started returns the configuration that the web server's service starts it
+// with: the generated one once the options file names it, and the release's
+// until then.
+func started(p Paths) string {
+	config := filepath.Join(p.Web, configFile)
+	if have, _ := os.ReadFile(p.Options); strings.Contains(string(have), config) {
+		return config
+	}
+	return p.Shipped
 }
 
 // chainOf reads the installed certificate and its chain, or nothing if the

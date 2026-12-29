@@ -132,6 +132,7 @@ func TestDeskSavesACMEChoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	earlier(t, folder)
 	if err := desk.SaveACME(ACME{Name: "kiosk.example.com"}); err != nil {
 		t.Fatal(err)
 	}

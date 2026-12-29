@@ -200,8 +200,19 @@ type state struct {
 	// asked again only when those have changed.
 	Caddy     string `json:"caddy,omitempty"`
 	CaddyFile string `json:"caddy_file,omitempty"`
-	// Capabilities is what the program can do (inventory).
+	// Capabilities is what the program can do (inventory), and Surveyed when
+	// it was last asked.
 	Capabilities system.Capabilities `json:"capabilities,omitzero"`
+	Surveyed     time.Time           `json:"surveyed,omitzero"`
+	// VerifyNow and RefreshNow are the serials of the Verification card's two
+	// requests that were last handled.
+	VerifyNow  int64 `json:"verify_now,omitempty"`
+	RefreshNow int64 `json:"refresh_now,omitempty"`
+	// Defaults is 1 on an installation that this release or a later one set
+	// up, whose defaults are system.Defaults. Without it, an earlier release
+	// set the installation up, and the defaults of a missing request keep
+	// that release's Strict-Transport-Security header (system.Web.Earlier).
+	Defaults int `json:"defaults,omitempty"`
 	// Active holds the choices in force, or nil for the defaults. Tried is
 	// the digest of those that last failed or were not confirmed, which are
 	// not tried again until the choices change or the request asks for it
@@ -431,9 +442,13 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	// What the service asks for from here on is another run's to answer.
 	found := fingerprint(data)
 	request, asked, problem := readRequest(data)
+	if !asked && st.Defaults == 0 {
+		request.Web = request.Web.Earlier()
+	}
 	copied := problem == "" && st.adopt(handOver(data), request)
+	refresh, again := st.asked(request, problem != "")
 	program := st.CaddyFile
-	st.inventory(ctx, p, tools)
+	st.inventory(ctx, p, tools, refresh, now)
 	// The defaults of a missing request are tried with every program, since
 	// the one that they failed with may have been missing, and at every hour:
 	// they are the way back for an Administrator whom no page lets ask again.
@@ -450,8 +465,9 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	st.repair(ctx, p, tools, request, problem != "")
 	st.webServer(ctx, p, data, tools, request, asked, !asked || copied, problem, now)
 	st.acme(ctx, p, data, tools, request, problem != "", now)
-	st.check(ctx, p, tools, now)
+	st.check(ctx, p, tools, again, now)
 	served(p)
+	published(p)
 	left := st.expire(p, request, now)
 	// The update run acquires the lock itself.
 	lock.Close()
@@ -488,7 +504,29 @@ func remembered(p Paths) (st *state, first bool) {
 			st.LogDays = newLogDays
 		}
 	}
+	// A new installation has neither a state nor an answer. One whose state
+	// was lost has the answer, in which an earlier release's choices name no
+	// header.
+	if last := answered(p); errors.Is(err, fs.ErrNotExist) && (last.At.IsZero() || last.Web.Active != nil && last.Web.Active.HSTS != "") {
+		st.Defaults = 1
+	}
 	return st, first
+}
+
+// asked reports which of the Verification card's two requests are new, and
+// takes both as handled, whatever becomes of them: neither is made again by
+// a later run. A count that started again forgets the earlier count's
+// serials, and a request that could not be read asks for nothing.
+func (st *state) asked(request system.Request, unread bool) (refresh, verify bool) {
+	if unread {
+		return false, false
+	}
+	if st.RefreshNow > request.Serial || st.VerifyNow > request.Serial {
+		st.RefreshNow, st.VerifyNow = 0, 0
+	}
+	refresh, verify = request.RefreshNow > st.RefreshNow, request.VerifyNow > st.VerifyNow
+	st.RefreshNow, st.VerifyNow = request.RefreshNow, request.VerifyNow
+	return refresh, verify
 }
 
 // handOver identifies the hand-over folder by its device and inode, or
@@ -518,6 +556,7 @@ func (st *state) adopt(folder string, request system.Request) bool {
 	copied := st.Folder != "" && st.Folder != folder
 	if copied {
 		st.UpdateNow, st.Check, st.Retried = request.UpdateNow, request.Check, request.Retry
+		st.VerifyNow, st.RefreshNow = request.VerifyNow, request.RefreshNow
 		st.ACME.Test, st.ACME.Renew = request.ACME.Test, request.ACME.Renew
 	}
 	st.Folder = folder
@@ -575,7 +614,10 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		if offered {
 			bundle, refused = taken(data, offer, unfit, now)
 		}
-		if problem = st.apply(ctx, p, tools, request.Web, bundle, unattended, request.Serial, now); problem == "" {
+		if problem = st.closes(p, request); problem == "" {
+			problem = st.apply(ctx, p, tools, request.Web, bundle, unattended, request.Serial, now)
+		}
+		if problem == "" {
 			problem = refused
 		}
 		st.Problem, st.Since, st.Tried, st.Offered, st.Retried = problem, time.Time{}, "", offered, request.Retry
@@ -608,6 +650,18 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	if unread {
 		st.Serial = -1
 	}
+}
+
+// closes returns why the request's choices may not close port 80, or "":
+// certificates from Let's Encrypt are validated there. The service refuses to
+// save the two together, and this is the same rule for a request that it
+// wrote all the same. A port that is closed already stays closed, and the
+// step for Let's Encrypt says why it orders nothing.
+func (st *state) closes(p Paths, request system.Request) string {
+	if request.Web.HTTP == system.HTTPOff && request.ACME.HTTP01() && st.inForce(p).HTTP != system.HTTPOff {
+		return "Failed to apply the web server change: " + string(system.PortClosed)
+	}
+	return ""
 }
 
 // expire deletes the logs past their retention period and returns a failure

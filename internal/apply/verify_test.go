@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -30,9 +31,23 @@ type server struct {
 	tls         *tls.Config
 	h3, noPlain bool
 	// answer is what the plain listener answers with, or nil for Caddy's
-	// redirect.
-	answer       http.HandlerFunc
-	https, plain string
+	// redirect. forwards makes it answer the path of HTTP-01 validation as
+	// any other, which Caddy hands to the ACME client instead.
+	answer   http.HandlerFunc
+	forwards bool
+	// hsts is every Strict-Transport-Security header the HTTPS listener
+	// sends. old makes it speak HTTP/1.1 only, deaf makes it agree on
+	// HTTP/2 and then close the connection, and down makes the health route
+	// answer 503, as while the service is stopped.
+	hsts            []string
+	old, deaf, down bool
+	// listed are the hostnames the server answers, as with host
+	// restrictions: it closes the connection of a request for another, on
+	// port 80 too unless open80. strict makes it refuse a Host header that
+	// is not the connection's server name with 421.
+	listed         []string
+	open80, strict bool
+	https, plain   string
 }
 
 // redirects answers as a web server that sends every request on with the
@@ -73,16 +88,37 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 			t.Fatal(err)
 		}
 		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+		if s.deaf {
+			srv.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) { conn.Close() },
+			}
+		}
 		go func() { _ = srv.Serve(wrap(ln)) }()
 		t.Cleanup(func() { srv.Close() })
 		return ln.Addr().String()
 	}
+	if !s.old {
+		s.tls.NextProtos = []string{"h2", "http/1.1"}
+	}
 	s.https = listen(func(ln net.Listener) net.Listener { return tls.NewListener(ln, s.tls) }, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case s.strict && r.TLS.ServerName != r.Host:
+			w.WriteHeader(http.StatusMisdirectedRequest)
+			return
+		case s.listed != nil && !slices.Contains(s.listed, r.Host):
+			hangsUp(w, r)
+			return
+		}
+		for _, value := range s.hsts {
+			w.Header().Add("Strict-Transport-Security", value)
+		}
 		if s.h3 {
 			w.Header().Set("Alt-Svc", `h3=":443"; ma=2592000`)
 		}
 		if r.URL.Path != "/healthz" {
 			http.NotFound(w, r)
+		} else if s.down {
+			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	})
 	if s.noPlain {
@@ -108,7 +144,17 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 	if answer == nil {
 		answer = redirects(http.StatusMovedPermanently, "")
 	}
-	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, answer)
+	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !s.forwards && strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/"):
+			// No ACME client is listening.
+			w.WriteHeader(http.StatusBadGateway)
+		case s.listed != nil && !s.open80 && !slices.Contains(s.listed, r.Host):
+			hangsUp(w, r)
+		default:
+			answer(w, r)
+		}
+	})
 }
 
 func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
@@ -267,11 +313,12 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 			if c.served != nil {
 				served = c.served
 			}
-			c.server.start(t, served)
 			choices, err := c.choices.Clean()
 			if err != nil {
 				t.Fatal(err)
 			}
+			c.server.hsts = []string{choices.StrictTransport()}
+			c.server.start(t, served)
 			next, err := choices.Resolve(system.Capabilities{}, bundle.Leaf)
 			if err != nil {
 				t.Fatal(err)
@@ -286,6 +333,112 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 			}
 			if c.problem == "" && (v.Version != "TLS 1.3" || v.Group != "x25519mlkem768" || len(v.Fingerprint) != 64 || v.Checks < 10) {
 				t.Errorf("the proof showed %+v, want TLS 1.3 with x25519mlkem768, the leaf's fingerprint and at least ten checks", v)
+			}
+		})
+	}
+}
+
+// The proof makes real requests for what a handshake does not show: the
+// Strict-Transport-Security header over HTTP/1.1 and HTTP/2, a hostname that
+// is not listed, a Host header that is not the connection's server name, and
+// port 80 in each of its settings. A web server that does otherwise than the
+// choices say is reported, and requests are counted apart from handshakes.
+func TestVerifyChecksHeadersHostnamesAndPort80(t *testing.T) {
+	t.Parallel()
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(edit func(*system.Web)) system.Web {
+		w := system.Defaults().Web
+		edit(&w)
+		return w
+	}
+	plain := with(func(*system.Web) {})
+	day := with(func(w *system.Web) { w.HSTSAge = 86400 })
+	unset := with(func(w *system.Web) { w.HSTS = system.HSTSOff })
+	listed := with(func(w *system.Web) { w.Restrict, w.Names = true, []string{"visitor.example.com"} })
+	strict := with(func(w *system.Web) { w.StrictSNI = true })
+	challenges := with(func(w *system.Web) { w.HTTP = system.HTTPChallenges })
+	names := []string{"visitor.example.com"}
+	located := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://"+r.Host+r.URL.RequestURI())
+		w.WriteHeader(http.StatusNotFound)
+	}
+	pathOnly := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://"+r.Host+r.URL.Path, http.StatusMovedPermanently)
+	}
+	for _, c := range []struct {
+		what    string
+		choices system.Web
+		server  server
+		// header is what the server sends in place of the choices' header,
+		// and earlier makes the configuration an earlier release's.
+		header   []string
+		earlier  bool
+		requests int
+		checks   int
+		problem  string
+	}{
+		{"the header of an installation set up by an earlier release", plain.Earlier(), server{}, nil, false, 5, 3, ""},
+		{"a header of one day", day, server{}, nil, false, 5, 3, ""},
+		{"HSTS off", unset, server{}, nil, false, 5, 3, ""},
+		{"no header", plain, server{}, []string{}, false, 0, 0, `The Strict-Transport-Security header over HTTP/1.1 is "", not "max-age=31536000".`},
+		{"the header twice", plain, server{}, []string{"max-age=31536000", "max-age=31536000"}, false, 0, 0,
+			`The Strict-Transport-Security header over HTTP/1.1 is "max-age=31536000, max-age=31536000", not "max-age=31536000".`},
+		{"the header of other choices", unset, server{}, []string{"max-age=31536000"}, false, 0, 0,
+			`The Strict-Transport-Security header over HTTP/1.1 is "max-age=31536000", not "max-age=0".`},
+		{"a server without HTTP/2", plain, server{old: true}, nil, false, 0, 0, "The web server answered a client that offers HTTP/2 with HTTP/1.1."},
+		{"a service that is down", plain, server{down: true}, nil, false, 0, 0, "The health route answered 503 over HTTP/1.1 through the verified connection."},
+		{"a server that does not answer over HTTP/2", plain, server{deaf: true}, nil, false, 0, 0,
+			"The health route could not be reached over HTTP/2 through the verified connection: "},
+		{"listed hostnames only", listed, server{listed: names}, nil, false, 7, 4, ""},
+		{"a hostname that is not listed, answered", listed, server{}, nil, false, 0, 0, "A request for a hostname that is not listed was answered with 200."},
+		{"a matching server name required", strict, server{strict: true}, nil, false, 5, 3, ""},
+		{"a server name that does not match, answered", strict, server{}, nil, false, 0, 0,
+			"A request whose Host header is not its TLS server name was answered with 200, not refused with 421."},
+		{"a server name required that the choices do not require", plain, server{strict: true}, nil, false, 0, 0,
+			"A request whose Host header is not its TLS server name was answered with 421, although a matching server name is not required."},
+		{"challenges only", challenges, server{answer: http.NotFound}, nil, false, 5, 3, ""},
+		{"challenges only, but redirecting", challenges, server{}, nil, false, 0, 0, "Port 80 answers challenges only, but another request was answered with 301."},
+		{"challenges only, but naming another address", challenges, server{answer: located}, nil, false, 0, 0,
+			"Port 80 answers challenges only, but another request was answered with 404."},
+		{"a redirect that drops the query", plain, server{answer: pathOnly}, nil, false, 0, 0,
+			"Port 80 redirects to HTTPS without the path and the query of the request."},
+		{"a redirect to another path", plain, server{answer: redirects(http.StatusMovedPermanently, "https://visitor.example.com/elsewhere")}, nil, true, 0, 0,
+			"Port 80 does not redirect to HTTPS."},
+		{"what an earlier release's proof required of port 80", plain.Earlier(), server{answer: pathOnly, forwards: true, strict: true}, nil, true, 4, 3, ""},
+		{"the path of HTTP-01 validation redirected", plain, server{forwards: true}, nil, false, 0, 0,
+			"Port 80 redirects the path of HTTP-01 validation, which the ACME client must answer."},
+		{"a redirect for a hostname that is not listed", listed, server{listed: names, open80: true}, nil, false, 0, 0,
+			"Port 80 answered a request for a hostname that is not listed with 301."},
+		{"the same redirect by an earlier release's configuration", listed, server{listed: names, open80: true}, nil, true, 5, 4, ""},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			choices, err := c.choices.Clean()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.server.hsts = c.header; c.header == nil {
+				c.server.hsts = []string{choices.StrictTransport()}
+			}
+			c.server.tls = &tls.Config{MinVersion: tls.VersionTLS13}
+			c.server.start(t, bundle)
+			next, err := choices.Resolve(system.Capabilities{}, bundle.Leaf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := expected(choices, next, append(chainOf(Paths{}), bundle.Leaf))
+			e.Host, e.Address, e.Plain, e.Current = "visitor.example.com", c.server.https, c.server.plain, !c.earlier
+			p := &prober{ctx: t.Context(), e: e}
+			// A problem that ends in a colon goes on with the client's own
+			// words.
+			if problem := p.http(); problem != c.problem && (!strings.HasSuffix(c.problem, ": ") || !strings.HasPrefix(problem, c.problem)) {
+				t.Errorf("the problem is %q, want %q", problem, c.problem)
+			}
+			if c.problem == "" && (p.requests != c.requests || p.checks != c.checks) {
+				t.Errorf("the proof made %d requests on %d connections of its own over TLS, want %d on %d", p.requests, p.checks, c.requests, c.checks)
 			}
 		})
 	}

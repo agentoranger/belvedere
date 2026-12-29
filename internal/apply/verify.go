@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +41,10 @@ type expect struct {
 	Public, Roots string
 	Effective     system.Effective
 	HTTP3         bool
-	HTTPOff       bool
+	// Current reports that the configuration in force is the text that this
+	// release writes for the choices. What only that text does is not expected
+	// of an earlier release's, which serves until the root job's next run.
+	Current bool
 }
 
 // goGroups maps the configuration's group names to Go's identifiers. Every
@@ -70,11 +75,11 @@ func suiteID(name string) (uint16, bool) {
 	return 0, false
 }
 
-// prober makes the verification's connections and counts them.
+// prober makes the verification's connections and requests and counts them.
 type prober struct {
-	ctx    context.Context
-	e      expect
-	checks int
+	ctx              context.Context
+	e                expect
+	checks, requests int
 }
 
 // dial makes one TLS connection with the given settings and returns its
@@ -153,7 +158,7 @@ func verify(ctx context.Context, e expect) system.Verification {
 	p := &prober{ctx: ctx, e: e}
 	v := system.Verification{At: time.Now()}
 	v.Problem = p.run(&v)
-	v.Checks = p.checks
+	v.Checks, v.Requests = p.checks, p.requests
 	return v
 }
 
@@ -195,7 +200,7 @@ func (p *prober) run(v *system.Verification) string {
 	if problem := p.resumed(all); problem != "" {
 		return problem
 	}
-	return p.http(all)
+	return p.http()
 }
 
 // tls12 checks TLS 1.2: refused when it is off, and when it is on, accepted
@@ -252,49 +257,159 @@ func (p *prober) resumed(all []tls.CurveID) string {
 	return ""
 }
 
-// http checks what the HTTP side shows: the health route answered through
-// the verified connection, HTTP/3 advertised exactly when it is on, and port
-// 80 redirecting or closed.
-func (p *prober) http(all []tls.CurveID) string {
-	config := &tls.Config{ServerName: p.e.Host, InsecureSkipVerify: true, VerifyConnection: p.identity, CurvePreferences: all}
-	address := p.e.Address
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: config, DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, address)
-		}},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+// The names of the two requests that must be refused: one for a hostname
+// that no list holds, and one whose Host header is not its connection's
+// server name. The top-level domain is reserved, so neither is ever listed.
+const (
+	strangerHost = "stranger.invalid"
+	mismatchHost = "mismatch.invalid"
+)
+
+// exchange sends one HTTP/1.1 request on a connection and returns the status
+// code and headers of the answer, or 0 when the connection ended without one,
+// which is how the web server refuses a request it does not answer.
+func (p *prober) exchange(conn net.Conn, host, path string) (int, http.Header) {
+	p.requests++
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n"); err != nil {
+		return 0, nil
 	}
-	defer client.CloseIdleConnections()
-	get := func(url string) (*http.Response, error) {
-		p.checks++
-		request, err := http.NewRequestWithContext(p.ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return nil, err
-		}
-		response, err := client.Do(request)
-		if err == nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-			response.Body.Close()
-		}
-		return response, err
-	}
-	response, err := get("https://" + p.e.Host + "/healthz")
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
-		return "The health route could not be reached through the verified connection: " + err.Error()
+		return 0, nil
 	}
-	if response.StatusCode != http.StatusOK {
-		return fmt.Sprintf("The health route answered %d through the verified connection.", response.StatusCode)
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	response.Body.Close()
+	return response.StatusCode, response.Header
+}
+
+// secure makes one request over HTTP/1.1 on a TLS connection of its own, with
+// a server name and a Host header that can differ. The error is the
+// connection's: without one, the web server's listener works, whatever it
+// then answered.
+func (p *prober) secure(name, host, path string) (int, http.Header, error) {
+	p.checks++
+	config := &tls.Config{ServerName: name, InsecureSkipVerify: true, VerifyConnection: p.identity, NextProtos: []string{"http/1.1"}}
+	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
+	defer cancel()
+	conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", p.e.Address)
+	if err != nil {
+		return 0, nil, err
 	}
-	if h3 := strings.Contains(response.Header.Get("Alt-Svc"), "h3="); h3 != p.e.HTTP3 {
+	defer conn.Close()
+	if protocol := conn.(*tls.Conn).ConnectionState().NegotiatedProtocol; protocol != "http/1.1" && protocol != "" {
+		return 0, nil, fmt.Errorf("the web server chose %s for a client that offers only HTTP/1.1", protocol)
+	}
+	code, header := p.exchange(conn, host, path)
+	return code, header, nil
+}
+
+// plain makes one request on port 80.
+func (p *prober) plain(host, path string) (int, http.Header, error) {
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(p.ctx, "tcp", p.e.Plain)
+	if err != nil {
+		p.requests++
+		return 0, nil, err
+	}
+	defer conn.Close()
+	code, header := p.exchange(conn, host, path)
+	return code, header, nil
+}
+
+// second makes the health route's request over HTTP/2, on a connection of
+// its own.
+func (p *prober) second() (*http.Response, error) {
+	p.checks++
+	p.requests++
+	address := p.e.Address
+	transport := &http.Transport{
+		ForceAttemptHTTP2: true, DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{ServerName: p.e.Host, InsecureSkipVerify: true, VerifyConnection: p.identity},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, address)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	request, err := http.NewRequestWithContext(p.ctx, http.MethodGet, "https://"+p.e.Host+"/healthz", nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := (&http.Client{Timeout: 5 * time.Second, Transport: transport}).Do(request)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	response.Body.Close()
+	return response, nil
+}
+
+// healthy judges an answer of the health route through the web server: 200,
+// with exactly the Strict-Transport-Security header in force, and HTTP/3
+// advertised exactly when it is on.
+func (p *prober) healthy(over string, code int, header http.Header) string {
+	if code != http.StatusOK {
+		return fmt.Sprintf("The health route answered %d over %s through the verified connection.", code, over)
+	}
+	if sent := header.Values("Strict-Transport-Security"); len(sent) != 1 || sent[0] != p.e.Effective.HSTS {
+		return "The Strict-Transport-Security header over " + over + " is " + strconv.Quote(strings.Join(sent, ", ")) + ", not " + strconv.Quote(p.e.Effective.HSTS) + "."
+	}
+	if h3 := strings.Contains(header.Get("Alt-Svc"), "h3="); h3 != p.e.HTTP3 {
 		return map[bool]string{true: "HTTP/3 is advertised, but it is off.", false: "HTTP/3 is on, but not advertised."}[h3]
 	}
-	p.checks++
-	dialer := net.Dialer{Timeout: 2 * time.Second}
-	conn, err := dialer.DialContext(p.ctx, "tcp", p.e.Plain)
-	if p.e.HTTPOff {
+	return ""
+}
+
+// http checks what the HTTP side shows: the health route over HTTP/1.1 and
+// over HTTP/2, each on a connection that offers only that; a request for a
+// hostname that is not listed; a request whose Host header is not its
+// connection's server name; and port 80.
+func (p *prober) http() string {
+	e := p.e.Effective
+	code, header, err := p.secure(p.e.Host, p.e.Host, "/healthz")
+	if err != nil {
+		return "The health route could not be reached over HTTP/1.1 through the verified connection: " + err.Error()
+	}
+	if problem := p.healthy("HTTP/1.1", code, header); problem != "" {
+		return problem
+	}
+	response, err := p.second()
+	if err != nil {
+		return "The health route could not be reached over HTTP/2 through the verified connection: " + err.Error()
+	}
+	if response.ProtoMajor != 2 {
+		return "The web server answered a client that offers HTTP/2 with " + response.Proto + "."
+	}
+	if problem := p.healthy("HTTP/2", response.StatusCode, response.Header); problem != "" {
+		return problem
+	}
+	if e.Restrict {
+		// A refusal is seen only on a connection that was made: one that
+		// fails says that the listener is broken, not that it refuses.
+		if code, _, err := p.secure(strangerHost, strangerHost, "/healthz"); err != nil {
+			return "A client that names a hostname that is not listed could not connect, so the refusal was not seen: " + err.Error()
+		} else if code != 0 {
+			return fmt.Sprintf("A request for a hostname that is not listed was answered with %d.", code)
+		}
+	}
+	switch code, _, err := p.secure(p.e.Host, mismatchHost, "/healthz"); {
+	case err != nil:
+		return "A client whose Host header is not its TLS server name could not connect, so the answer was not seen: " + err.Error()
+	case e.StrictSNI && code != http.StatusMisdirectedRequest:
+		return fmt.Sprintf("A request whose Host header is not its TLS server name was answered with %d, not refused with 421.", code)
+	case !e.StrictSNI && !e.Restrict && p.e.Current && code != http.StatusOK:
+		return fmt.Sprintf("A request whose Host header is not its TLS server name was answered with %d, although a matching server name is not required.", code)
+	}
+	return p.port80()
+}
+
+// port80 checks port 80 in each of its settings: closed; answering only the
+// challenge path; or redirecting to HTTPS with the path and the query, and
+// with host restrictions only a request for a listed name.
+func (p *prober) port80() string {
+	e := p.e.Effective
+	code, header, err := p.plain(p.e.Host, "/healthz?probe=1")
+	if e.HTTP == system.HTTPOff {
 		if err == nil {
-			conn.Close()
 			return "Port 80 accepts connections, but it is off."
 		}
 		return ""
@@ -302,15 +417,29 @@ func (p *prober) http(all []tls.CurveID) string {
 	if err != nil {
 		return "Port 80 does not accept connections: " + err.Error()
 	}
-	conn.Close()
-	client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return dialer.DialContext(ctx, network, p.e.Plain)
-	}
-	response, err = get("http://" + p.e.Host + "/healthz")
 	// Caddy's permanent redirect is 301, and 308 says the same.
-	if err != nil || response.StatusCode != http.StatusMovedPermanently && response.StatusCode != http.StatusPermanentRedirect ||
-		!strings.HasPrefix(response.Header.Get("Location"), "https://"+p.e.Host+"/") {
+	moved := code == http.StatusMovedPermanently || code == http.StatusPermanentRedirect
+	to, secure := header.Get("Location"), "https://"+p.e.Host+"/healthz"
+	switch {
+	case e.HTTP == system.HTTPChallenges && (code != http.StatusNotFound || to != ""):
+		return fmt.Sprintf("Port 80 answers challenges only, but another request was answered with %d.", code)
+	case e.HTTP == "" && (!moved || !strings.HasPrefix(to, secure)):
 		return "Port 80 does not redirect to HTTPS."
+	case e.HTTP == "" && p.e.Current && to != secure+"?probe=1":
+		return "Port 80 redirects to HTTPS without the path and the query of the request."
+	}
+	// An earlier release's configuration is held to what that release's own
+	// proof required of port 80, which is the redirect alone.
+	if !p.e.Current {
+		return ""
+	}
+	if _, header, _ := p.plain(p.e.Host, "/.well-known/acme-challenge/probe"); header.Get("Location") != "" {
+		return "Port 80 redirects the path of HTTP-01 validation, which the ACME client must answer."
+	}
+	if e.HTTP == "" && e.Restrict {
+		if code, _, _ := p.plain(strangerHost, "/healthz"); code != 0 {
+			return fmt.Sprintf("Port 80 answered a request for a hostname that is not listed with %d.", code)
+		}
 	}
 	return ""
 }

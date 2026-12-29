@@ -9,7 +9,7 @@ This is the operator reference. The three setup steps are on the [main page](../
 | `update/visitor-update` | The update run: packages, the latest release, the newest web server, the health checks and the rollback. |
 | `openrc/visitor`, `openrc/caddy` | The service scripts of the service and of the web server. |
 | `openrc/visitor.logrotate` | Log rotation for the service log and the update run log. |
-| `caddy/Caddyfile` | The default Caddy configuration. It names no host, so it is the same on every installation, and it stays in use until a change is made on the Web Server or TLS Certificate page. |
+| `caddy/Caddyfile` | The default Caddy configuration. It names no host, so it is the same on every installation, and it stays in use until the root job writes one of its own: for a change made on the Web Server or TLS Certificate page, or to keep the `Strict-Transport-Security` header of the release that set the installation up. |
 
 ## Setup
 
@@ -183,7 +183,7 @@ A kiosk whose hostname is in a public DNS domain can get its certificate from Le
 | Method | How the CA checks the name | Needs |
 | --- | --- | --- |
 | DNS (DNS-01), the default | A TXT record that the kiosk writes for each order, through a DNS provider | The provider's credentials, entered on the page. The kiosk makes outbound connections only. |
-| HTTP (HTTP-01) | A response the CA requests from the kiosk at port 80 | The hostname's address record pointing at the kiosk, and port 80 open on the Web Server page and reachable from the internet. |
+| HTTP (HTTP-01) | A response the CA requests from the kiosk at port 80 | The hostname's address record pointing at the kiosk, and port 80 reachable from the internet, set on the Web Server page to Redirect to HTTPS or to ACME challenges only. |
 | Persistent DNS record (DNS-PERSIST-01), preview | One TXT record, published once, that names the kiosk's account with the CA | Nothing in the container. A draft standard: Let's Encrypt offers it in its staging environment only, so an order fails until it is offered in production. |
 
 TLS-ALPN-01 is not offered: Caddy holds port 443.
@@ -238,7 +238,7 @@ The page lists every DNS provider that lego supports except `exec`, each with it
 
 ### HTTP-01
 
-Point the hostname's A or AAAA record at the address where the kiosk's port 80 is reached from the internet, and keep port 80 on the Web Server page at its default, which redirects to HTTPS. Caddy passes the CA's request to the ACME client, which answers it while it orders, and redirects every other request. Nothing else is needed.
+Point the hostname's A or AAAA record at the address where the kiosk's port 80 is reached from the internet, and keep port 80 on the Web Server page at Redirect to HTTPS, its default, or at ACME challenges only. Caddy passes the CA's request to the ACME client, which answers it while it orders, and redirects every other request or, with challenges only, answers it with 404. While HTTP-01 is the saved method, the Web Server page does not disable port 80, and while port 80 is disabled, the TLS Certificate page does not save HTTP-01: each notice names the page on which to change the other setting first. Nothing else is needed.
 
 ### DNS-PERSIST-01 (preview)
 
@@ -287,9 +287,24 @@ A snapshot holds none of the Let's Encrypt settings. A copy of `/var/lib/visitor
 
 To stop using Let's Encrypt for good, select Disable, remove the CNAME or the persistent records and the credentials from the DNS provider, and remove `/etc/visitor/acme/` and what `/var/lib/visitor-acme/` holds from the container. The kiosk never revokes a certificate: if its key was exposed, revoke it with the CA's own tools.
 
+## Web server settings
+
+The Web Server page's settings beyond the TLS choices, and what each means for the network:
+
+| Setting | Choices | Notes |
+| --- | --- | --- |
+| Port 80 | Redirect to HTTPS (default), ACME challenges only, Disabled | A redirect keeps the host, the path and the query. With challenges only, every request but the CA's HTTP-01 validation is answered with 404. Disabled opens no listener, so HTTP-01 validation cannot be used. While the hostnames are restricted, only a listed name is redirected. |
+| HSTS | Enabled or not; Max age of 1 hour, 1 day, 7 days, 30 days, 6 months, 1 year or 2 years; Include subdomains | A browser that received the header refuses HTTP for the hostname until the age has run out, and with Include subdomains for every host below it: tick it only if all of them serve HTTPS. Disabled sends `max-age=0`, which makes a browser forget the policy at its next visit. A new installation sends one year without subdomains. An installation that a release without this setting set up keeps two years with subdomains until an Administrator saves another header. |
+| Restrict to listed hostnames | Up to 16 hostnames or addresses | A request for any other name is not answered. Accepted only from a browser that opened the page under a listed name. |
+| Require matching TLS server name (SNI) | Enabled or not (default) | A request whose Host header is not the server name of its TLS connection is refused with 421. A client that connects by IP address sends no server name and is refused too, so tablets and monitoring must use a hostname. Recommended where the hostnames are restricted. Accepted only from a browser that opened the page under a hostname. |
+
+Removing a hostname and requiring a matching server name must be confirmed like every change that can refuse a connection (below). The Preview names what the new settings refuse.
+
+The Verification card shows the root job's last proof of what the web server serves: the TLS handshakes and the HTTP requests it made, and the state of what it knows about the installed Caddy (Confirmed, Stale with the time of the last complete answer, or Unknown). Verify now repeats the proof and Refresh capabilities asks Caddy again; both run within one minute, or after a running update, and change no setting. For HTTP/3 the card says whether the root job's QUIC connection inside the container succeeded ("QUIC verified locally") or could not be tried ("Connectivity not tested"). Neither shows that UDP port 443 is reachable from the network: test that from a client there, for example with `curl --http3-only`. View configuration shows the configuration in force; it holds no key.
+
 ## Recover from a web server lockout
 
-Two safeguards prevent most lockouts. The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames. A change that refuses connections the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings (see "Scheduled tasks" for every revert). If the settings still block access from the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults return, without a confirmation (if they cannot be applied, they are tried again at every full hour): every hostname is accepted, only TLS 1.3 is enabled, FIPS 140-3 mode is off, port 80 redirects to HTTPS, the default update schedule applies from its next hour on, and certificates from Let's Encrypt are turned off. The log retention period does not change. The certificate in force stays, and nothing renews it until they are turned on again on the TLS Certificate page.
+Two safeguards prevent most lockouts. The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames, and a required server name only from one that opened it under a hostname. A change that refuses connections or requests the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings (see "Scheduled tasks" for every revert). If the settings still block access from the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults return, without a confirmation (if they cannot be applied, they are tried again at every full hour): every hostname is accepted and no server name has to match, only TLS 1.3 is enabled, FIPS 140-3 mode is off, port 80 redirects to HTTPS, the `Strict-Transport-Security` header is the installation's default, the default update schedule applies from its next hour on, and certificates from Let's Encrypt are turned off. These defaults are less strict than the settings they replace: until the settings are saved again, the kiosk answers under any name and address that reaches it. The log retention period does not change. The certificate in force stays, and nothing renews it until they are turned on again on the TLS Certificate page.
 
 ## The visit log fails verification
 

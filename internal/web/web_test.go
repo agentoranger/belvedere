@@ -487,3 +487,36 @@ func TestRequestBodyOverLimitIsRejected(t *testing.T) {
 		t.Errorf("a body over that route's own limit: status %d, want 413", code)
 	}
 }
+
+// The service sends the Strict-Transport-Security header that the web server
+// hands over, once, and the header of the releases before it was a choice
+// when the web server hands over none or something that is no such header.
+func TestStrictTransportSecurityIsTheValueHandedOver(t *testing.T) {
+	t.Parallel()
+	handler := headers(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for handed, want := range map[string]string{
+		"":                                    EarlierHSTS,
+		"max-age=31536000":                    "max-age=31536000",
+		"max-age=3600; includeSubDomains":     "max-age=3600; includeSubDomains",
+		"max-age=0":                           "max-age=0",
+		"max-age=63072000; includeSubDomains": EarlierHSTS,
+		"max-age=":                            EarlierHSTS,
+		"max-age=-1":                          EarlierHSTS,
+		"max-age=123456789":                   EarlierHSTS,
+		"max-age=3600; preload":               EarlierHSTS,
+		"max-age=3600; includeSubDomains; preload": EarlierHSTS,
+		"max-age=3600\r\nX-Injected: 1":            EarlierHSTS,
+		"includeSubDomains":                        EarlierHSTS,
+		"MAX-AGE=3600":                             EarlierHSTS,
+	} {
+		r := httptest.NewRequest("GET", "/healthz", nil)
+		if handed != "" {
+			r.Header.Set(HSTSHeader, handed)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if got := w.Header().Values("Strict-Transport-Security"); len(got) != 1 || got[0] != want {
+			t.Errorf("handed %q: the response carries %q, want %q once", handed, got, want)
+		}
+	}
+}

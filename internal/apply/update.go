@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/system"
@@ -29,7 +30,7 @@ func question(ctx context.Context, p Paths, tools toolset, words []string, now t
 	}
 	problem := ""
 	if len(words) > 1 {
-		problem = judge(ctx, p, tools, words[1])
+		problem = judge(ctx, p, tools, words[1], now)
 	} else {
 		problem = proven(ctx, p.installed(), tools, now)
 	}
@@ -59,13 +60,18 @@ func moduleIn(root string, validated []system.Module) (string, error) {
 // judge returns why a program that is not installed yet would not serve what
 // is in force, or "". It must have a validated module whether or not FIPS
 // mode is on, so that the mode can be turned on without another build.
-func judge(ctx context.Context, p Paths, tools toolset, program string) string {
+func judge(ctx context.Context, p Paths, tools toolset, program string, now time.Time) string {
 	p.Caddy = program
 	st, _ := remembered(p)
 	st.CaddyFile = ""
-	st.inventory(ctx, p, tools)
+	st.inventory(ctx, p, tools, true, now)
 	if !st.Capabilities.Known() {
 		return "The web server's program does not answer."
+	}
+	// A build is installed only on what it answered: the update run's next
+	// start asks it again.
+	if open := st.Capabilities.Unsure; len(open) > 0 {
+		return "The web server's program gave no definite answer about " + strings.Join(open, ", ") + "."
 	}
 	if why := st.Capabilities.FIPSReady(); why != "" {
 		return why
@@ -89,8 +95,8 @@ func judge(ctx context.Context, p Paths, tools toolset, program string) string {
 // next. Nothing is saved: the root job's next run sees the new program itself.
 func proven(ctx context.Context, p Paths, tools toolset, now time.Time) string {
 	st, _ := remembered(p)
-	st.inventory(ctx, p, tools)
+	st.inventory(ctx, p, tools, false, now)
 	st.Verified, st.ACME.Certificate = nil, ""
-	st.check(ctx, p, tools, now)
+	st.check(ctx, p, tools, false, now)
 	return st.Verified.Problem
 }

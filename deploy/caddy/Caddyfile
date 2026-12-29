@@ -50,17 +50,21 @@ https:// {
 		# waits for it here and is answered by the new start: a tablet and a
 		# page that follows an update run ride the restart out.
 		lb_try_duration 15s
+		# A choice: the Strict-Transport-Security header, which the service
+		# sends as it is named here. No value that a client sent under this
+		# name reaches the service.
+		header_up X-Visitor-HSTS "max-age=31536000"
 	}
 }
 
 http:// {
 	# HTTP-01 validation of certificates from Let's Encrypt, which the ACME
 	# client answers itself while it orders one; at any other time nothing
-	# listens there and the path answers 502. Every other request is
-	# redirected to HTTPS.
+	# listens there and the path answers 502.
 	handle /.well-known/acme-challenge/* {
 		reverse_proxy 127.0.0.1:81
 	}
+	# Every other request is redirected to HTTPS.
 	handle {
 		redir https://{host}{uri} permanent
 	}

@@ -61,6 +61,19 @@ func served(p Paths) {
 	_ = keep(filepath.Join(p.Answers, system.ServedFile), certificate, 0o644)
 }
 
+// published copies the configuration that the web server runs to the folder
+// where the service reads it, for the Web Server page. The text is this
+// program's own, made from choices out of fixed lists, and names no secret.
+// One that is missing or over the size a page reads takes the copy away.
+func published(p Paths) {
+	copied := filepath.Join(p.Answers, system.ConfigFile)
+	if config, err := os.ReadFile(started(p)); err != nil || len(config) > system.MaxFile {
+		_ = os.Remove(copied)
+	} else {
+		_ = keep(copied, config, 0o644)
+	}
+}
+
 // healthy tries fifteen times, two seconds apart: half a minute if the web
 // server refuses connections, longer if attempts hit their five-second
 // timeout. The request never leaves the container, so the certificate,

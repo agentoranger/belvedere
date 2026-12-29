@@ -1115,9 +1115,25 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 	if err := b.desk.SaveWeb(web); err != nil {
 		t.Fatal(err)
 	}
-	if ran, ready := step(system.ACME{Method: system.MethodHTTP}); strings.Contains(ran, startedRun) ||
-		ready != "Port 80 is disabled on the Web Server page. HTTP-01 validation requires it." {
-		t.Errorf("HTTP-01 with port 80 closed: %q, %q", ran, ready)
+	// The service saves neither of the two beside the other. A request that
+	// names both all the same, as an earlier release wrote it, orders nothing.
+	if err := b.desk.SaveACME(system.ACME{Name: acmeName, Method: system.MethodHTTP}); err != system.PortClosed {
+		t.Errorf("HTTP-01 saved with port 80 closed: %v, want it refused for the port", err)
+	}
+	at = at.Add(3 * time.Minute)
+	b.run(at)
+	request := b.desk.Request()
+	request.Serial++
+	request.ACME.Method, request.ACME.Test = system.MethodHTTP, request.Serial
+	text, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.write(filepath.Join(b.paths.Data, system.Folder, system.RequestFile), string(text))
+	at = at.Add(3 * time.Minute)
+	if ran, status := b.run(at), b.desk.Status(); strings.Contains(ran, startedRun) || status.Problem != "" ||
+		status.ACME.Ready != "Port 80 is disabled on the Web Server page. HTTP-01 validation requires it." {
+		t.Errorf("HTTP-01 with port 80 closed: %q, %q, problem %q", ran, status.ACME.Ready, status.Problem)
 	}
 }
 

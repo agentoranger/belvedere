@@ -213,20 +213,20 @@ func TestNarrows(t *testing.T) {
 // reads one that uses nothing new, and refuses one that does.
 func TestRequestRecordsTheFormatItNeeds(t *testing.T) {
 	t.Parallel()
-	desk := openDesk(t)
-	if err := desk.SaveWeb(Defaults().Web); err != nil {
+	desk := earlierDesk(t)
+	if err := desk.SaveWeb(Defaults().Web.Earlier()); err != nil {
 		t.Fatal(err)
 	}
 	if r := desk.Request(); r.Version != 0 || r.Retry != 0 {
 		t.Errorf("a request without anything new: version %d, retry %d; want 0 and 0", r.Version, r.Retry)
 	}
-	if err := desk.SaveWeb(Defaults().Web); err != nil {
+	if err := desk.SaveWeb(Defaults().Web.Earlier()); err != nil {
 		t.Fatal(err)
 	}
 	if r := desk.Request(); r.Version != 1 || r.Retry != r.Serial {
 		t.Errorf("the same choices saved again: version %d, retry %d; want 1 and the serial %d", r.Version, r.Retry, r.Serial)
 	}
-	w := Defaults().Web
+	w := Defaults().Web.Earlier()
 	w.HTTP = HTTPOff
 	if err := desk.SaveWeb(w); err != nil {
 		t.Fatal(err)
@@ -259,6 +259,7 @@ func TestRequestRecordsTheFormatItNeeds(t *testing.T) {
 		read           bool
 	}{{2, 3, true}, {9, 0, false}, {-1, 0, false}, {0, 9, false}, {0, -1, false}} {
 		r := Defaults()
+		r.Web = r.Web.Earlier()
 		r.Version, r.Serial, r.Confirm, r.Retry = 1, 3, c.confirm, c.retry
 		text, _ := json.Marshal(r)
 		if _, err := ReadRequest(text); (err == nil) != c.read {
@@ -276,7 +277,7 @@ func TestRequestRecordsTheFormatItNeeds(t *testing.T) {
 
 func TestLogRetentionPeriod(t *testing.T) {
 	t.Parallel()
-	desk := openDesk(t)
+	desk := earlierDesk(t)
 	if days := desk.Look().LogDays(); days != 0 {
 		t.Errorf("the logs' retention period before the root job's first report is %d days, want 0", days)
 	}
@@ -312,8 +313,37 @@ func TestLogRetentionPeriod(t *testing.T) {
 
 func openDesk(t *testing.T) *Desk {
 	t.Helper()
+	desk, _ := deskIn(t)
+	return desk
+}
+
+// earlierDesk opens the desk of an installation that a release before the
+// HSTS header was a choice set up: the root job reports choices in force
+// that name no header.
+func earlierDesk(t *testing.T) *Desk {
+	t.Helper()
+	desk, answers := deskIn(t)
+	earlier(t, answers)
+	return desk
+}
+
+// earlier writes the root job's answer of such an installation.
+func earlier(t *testing.T, answers string) {
+	t.Helper()
+	active := Defaults().Web.Earlier()
+	text, err := json.Marshal(Status{Web: WebState{Active: &active}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(answers, StatusFile), text, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deskIn(t *testing.T) (desk *Desk, answers string) {
+	t.Helper()
 	folder := t.TempDir()
-	answers := filepath.Join(folder, "answers")
+	answers = filepath.Join(folder, "answers")
 	if err := errors.Join(os.MkdirAll(filepath.Join(folder, "data"), 0o700), os.Mkdir(answers, 0o755)); err != nil {
 		t.Fatal(err)
 	}
@@ -322,9 +352,9 @@ func openDesk(t *testing.T) *Desk {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	desk, err := Open(root, answers, "")
+	desk, err = Open(root, answers, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return desk
+	return desk, answers
 }

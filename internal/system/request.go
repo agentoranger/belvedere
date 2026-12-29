@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,14 +112,25 @@ type Web struct {
 	Restrict bool     `json:"restrict"`
 	Names    []string `json:"names"`
 	// PQC is the post-quantum mode (Modes), FIPS is FIPSRequired or empty,
-	// and HTTP is HTTPOff or empty. HeaderTimeout and IdleTimeout are
-	// seconds from their lists. Each empty value keeps the behaviour of a
-	// request saved before these existed.
+	// and HTTP is HTTPOff, HTTPChallenges or empty. HeaderTimeout and
+	// IdleTimeout are seconds from their lists. Each empty value keeps the
+	// behaviour of a request saved before these existed.
 	PQC           string `json:"pqc,omitempty"`
 	FIPS          string `json:"fips,omitempty"`
 	HTTP          string `json:"http,omitempty"`
 	HeaderTimeout int    `json:"header_timeout,omitempty"`
 	IdleTimeout   int    `json:"idle_timeout,omitempty"`
+	// StrictSNI refuses a request whose Host header is not the server name
+	// of its TLS connection.
+	StrictSNI bool `json:"strict_sni,omitempty"`
+	// HSTS is HSTSOn or HSTSOff, HSTSAge the header's max-age in seconds,
+	// from HSTSAges, and HSTSSubdomains its includeSubDomains. Without HSTS
+	// the other two are unset, and the header is web.EarlierHSTS; the choices
+	// that amount to that header are stored in this form, so that saving
+	// them changes nothing. HSTSOff keeps the other two for the page.
+	HSTS           string `json:"hsts,omitempty"`
+	HSTSAge        int    `json:"hsts_age,omitempty"`
+	HSTSSubdomains bool   `json:"hsts_subdomains,omitempty"`
 }
 
 // Updates is the schedule for automatic update runs.
@@ -143,7 +155,9 @@ type Updates struct {
 // Format 1 adds the post-quantum and FIPS modes, the HTTP listener, the two
 // timeouts, the browser's confirmation, the retry, and the choices for
 // certificates from Let's Encrypt. Format 2 adds the logs' retention period.
-const Format = 2
+// Format 3 adds port 80 for challenges only, the matching server name, the
+// HSTS header, and the two requests of the Verification card.
+const Format = 3
 
 // ErrNewer is returned for a request in a format newer than Format, as after
 // a rollback to an older release. Neither the service nor root acts on it.
@@ -175,6 +189,12 @@ type Request struct {
 	// LogDays is how many days the service log and the update log are kept,
 	// or 0 to leave the period in force (Status.LogDays) as it is.
 	LogDays int `json:"log_days,omitempty"`
+	// VerifyNow is the serial at which a fresh proof of what the web server
+	// serves was last requested, and RefreshNow the serial at which the web
+	// server's program was last to be asked again what it can do. Neither
+	// changes the web server.
+	VerifyNow  int64 `json:"verify_now,omitempty"`
+	RefreshNow int64 `json:"refresh_now,omitempty"`
 }
 
 // Values returns the values of a list of options.
@@ -188,17 +208,22 @@ func Values(options []Option) []string {
 
 // Defaults returns the request of an unchanged installation: TLS 1.3 only,
 // the post-quantum hybrid ahead of the classical groups, HTTP/1.1 and
-// HTTP/2, responses for every name, and an update run every night after
-// 02:00.
+// HTTP/2, responses for every name, HSTS for one year without subdomains,
+// and an update run every night after 02:00. An installation that an earlier
+// release set up keeps that release's header instead (Web.Earlier).
 func Defaults() Request {
-	return Request{
+	r := Request{
 		Web: Web{
 			Groups:   []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
 			Suites:   Values(Suites),
 			Compress: Values(Encodings),
+			HSTS:     HSTSOn,
+			HSTSAge:  31536000,
 		},
 		Updates: Updates{Automatic: true, Hour: 2, Delay: 30, Days: Values(Days)},
 	}
+	r.Version = r.needs()
+	return r
 }
 
 // pick returns the chosen values that are in the list, in list order and
@@ -264,7 +289,44 @@ func (w Web) Clean() (Web, error) {
 	if w.Restrict && len(names) == 0 {
 		return w, web.Problem("At least one hostname or address is required to restrict access.")
 	}
+	// A client names no server for an address, so no request for a listed
+	// address could match its connection's server name.
+	if at := slices.IndexFunc(names, Address); w.Restrict && w.StrictSNI && at >= 0 {
+		return w, web.Problem("Require matching TLS server name (SNI) refuses every request for the address " + names[at] +
+			": a client sends no server name for an address. Remove the address from the list, or clear the requirement.")
+	}
+	if w.StrictTransport() == web.EarlierHSTS {
+		w = w.Earlier()
+	}
 	return w, nil
+}
+
+// Address reports whether a name of the list is an IP address, for which a
+// TLS client sends no server name.
+func Address(name string) bool {
+	_, err := netip.ParseAddr(name)
+	return err == nil
+}
+
+// HTTP01 reports whether certificates from Let's Encrypt are set up with
+// HTTP-01 validation, which the certificate authority makes on port 80.
+func (a ACME) HTTP01() bool {
+	return a.Name != "" && a.Method == MethodHTTP
+}
+
+// PortClosed is why choices with port 80 disabled and HTTP-01 validation
+// cannot both be saved. Each of the two pages names the other, on which one
+// of the two is changed first.
+const PortClosed = web.Problem("Let's Encrypt validates the hostname by HTTP-01, which requires port 80. " +
+	"On the Web Server page, select Redirect to HTTPS or ACME challenges only for port 80. " +
+	"To disable port 80, first select another validation method on the TLS Certificate page, or disable Let's Encrypt there.")
+
+// portClosed returns PortClosed for a request that asks for both.
+func (r *Request) portClosed() error {
+	if r.Web.HTTP == HTTPOff && r.ACME.HTTP01() {
+		return PortClosed
+	}
+	return nil
 }
 
 // Clean returns the schedule in canonical form, or the problem with it.
@@ -314,8 +376,8 @@ func (r Request) Clean() (Request, error) {
 	}
 	// No page sends such a request. The root job reports it, after "Failed to
 	// read the saved settings: ", as it reports a file that is no request.
-	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || r.Confirm < 0 || r.Confirm > r.Serial || r.Retry < 0 || r.Retry > r.Serial || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial ||
-		r.ACME.Test < 0 || r.ACME.Test > r.Serial || r.ACME.Renew < 0 || r.ACME.Renew > r.Serial {
+	counted := []int64{r.Confirm, r.Retry, r.UpdateNow, r.Check, r.ACME.Test, r.ACME.Renew, r.VerifyNow, r.RefreshNow}
+	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || slices.ContainsFunc(counted, func(at int64) bool { return at < 0 || at > r.Serial }) {
 		return r, web.Problem("the serial numbers in the request file are out of order.")
 	}
 	return r, nil
@@ -325,6 +387,8 @@ func (r Request) Clean() (Request, error) {
 func (r Request) needs() int {
 	w := r.Web
 	switch {
+	case w.HTTP == HTTPChallenges || w.StrictSNI || w.HSTS != "" || r.VerifyNow != 0 || r.RefreshNow != 0:
+		return 3
 	case r.LogDays != 0:
 		return 2
 	case w.PQC != "" || w.FIPS != "" || w.HTTP != "" || w.HeaderTimeout != 0 || w.IdleTimeout != 0 || r.Confirm != 0 || r.Retry != 0 || r.ACME.on():
@@ -403,6 +467,9 @@ const (
 	// ServedFile is a copy of the certificate the web server serves, without
 	// its key.
 	ServedFile = "certificate.pem"
+	// ConfigFile is a copy of the configuration that the web server runs,
+	// which the root job generated and holds no secret.
+	ConfigFile = "Caddyfile"
 	// UpdateFile holds the outcome of the last update run, which Outcome
 	// reads.
 	UpdateFile = "status"
@@ -493,10 +560,22 @@ type Verification struct {
 	Group       string `json:"group,omitempty"`
 	Suite       string `json:"suite,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
-	// Checks counts the handshakes made, refusals included.
-	Checks  int    `json:"checks"`
+	// Checks counts the TLS handshakes made and Requests the HTTP requests,
+	// refusals included.
+	Checks   int `json:"checks"`
+	Requests int `json:"requests,omitempty"`
+	// QUIC is what a connection over QUIC showed while HTTP/3 is on:
+	// QUICPassed, or QUICUntested where the server has no client for one. A
+	// connection that failed is the Problem.
+	QUIC    string `json:"quic,omitempty"`
 	Problem string `json:"problem,omitempty"`
 }
+
+// The values of Verification.QUIC.
+const (
+	QUICPassed   = "passed"
+	QUICUntested = "untested"
+)
 
 // ReadRequest parses a request strictly: an unknown field, any data after
 // the request, or a choice outside the lists is an error. Both the service
