@@ -39,7 +39,7 @@
   <dt>Find host</dt><dd>Lists the people of the selected site whose name, username, or email contains the Host text.</dd>
 </dl>
 {{else if .Unassigned}}
-<p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p>
+{{template "unassigned"}}
 {{else}}
 <p class="note">A site is required to register a guest. <a href="/admin/sites">Add site</a></p>
 {{end}}
