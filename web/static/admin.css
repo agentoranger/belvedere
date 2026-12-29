@@ -496,12 +496,7 @@ details.card {
   margin-block-end: var(--gap-fields);
 }
 
-/* The Let's Encrypt form is one column, as wide as a line of help text. A
-   provider's additional fields are as wide as its credentials above them. */
-.acme > form.stack {
-  max-inline-size: 46rem;
-}
-
+/* A provider's additional fields are as wide as its credentials above them. */
 .provider > details > .stack {
   max-inline-size: none;
 

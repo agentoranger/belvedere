@@ -99,11 +99,14 @@ import. The others' forms stay in the page, so a choice needs no script. */}}
 {{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
 {{with .Record}}<p class="note">Publish this DNS record: <code id="record">{{.}}</code> {{template "copy" "record"}}</p>{{end}}
 </div>
-{{/* The parts are in the order in which they are filled in. Enter in a field
-presses a form's first button, which the hidden one makes a test: the first
-one that shows only lists a provider's fields. */ -}}
-<form method="post" action="/admin/certificate/acme" class="stack wide" data-guard>
+{{/* The parts are in the order in which they are filled in, in two columns
+where they fit: the certificate and how its hostname is validated, then the
+key, the agreement and the buttons. Enter in a field presses a form's first
+button, which the hidden one makes a test: the first one that shows only
+lists a provider's fields. */ -}}
+<form method="post" action="/admin/certificate/acme" class="split" data-guard>
   <button name="do" value="test" hidden></button>
+  <div class="stack wide">
   <fieldset>
     <legend>Certificate</legend>
     <label>Hostname <input name="name" value="{{.Form.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
@@ -126,7 +129,7 @@ one that shows only lists a provider's fields. */ -}}
       <label>Provider <select name="provider"{{if .Cataloged}} data-now{{end}}{{if not .Listed}} aria-describedby="provider-hint"{{end}}>{{range .Providers}}<option value="{{.Code}}"{{if eq .Code $.ACME.Code}} selected{{end}}>{{if .Name}}{{.Name}} ({{.Code}}){{else}}{{.Code}}{{end}}</option>{{end}}</select></label>
       {{if .Cataloged}}<button name="preview" value="provider" formnovalidate>{{icon "search"}}<span>Show fields</span></button>{{end}}
     </div>
-    {{if not .Cataloged}}<p class="note" id="provider-hint">The DNS providers are listed here once the ACME client is installed, within one minute.</p>
+    {{if not .Cataloged}}<p class="note" id="provider-hint">Listed once the ACME client is installed, within one minute.</p>
     {{else if not .Listed}}<p class="note" id="provider-hint">The ACME client does not list this provider.</p>
     {{else}}
       {{template "variables" .Credentials}}
@@ -134,10 +137,12 @@ one that shows only lists a provider's fields. */ -}}
         <summary>Additional configuration</summary>
         <div class="stack">{{template "variables" .Optional}}</div>
       </details>{{end}}
-      {{if not (or .Credentials .Optional)}}<p class="note">The ACME client lists no variable of this provider that can be entered here.</p>{{end}}
+      {{if not (or .Credentials .Optional)}}<p class="note">No variable of this provider can be entered here.</p>{{end}}
       {{if .Kept}}<label class="choice"><input type="checkbox" name="replace"> Replace the saved values <small>Removes every saved value that is left blank.</small></label>{{end}}
     {{end}}
   </fieldset>
+  </div>
+  <div class="stack wide">
   {{template "keys" .Form.Key}}
   {{/* The main button asks for a certificate until one is asked for with
   the agreement that the CA names: before the CA has named it, the button
@@ -148,8 +153,8 @@ one that shows only lists a provider's fields. */ -}}
   <fieldset>
     <legend>Subscriber Agreement</legend>
     {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
-    {{else}}<p class="note">The CA's subscriber agreement is shown here seconds after Get certificate or Test only.</p>{{end}}
-    <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
+    {{else}}<p class="note">Shown here seconds after Get certificate or Test only.</p>{{end}}
+    <p class="note">Certificate Transparency logs publish the hostname.</p>
   </fieldset>
   </div>
   <div class="actions">
@@ -161,9 +166,10 @@ one that shows only lists a provider's fields. */ -}}
   <div class="slot" id="progress"{{if $follows}} data-live="2"{{end}}>
   {{if .Lines}}<div>
     <ol class="steps">{{range .Lines}}<li class="{{.State}}">{{if eq .State "pass"}}{{icon "complete"}}{{else if eq .State "fail"}}{{icon "deny"}}{{else if eq .State "wait"}}{{icon "wait"}}{{else}}{{icon "queue"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol>
-    {{if .Busy}}<p class="note">A run takes from seconds to a few minutes, while the CA validates the hostname.</p>
+    {{if .Busy}}<p class="note">A run takes from seconds to a few minutes.</p>
     {{if and .On (ne $.Here .Name)}}<p class="note">After the install, open this page at <code>{{.Name}}</code>: the certificate does not cover <code>{{$.Here}}</code>.</p>{{end}}{{end}}
   </div>{{end}}
+  </div>
   </div>
 </form>
 </div>

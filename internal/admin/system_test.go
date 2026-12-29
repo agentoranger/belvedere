@@ -1663,7 +1663,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		`<button class="primary" name="do" value="on">`, `<button name="do" value="test"><svg`
 	buttons := func(what, body string, primary string, beside bool) {
 		t.Helper()
-		form := body[strings.Index(body, `action="/admin/certificate/acme" class="stack wide"`):]
+		form := body[strings.Index(body, `action="/admin/certificate/acme" class="split"`):]
 		if !strings.Contains(form[:strings.Index(form, `<fieldset>`)], first) {
 			t.Errorf("%s: the form does not begin with the hidden button that makes Enter save and test", what)
 		}
@@ -1671,7 +1671,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			t.Errorf("%s: want the primary button %s, and Test only beside it: %t: %s", what, primary, beside, form)
 		}
 	}
-	const unnamed = "The CA's subscriber agreement is shown here seconds after Get certificate or Test only."
+	const unnamed = "Shown here seconds after Get certificate or Test only."
 	if body := page(); !strings.Contains(body, unnamed) || strings.Contains(body, `name="terms"`) || strings.Contains(body, `<ol class="steps">`) {
 		t.Error("before the CA named its agreement, the card does not say which buttons bring it, has a box for it, or shows a progress of nothing")
 	} else {
@@ -1735,7 +1735,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	// The agreement and the progress of the test follow the test beside a
 	// form that is being filled in.
 	for _, want := range []string{`<div class="slot" id="agreement" data-live="2">`, `<div class="slot" id="progress" data-live="2">`, starting,
-		"A run takes from seconds to a few minutes, while the CA validates the hostname."} {
+		"A run takes from seconds to a few minutes."} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the answer to save and test lacks %s", want)
 		}
@@ -2040,7 +2040,7 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		return shown("the answer when "+what, w.Body.String())
 	}
 	const part, live, soon = `<fieldset class="provider" id="provider">`, `<fieldset class="provider" id="provider" data-live="2">`,
-		"The DNS providers are listed here once the ACME client is installed, within one minute."
+		"Listed once the ACME client is installed, within one minute."
 	const options = `<option value="cloudflare">Cloudflare (cloudflare)</option><option value="dnsupdate" selected>DNS Update (RFC2136) (dnsupdate)</option><option value="bare">bare</option>`
 	const unlisted, fields = "Provider must be one of the listed DNS providers.", "Successfully listed the fields of "
 
@@ -2101,7 +2101,7 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		t.Errorf("the answer to a chosen provider has a field of the provider shown before, marks a value as saved, or unfolds the additional configuration: %s", body)
 	}
 	if body := preview("a provider without variables is chosen", http.StatusOK, fields+"bare without saving the settings.", url.Values{"provider": {"bare"}, "method": {system.MethodHTTP}}); strings.Contains(body, `name="var.`) ||
-		!strings.Contains(body, "The ACME client lists no variable of this provider that can be entered here.") || !strings.Contains(body, `<option value="bare" selected>bare</option>`) ||
+		!strings.Contains(body, "No variable of this provider can be entered here.") || !strings.Contains(body, `<option value="bare" selected>bare</option>`) ||
 		!strings.Contains(body, `name="method" value="http" checked`) || strings.Contains(body, "<details") {
 		t.Errorf("the answer to a chosen provider without variables: want it chosen, with a note and no field: %s", body)
 	}
