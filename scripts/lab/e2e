@@ -450,6 +450,11 @@ updated_kiosk() {
   # The previous release's rotation, by its rules and Alpine's.
   in_kiosk 'logrotate --force /etc/logrotate.conf && ls /var/log/visitor/visitor.log-????????' ||
     fail 'the previous release did not rotate the service log to a file named for the day'
+  # What makes this an installation of the previous release for the next one
+  # is its root job's result. The job shares the update run's lock and gets
+  # its crontab line at the end of the first build, so an update started at
+  # once would find the kiosk as a new installation leaves it.
+  root_answers || fail 'the root job of the previous release wrote no result in 90 seconds'
 
   # Installed by the previous release's update script, container and
   # database. The address is readable, as an early release left it: the
@@ -473,8 +478,10 @@ updated_kiosk() {
   # configuration of its own.
   kiosk_until 90 "grep -q 'max-age=63072000; includeSubDomains' /etc/visitor/web/Caddyfile &&
       curl --silent --insecure --max-time 5 --output /dev/null --dump-header - https://127.0.0.1/healthz | tr -d '\r' |
-      grep -qix 'strict-transport-security: max-age=63072000; includeSubDomains'" ||
+      grep -qix 'strict-transport-security: max-age=63072000; includeSubDomains'" || {
+    in_kiosk 'grep -o "\"problem\":\"[^\"]*\"" /var/lib/visitor-update/system.json' || true
     fail 'the upgraded kiosk does not keep the Strict-Transport-Security header of the release that set it up'
+  }
 }
 
 # offered PROXY: has the kiosk ask this one of the lab's module proxies
