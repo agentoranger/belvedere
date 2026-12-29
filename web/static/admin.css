@@ -545,8 +545,9 @@ p.note,
 }
 
 /* A note right under the field that names it is its hint, closer to it than
-   to the next. */
-label:not(.choice) + [id$="-hint"] {
+   to the next, and notes that follow one another are one block. */
+label:not(.choice) + [id$="-hint"],
+p.note + p.note {
   margin-block-start: -.5rem;
 }
 
