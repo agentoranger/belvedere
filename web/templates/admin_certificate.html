@@ -37,8 +37,8 @@ shown stays too, or a tick on it would accept another one. */ -}}
     <dl>
       <dt>Public Key</dt><dd>{{.Key}}</dd>
       <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
-      <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
-      <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable{{else if .Responder}}Unavailable. Requires the issuer in the certificate chain.{{else}}Not offered. The certificate names no OCSP responder.{{end}}</dd>
+      <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}} &rarr; {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
+      <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable{{else if .Responder}}Unavailable. Requires the issuer in the certificate chain.{{else}}The certificate names no OCSP responder.{{end}}</dd>
       <dt>Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
     </dl>
   </div>

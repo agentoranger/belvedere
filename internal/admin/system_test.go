@@ -493,18 +493,23 @@ func TestCertificatePage(t *testing.T) {
 	if w := f.sendFiles(session, "", chainPEM(authority, answer)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "paired it with the private key of the CSR") {
 		t.Errorf("uploading the issued certificate again after a change that was undone: status %d, want 200 with \"paired it with the private key of the CSR\"", w.Code)
 	}
-	f.rootAnswers("", &certs.Bundle{Leaf: answer, Chain: []*x509.Certificate{authority}, Key: key})
+	above, _ := newAuthority(t, f.now)
+	f.rootAnswers("", &certs.Bundle{Leaf: answer, Chain: []*x509.Certificate{authority, above}, Key: key})
 	body = f.request("GET", certificatePath, session, nil).Body.String()
 	if strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
 		t.Error("the page still shows the CSR whose certificate is in force")
+	}
+	// The chain reads from the issuer upward.
+	if !strings.Contains(body, "<dt>Certificate Chain</dt><dd>Example Root &rarr; Example Root</dd>") {
+		t.Errorf("the page does not list the two certificates of the chain with an arrow between them: %s", body)
 	}
 	if !strings.Contains(body, `<dt>Subject Alternative Names</dt><dd class="lines under"><code>visitor.example.com</code></dd>`) || !strings.Contains(body, "<dt>Issuer</dt><dd>Example Root</dd>") {
 		t.Errorf("the page does not show the name and the issuer of the certificate in force: %s", body)
 	}
 	// A CA that publishes revocations only in CRLs names no responder, which
 	// is no fault of the certificate or of its chain.
-	if !strings.Contains(body, "<dt>OCSP Stapling</dt><dd>Not offered. The certificate names no OCSP responder.</dd>") {
-		t.Errorf("the page of a certificate that names no OCSP responder does not say that stapling is not offered: %s", body)
+	if !strings.Contains(body, "<dt>OCSP Stapling</dt><dd>The certificate names no OCSP responder.</dd>") {
+		t.Errorf("the page of a certificate that names no OCSP responder does not say so: %s", body)
 	}
 	if _, _, waiting := f.system.Pending(); waiting {
 		t.Error("the CSR is still pending after its certificate is in force")
