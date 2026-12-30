@@ -189,7 +189,7 @@ alone. The form's cards are laid out with them. */ -}}
     <div class="stack">
       <label class="choice"><input type="radio" name="admin_access" value=""{{if not .Web.AdminRestrict}} checked{{end}}> Allow all networks (default)</label>
       <label class="choice"><input type="radio" name="admin_access" value="restrict"{{if .Web.AdminRestrict}} checked{{end}}> Restrict to listed networks</label>
-      <label class="admin-listed">Administration networks <small>One address or CIDR range per line, up to 32.</small>
+      <label class="admin-listed">Admin networks <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="admin_networks" aria-describedby="admin-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.0/24">{{.AdminNetworks}}</textarea></label>
       <p class="note" id="admin-networks-hint">Every staff page, for Hosts and Administrators.</p>
       <p class="notice admin-listed">Save from an address included in the list.</p>
@@ -406,7 +406,7 @@ tab of the settings, in that order. */}}
     <div>
       <h3>Networks</h3>
       <dl>
-        <dt>Administration networks</dt><dd class="lines">{{range .Staff}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
+        <dt>Admin networks</dt><dd class="lines">{{range .Staff}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
         <dt>Kiosk networks</dt><dd class="lines">{{range .Guests}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
         <dt>Trusted proxies</dt><dd class="lines">{{range .Proxies}}<code>{{.}}</code>{{else}}None{{end}}</dd>
         <dt>Listening addresses</dt><dd class="lines">{{if eq .Listen "ipv4"}}IPv4 only{{else if eq .Listen "ipv6"}}IPv6 only{{else}}{{range .Addresses}}<code>{{.}}</code>{{else}}All{{end}}{{end}}</dd>

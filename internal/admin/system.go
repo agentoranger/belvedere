@@ -603,7 +603,7 @@ func universal(w system.Web) []string {
 		what string
 		on   bool
 		list []string
-	}{{"Administration", w.AdminRestrict, w.AdminNetworks}, {"Kiosk", w.KioskRestrict, w.KioskNetworks}} {
+	}{{"Admin", w.AdminRestrict, w.AdminNetworks}, {"Kiosk", w.KioskRestrict, w.KioskNetworks}} {
 		if all := system.Universal(list.list); list.on && all != "" {
 			family := "IPv4"
 			if strings.Contains(all, ":") {
@@ -631,9 +631,9 @@ func (h *Handler) shutOut(r *http.Request, clean system.Web, next system.Effecti
 	if next.Staff != nil && slices.Equal(was.Proxies, next.Proxies) {
 		switch address, ok := client(r); {
 		case !ok:
-			return "this browser's address could not be determined, so the Administration networks were not checked against it. Try again in one minute."
+			return "this browser's address could not be determined, so the Admin networks were not checked against it. Try again in one minute."
 		case !system.Covers(next.Staff, address):
-			return "this browser's address, " + address.String() + ", is not in the Administration networks. Add it, or open this page from a listed network."
+			return "this browser's address, " + address.String() + ", is not in the Admin networks. Add it, or open this page from a listed network."
 		}
 	}
 	if address := clean.Unassigned(h.local()); address != "" {

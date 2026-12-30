@@ -304,13 +304,13 @@ func TestNetworkChoicesAreChecked(t *testing.T) {
 		problem string
 	}{
 		"Administration without a list": {with(func(w *Web) { w.AdminRestrict = true }),
-			"Administration networks: at least one address or network is required."},
+			"Admin networks: at least one address or network is required."},
 		"the guest kiosk with an empty list": {with(func(w *Web) { w.KioskRestrict, w.KioskNetworks = true, []string{" ", ""} }),
 			"Kiosk networks: at least one address or network is required."},
 		"trusted proxies without one": {with(func(w *Web) { w.TrustProxies = true }),
 			"Trusted proxies: at least one address or network is required."},
 		"a hostname as a network": {with(func(w *Web) { w.AdminNetworks = []string{"staff.example.com"} }),
-			`Administration networks: invalid address or network "staff.example.com". Enter one IPv4 or IPv6 address or CIDR range per line, for example 192.0.2.0/24.`},
+			`Admin networks: invalid address or network "staff.example.com". Enter one IPv4 or IPv6 address or CIDR range per line, for example 192.0.2.0/24.`},
 		"a bad entry in a list that is not in use": {with(func(w *Web) { w.Proxies = []string{"192.0.2.10:8080"} }),
 			`Trusted proxies: invalid address or network "192.0.2.10:8080". Enter one IPv4 or IPv6 address or CIDR range per line, for example 192.0.2.0/24.`},
 		"every IPv4 address as a proxy": {with(func(w *Web) { w.TrustProxies, w.Proxies = true, []string{"192.0.2.10", "0.0.0.0/0"} }),

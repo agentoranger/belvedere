@@ -1122,7 +1122,7 @@ func networks(admin *browser, kiosk string) {
 	// one answers it and the other does not, however the path is written,
 	// and what both audiences need stays open.
 	admin.post("/admin/web", webDefaults("admin_access", "restrict", "admin_networks", elsewhere)).
-		shows("saving Administration networks without this browser's address", http.StatusBadRequest)
+		shows("saving Admin networks without this browser's address", http.StatusBadRequest)
 	restricted := []string{"admin_access", "restrict", "admin_networks", me, "kiosk_access", "restrict", "kiosk_networks", elsewhere}
 	save("restricting the staff pages to this client and the kiosk to another network", restricted...)
 	refused := newBrowser(kiosk, false).get("/")
@@ -1141,7 +1141,7 @@ func networks(admin *browser, kiosk string) {
 	want(status("/", "X-Forwarded-For", guest, "X-Visitor-Client", guest) == http.StatusForbidden &&
 		status("/admin/login", "X-Forwarded-For", other, "X-Visitor-Client", other) == http.StatusOK,
 		"a client that no list trusts as a proxy changed its address with a header")
-	passed("with both audiences restricted", "<dt>Administration networks</dt>", "@staff_elsewhere", "@kiosk_elsewhere")
+	passed("with both audiences restricted", "<dt>Admin networks</dt>", "@staff_elsewhere", "@kiosk_elsewhere")
 
 	// The same lists with this client trusted as a proxy: the address is the
 	// first from the right that is no trusted proxy's, whatever stands left

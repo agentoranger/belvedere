@@ -2324,7 +2324,7 @@ func TestWebServerNetworkChoices(t *testing.T) {
 	for _, want := range []string{
 		`<dt>This browser</dt><dd><code>192.0.2.1</code></dd>`, `<dt>This server</dt><dd class="lines"><code>192.0.2.5</code><code>2001:db8::5</code></dd>`,
 		`name="admin_access" value="" checked`, `name="kiosk_access" value="" checked`, `name="listen" value="" checked`, `name="trust_proxies">`,
-		`<dt>Administration networks</dt><dd class="lines">Any</dd>`, `<dt>Kiosk networks</dt><dd class="lines">Any</dd>`,
+		`<dt>Admin networks</dt><dd class="lines">Any</dd>`, `<dt>Kiosk networks</dt><dd class="lines">Any</dd>`,
 		`<dt>Trusted proxies</dt><dd class="lines">None</dd>`, `<dt>Listening addresses</dt><dd class="lines">All</dd>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -2346,14 +2346,14 @@ func TestWebServerNetworkChoices(t *testing.T) {
 		form url.Values
 		edit []func(*http.Request)
 	}{
-		{"Administration networks: at least one address or network is required.", with("admin_access", "restrict"), nil},
+		{"Admin networks: at least one address or network is required.", with("admin_access", "restrict"), nil},
 		{"Kiosk networks: invalid address or network &#34;kiosks.example.com&#34;.", with("kiosk_access", "restrict", "kiosk_networks", "kiosks.example.com"), nil},
 		{"Trusted proxies: 0.0.0.0/0 is every address.", with("trust_proxies", "on", "proxies", "0.0.0.0/0"), nil},
 		{"Trusted proxies: at least one address or network is required.", with("trust_proxies", "on"), nil},
 		{"Unknown choice of listening addresses.", with("listen", "sometimes"), nil},
 		{"At least one address is required to listen on selected addresses.", with("listen", "selected"), nil},
 		{"Failed to save the settings: 192.0.2.99 is not an address of this server.", with("listen", "selected", "addresses", "192.0.2.5\r\n192.0.2.99"), nil},
-		{"Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Administration networks.",
+		{"Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Admin networks.",
 			with("admin_access", "restrict", "admin_networks", "198.51.100.0/24\r\n2001:db8::/32"), nil},
 		{"Failed to save the settings: this browser&#39;s address could not be determined",
 			with("admin_access", "restrict", "admin_networks", "192.0.2.0/24"), []func(*http.Request){twice}},
@@ -2374,10 +2374,10 @@ func TestWebServerNetworkChoices(t *testing.T) {
 	w = f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
 		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\r\n::ffff:203.0.113.7", "listen", "selected", "addresses", "2001:DB8::5"))
 	for _, want := range []string{
-		`<dt>Administration networks</dt><dd class="lines"><code>0.0.0.0/0</code></dd>`,
+		`<dt>Admin networks</dt><dd class="lines"><code>0.0.0.0/0</code></dd>`,
 		`<dt>Kiosk networks</dt><dd class="lines"><code>198.51.100.0/24</code><code>203.0.113.7</code></dd>`,
 		`<dt>Listening addresses</dt><dd class="lines"><code>2001:db8::5</code></dd>`,
-		`<p class="notice">Administration networks include 0.0.0.0/0, which is every IPv4 address.</p>`,
+		`<p class="notice">Admin networks include 0.0.0.0/0, which is every IPv4 address.</p>`,
 		"<span>requests to the staff pages from networks that are not listed</span>", "<span>requests to the kiosk from networks that are not listed</span>",
 		"<span>connections to addresses of this server that are not selected</span>", "Saving these settings requires confirmation within 3 minutes.",
 	} {
@@ -2509,7 +2509,7 @@ func TestLetsEncryptOrderStandsWhenOnlyTheMethodChanges(t *testing.T) {
 }
 
 // Before the root job's first answer nothing is known to be in force, and no
-// proxy counts as trusted: the Administration networks are checked against
+// proxy counts as trusted: the Admin networks are checked against
 // the browser that saves them all the same, or the first minute after an
 // installation or an upgrade would accept a list that shuts it out.
 func TestAdministrationNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
@@ -2520,7 +2520,7 @@ func TestAdministrationNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
 		"admin_access": {"restrict"}, "admin_networks": {"198.51.100.0/24"}}
 	w := f.request("POST", "/admin/web", session, form)
 	if w.Code != http.StatusBadRequest || f.system.Request().Serial != 0 ||
-		!strings.Contains(w.Body.String(), "Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Administration networks.") {
+		!strings.Contains(w.Body.String(), "Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Admin networks.") {
 		t.Errorf("a list without this browser's address, saved before the root job's first answer: status %d and serial %d; want 400, the reason and nothing saved: %s",
 			w.Code, f.system.Request().Serial, w.Body)
 	}

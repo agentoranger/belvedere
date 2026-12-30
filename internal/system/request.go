@@ -373,7 +373,7 @@ func (w Web) cleanNetworks() (Web, error) {
 		entries *[]string
 		needed  bool
 	}{
-		{"Administration networks", &w.AdminNetworks, w.AdminRestrict},
+		{"Admin networks", &w.AdminNetworks, w.AdminRestrict},
 		{"Kiosk networks", &w.KioskNetworks, w.KioskRestrict},
 		{"Trusted proxies", &w.Proxies, w.TrustProxies},
 	} {
