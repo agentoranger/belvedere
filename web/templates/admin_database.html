@@ -1,96 +1,102 @@
 {{define "content"}}
 <p class="lead">Configure SQLite performance settings and run database maintenance. Saved settings take effect when the service restarts.</p>
 
-<div class="columns">
 <section class="card">
-<h2>Properties</h2>
-<dl>
-  <dt>SQLite</dt><dd>{{.Facts.SQLite}}</dd>
-  <dt>File</dt><dd><code>{{.Facts.File}}</code></dd>
-  <dt>Size</dt><dd>{{size .Facts.Size}} in {{count .Facts.Pages "page" "pages"}} of {{count .Facts.PageSize "byte" "bytes"}}</dd>
-  <dt>Free space</dt><dd>{{size .Facts.Free}}</dd>
-  <dt>Write-ahead log</dt><dd>{{size .Facts.Log}}</dd>
-  <dt>Schema</dt><dd>Migration {{.Facts.Schema}}</dd>
-</dl>
-</section>
-
-<section class="card">
-<h2>Maintenance</h2>
+<header>
+  <h2>Maintenance</h2>
+  <div class="actions">
+    <form method="post" action="/admin/database/run" class="actions">
+      <button name="action" value="check">{{icon "verified"}}<span>Check integrity</span></button>
+      <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
+      <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
+      <button name="action" value="compact">{{icon "package"}}<span>Compact</span></button>
+    </form>
+    {{if .Differs}}
+    <form method="post" action="/admin/database/restart"><button data-confirm="Restart the service? Requests from staff pages and kiosks are delayed for a few seconds.">{{icon "sync"}}<span>Restart service</span></button></form>
+    {{end}}
+  </div>
+</header>
 {{with .Damage}}<p class="problem">{{.}}</p>
-{{end}}<dl>
+{{end}}{{if .Differs}}
+<p class="notice">The saved settings differ from the active settings. They take effect when the service restarts.</p>
+{{end}}
+<dl class="glance">
+  <div><dt>SQLite</dt><dd>{{.Facts.SQLite}}</dd></div>
+  <div><dt>File</dt><dd><code>{{.Facts.File}}</code></dd></div>
+  <div><dt>Size</dt><dd>{{size .Facts.Size}} in {{count .Facts.Pages "page" "pages"}} of {{count .Facts.PageSize "byte" "bytes"}}</dd></div>
+  <div><dt>Free space</dt><dd>{{size .Facts.Free}}</dd></div>
+  <div><dt>Write-ahead log</dt><dd>{{size .Facts.Log}}</dd></div>
+  <div><dt>Schema</dt><dd>Migration {{.Facts.Schema}}</dd></div>
+</dl>
+<dl>
   <dt>Check integrity</dt><dd>Verifies every page and index.</dd>
   <dt>Checkpoint</dt><dd>Writes the log into the database file.</dd>
   <dt>Optimize</dt><dd>Updates query planner statistics.</dd>
   <dt>Compact</dt><dd>Removes free pages. Delays writes.</dd>
   <dt>Hash chain</dt><dd>See the <a href="/admin/verify">Visit Log Integrity</a> page.</dd>
 </dl>
-<form method="post" action="/admin/database/run" class="actions">
-  <button name="action" value="check">{{icon "verified"}}<span>Check integrity</span></button>
-  <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
-  <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
-  <button name="action" value="compact">{{icon "package"}}<span>Compact</span></button>
-</form>
 </section>
-</div>
 
+<form method="post" action="/admin/database" class="cards" data-guard>
 <section class="card">
 <h2>Performance Tuning</h2>
-<form method="post" action="/admin/database" class="stack wide" data-guard>
-  <fieldset>
-    <legend>Synchronous</legend>
-    <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every transaction is written to disk before it is confirmed; committed transactions survive a power loss.</small></label>
-    <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the directory is also synced. Slightly slower. For file systems that do not guarantee durability of directory entries.</small></label>
-    <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. The most recent transactions can be lost on power loss. The database is not corrupted.</small></label>
-  </fieldset>
-  <div class="fields">
+<fieldset>
+  <legend>Synchronous</legend>
+  <label class="choice full"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. A confirmed transaction is on disk and survives a power loss.</small></label>
+  <label class="choice full"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and syncs the directory. For file systems that can lose directory entries.</small></label>
+  <label class="choice full"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. A power loss can lose recent transactions but does not corrupt the database.</small></label>
+</fieldset>
+<fieldset>
+  <legend>Connections</legend>
+  <div class="fields full">
     <label>Cache size per connection
       <select name="cache">{{range .Caches}}<option value="{{.}}"{{if eq . $.Next.CacheMB}} selected{{end}}>{{.}} MB</option>{{end}}</select></label>
     <label>Busy timeout (seconds) <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" autocomplete="off"></label>
     <label>WAL autocheckpoint
       <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{count . "page" "pages"}}</option>{{end}}</select></label>
   </div>
-  <dl>
-    <dt>Defaults</dt><dd>FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages.</dd>
-    <dt>Busy timeout</dt><dd>How long a statement waits for a lock before it fails, 1 to 60 seconds.</dd>
-    <dt>WAL autocheckpoint</dt><dd>The log size at which it is written into the database file.</dd>
-  </dl>
-  <p class="actions">
-    <button class="primary">{{icon "save"}}<span>Save</span></button>
-    <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
-  </p>
+</fieldset>
+<dl>
+  <dt>Defaults</dt><dd>FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages.</dd>
+  <dt>Busy timeout</dt><dd>How long a statement waits for a lock before it fails, 1 to 60 seconds.</dd>
+  <dt>WAL autocheckpoint</dt><dd>The log size at which it is written into the database file.</dd>
+</dl>
+</section>
+<p class="save">
+  <button class="primary">{{icon "save"}}<span>Save</span></button>
+  <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
+</p>
 </form>
-{{if .Differs}}
-<p class="notice">The saved settings differ from the active settings. They take effect when the service restarts.</p>
-<form method="post" action="/admin/database/restart"><button data-confirm="Restart the service? Requests from staff pages and kiosks are delayed for a few seconds.">{{icon "sync"}}<span>Restart service</span></button></form>
-{{end}}
-</section>
-
-<div class="columns">
-<section class="card">
-<h2>Effective Configuration</h2>
-<dl>
-  <dt>Journal</dt><dd>{{.Facts.Journal}}</dd>
-  <dt>Synchronous</dt><dd>{{.Facts.Synchronous}}</dd>
-  <dt>Page cache</dt><dd>{{count .Facts.CacheKB}} KB</dd>
-  <dt>Busy timeout</dt><dd>{{count .Facts.BusyTimeout}} ms</dd>
-  <dt>WAL autocheckpoint</dt><dd>{{count .Facts.CheckpointPages "page" "pages"}}</dd>
-  <dt>Auto-vacuum</dt><dd>{{.Facts.AutoVacuum}}</dd>
-</dl>
-</section>
 
 <section class="card">
-<h2>Fixed Configuration</h2>
-<dl>
-  <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}Enabled. Reads do not wait for writes.{{else}}{{.Facts.Journal}}{{end}}</dd>
-  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}Enabled. Deleted details are overwritten.{{else}}Disabled{{end}}</dd>
-  <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}Enabled. A deleted user's sessions end.{{else}}Disabled{{end}}</dd>
-  <dt>Single writer</dt><dd>One connection serializes all writes.</dd>
-</dl>
-</section>
+<h2>Configuration</h2>
+<div class="sheet">
+  <div>
+    <h3>Effective Configuration</h3>
+    <dl>
+      <dt>Journal</dt><dd>{{.Facts.Journal}}</dd>
+      <dt>Synchronous</dt><dd>{{.Facts.Synchronous}}</dd>
+      <dt>Page cache</dt><dd>{{count .Facts.CacheKB}} KB</dd>
+      <dt>Busy timeout</dt><dd>{{count .Facts.BusyTimeout}} ms</dd>
+      <dt>WAL autocheckpoint</dt><dd>{{count .Facts.CheckpointPages "page" "pages"}}</dd>
+      <dt>Auto-vacuum</dt><dd>{{.Facts.AutoVacuum}}</dd>
+    </dl>
+  </div>
+  <div>
+    <h3>Fixed Configuration</h3>
+    <dl>
+      <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}Enabled. Reads do not wait for writes.{{else}}{{.Facts.Journal}}{{end}}</dd>
+      <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}Enabled. Deleted details are overwritten.{{else}}Disabled{{end}}</dd>
+      <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}Enabled. A deleted user's sessions end.{{else}}Disabled{{end}}</dd>
+      <dt>Single writer</dt><dd>One connection serializes all writes.</dd>
+    </dl>
+  </div>
 </div>
-
-<details class="card">
-<summary><h2>Compile Options</h2></summary>
-<p><code>{{range $i, $option := .Facts.Options}}{{if $i}} {{end}}{{$option}}{{end}}</code></p>
-</details>
+<div class="more">
+  <details>
+    <summary>Compile options</summary>
+    <p><code>{{range $i, $option := .Facts.Options}}{{if $i}} {{end}}{{$option}}{{end}}</code></p>
+  </details>
+</div>
+</section>
 {{end}}

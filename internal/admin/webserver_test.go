@@ -348,8 +348,8 @@ func TestWebServerPageListsSettingsInRows(t *testing.T) {
 	f := setup(t)
 	body := f.request("GET", "/admin/web", f.signIn(), nil).Body.String()
 	for _, want := range []string{
-		`<section class="card rows panel hosts">`, `<section class="card rows panel clients">`, `<section class="card rows panel networks">`,
-		`<section class="card rows panel http">`, `<section class="card rows panel tls">`,
+		`<section class="card panel hosts">`, `<section class="card panel clients">`, `<section class="card panel networks">`,
+		`<section class="card panel http">`, `<section class="card panel tls">`,
 		"<legend>Separate Hostnames</legend>\n    <div class=\"stack\">",
 		"<div class=\"about\">\n      <p class=\"note\">Requires one certificate that covers every hostname.</p>",
 		"A hostname has one policy, whatever the path.", "Up to 8 CA certificates. Trust two during a rotation.",
@@ -365,7 +365,8 @@ func TestWebServerPageListsSettingsInRows(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	// A group outside the row's two boxes would stand in no column of its row.
+	// A group's fields are in one box: what to know about the group would
+	// otherwise stand beside the last of them, not beside the first.
 	if groups, boxes := strings.Count(body, "<legend>")-1, strings.Count(body, "</legend>\n    <div class=\"stack"); groups != boxes || boxes == 0 {
 		t.Errorf("the page has %d groups of settings and %d with their fields in a box, want one box in each", groups, boxes)
 	}

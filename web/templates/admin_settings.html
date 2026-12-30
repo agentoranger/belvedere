@@ -2,53 +2,63 @@
 <p class="lead">Configure the organization name, the public address, and how long guest details and logs are retained.</p>
 
 <form method="post" action="/admin/settings" class="cards" data-guard>
-  <div class="flow">
-  <section class="card stack wide">
-  <h2>Organization</h2>
-  <label>Name <input name="organization" value="{{.Organization}}" maxlength="60" placeholder="Example Aerospace" autocomplete="organization" aria-describedby="organization-hint"></label>
-  <p class="note" id="organization-hint">Displayed on the kiosk and the staff pages. Default: {{application}}.</p>
-  </section>
+  <section class="card">
+  <fieldset>
+    <legend>Organization</legend>
+    <label>Name <input name="organization" value="{{.Organization}}" maxlength="60" placeholder="Example Aerospace" autocomplete="organization" aria-describedby="organization-hint"></label>
+    <p class="note" id="organization-hint">Displayed on the kiosk and the staff pages. Default: {{application}}.</p>
+  </fieldset>
 
-  <section class="card stack wide">
-  <h2>Public Address</h2>
-  <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="https://visitor.example.com" spellcheck="false" autocomplete="off" aria-describedby="address-hint"></label>
-  <p class="note" id="address-hint">The HTTPS address for staff and kiosks, without a path.</p>
-  <p class="note">Required for Sign in with Microsoft.</p>
-  <p class="note">Restore and reset require its hostname as confirmation.</p>
-  <dl>
-    <dt>Current address</dt><dd><code>{{.Here}}</code></dd>
-    {{with .Callback}}<dt>Redirect URI</dt><dd><code>{{.}}</code></dd>
-  {{end}}</dl>
-  </section>
+  <fieldset>
+    <legend>Public Address</legend>
+    <div class="stack">
+      <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="https://visitor.example.com" spellcheck="false" autocomplete="off" aria-describedby="address-hint"></label>
+      <p class="note" id="address-hint">The HTTPS address for staff and kiosks, without a path.</p>
+      <dl>
+        <dt>Current address</dt><dd><code>{{.Here}}</code></dd>
+        {{with .Callback}}<dt>Redirect URI</dt><dd><code>{{.}}</code></dd>
+      {{end}}</dl>
+    </div>
+    <div class="about">
+      <p class="note">Required for Sign in with Microsoft.</p>
+      <p class="note">Restore and reset require its hostname as confirmation.</p>
+    </div>
+  </fieldset>
 
-  <section class="card stack wide">
-  <h2>Data Retention</h2>
-  <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="retention-hint"></label>
-  <p class="note" id="retention-hint">Guest details of older visits are permanently deleted.</p>
-  <p class="note">Guest details: name, company, email, host, purpose, U.S. person.</p>
-  <p class="note">The visit's events remain in the visit log.</p>
-  <p class="note">Deletion starts within one minute, at 500 visits per minute.</p>
-  <dl>
-    <dt>Blank</dt><dd>Details are never deleted.</dd>
-    <dt>Maximum</dt><dd>36,500 days.</dd>
-  </dl>
-  </section>
+  <fieldset>
+    <legend>Data Retention</legend>
+    <div class="stack">
+      <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="retention-hint"></label>
+      <p class="note" id="retention-hint">Guest details of older visits are permanently deleted.</p>
+      <dl>
+        <dt>Blank</dt><dd>Details are never deleted.</dd>
+        <dt>Maximum</dt><dd>36,500 days.</dd>
+      </dl>
+    </div>
+    <div class="about">
+      <p class="note">Guest details: name, company, email, host, purpose, U.S. person.</p>
+      <p class="note">The visit's events remain in the visit log.</p>
+      <p class="note">Deletion starts within one minute, at 500 visits per minute.</p>
+    </div>
+  </fieldset>
 
-  <section class="card stack wide">
-  <h2>Log Retention</h2>
-  {{if .Reported}}
-  <label>Log retention period (days) <input name="log_days" value="{{.LogDays}}" inputmode="numeric" maxlength="4" required autocomplete="off" aria-describedby="log_days-hint"></label>
-  <p class="note" id="log_days-hint">Older log files are permanently deleted, within one minute.</p>
-  {{else}}
-  <p class="note">The current period is reported within one minute.</p>
-  {{end}}
-  <p class="note">Applies to the <a href="/admin/log">service log</a> and the update log.</p>
-  <dl>
-    <dt>Minimum</dt><dd>30 days.</dd>
-    <dt>Maximum</dt><dd>3,650 days.</dd>
-  </dl>
+  <fieldset>
+    <legend>Log Retention</legend>
+    <div class="stack">
+      {{if .Reported}}
+      <label>Log retention period (days) <input name="log_days" value="{{.LogDays}}" inputmode="numeric" maxlength="4" required autocomplete="off" aria-describedby="log_days-hint"></label>
+      <p class="note" id="log_days-hint">Older log files are permanently deleted, within one minute.</p>
+      {{else}}
+      <p class="note">The current period is reported within one minute.</p>
+      {{end}}
+      <dl>
+        <dt>Minimum</dt><dd>30 days.</dd>
+        <dt>Maximum</dt><dd>3,650 days.</dd>
+      </dl>
+    </div>
+    <p class="note about">Applies to the <a href="/admin/log">service log</a> and the update log.</p>
+  </fieldset>
   </section>
-  </div>
 
   <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>

@@ -2,89 +2,94 @@
 <p class="lead">Configure the web server's TLS certificate.</p>
 {{template "answer" .Answer}}
 {{/* The card of the active certificate follows a change until it is confirmed
-or undone. The ACME client's card, and what its form shows of the client,
-follow a request until the client has run; the form itself stays as it is
-while it is being filled in. An agreement that is shown stays too, or a tick
-on it would accept another one. */ -}}
+or undone. Its renewal, and what the form shows of the ACME client, follow a
+request until the client has run, and then the whole page is renewed; the
+form itself stays as it is while it is being filled in. An agreement that is
+shown stays too, or a tick on it would accept another one. */ -}}
 {{$follows := or .Answer.Waiting .ACME.Busy}}
 
-<div class="board certificate">
-<section class="card served" id="served"{{if .Answer.Pending}} data-live="2"{{end}}>
-<h2>Active Certificate</h2>
-{{with .Served}}
-{{if not $.Covered}}<p class="problem">Does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
-<dl>
-  <dt>Subject</dt><dd>{{.Subject}}</dd>
-  <dt>Subject Alternative Names</dt><dd class="lines">{{range .Names}}<code>{{.}}</code>{{end}}</dd>
-  <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
-  {{template "validity" $}}
-  <dt>Public Key</dt><dd>{{.Key}}</dd>
-  <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
-  <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
-  <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable{{else if .Responder}}Unavailable. Requires the issuer in the certificate chain.{{else}}Not offered. The certificate names no OCSP responder.{{end}}</dd>
-  <dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
-</dl>
-{{else}}
-<p class="note">The active certificate is displayed here within one minute.</p>
-{{end}}
-</section>
-
-<div class="renewal">
-{{with .ACME}}{{if .Name}}
-<section class="card" id="renewal"{{if $follows}} data-live="2"{{end}}>
-<h2>Let's Encrypt</h2>
-<dl>
-  <dt>Status</dt><dd>{{if .Busy}}In progress{{else if not .On}}Disabled{{else if .Paused}}Paused{{else}}Enabled{{end}}</dd>
-  <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
-  {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
-  {{if and (not .On) $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
-  {{if and .On .Next}}<dt>Next attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
-  {{with .Succeeded}}<dt>Last success</dt><dd>{{.}}</dd>{{end}}
-  {{with .Ordered}}{{if .Problem}}<dt>Last failure</dt><dd class="fail">{{.When}}</dd>{{end}}{{end}}
-  {{with .State.Client}}<dt>ACME client</dt><dd>{{.}}</dd>{{end}}
-  {{if .State.Binding}}<dt>Account binding</dt><dd>Configured</dd>{{end}}
-</dl>
+<div class="cards">
+<section class="card" id="served"{{if .Answer.Pending}} data-live="2"{{end}}>
+<header>
+  <h2>Active Certificate</h2>
+  {{with .ACME}}{{if .Name}}<div class="actions">
+    {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Check renewal</span></button></form>
+    <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume renewal{{else}}Pause renewal{{end}}</span></button></form>{{end}}
+    <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>Disable Let's Encrypt</span></button></form>
+  </div>{{end}}{{end}}
+</header>
+{{if and .Served (not .Covered)}}<p class="problem">Does not cover <code>{{.Here}}</code>. Browsers display a security warning.</p>{{end}}
 {{/* The root job's reasons are long, so each has a box of its own. */ -}}
-{{with .Ordered}}{{if .Problem}}<p class="problem">{{.Problem}}</p>{{end}}{{end}}
-{{with .State.Uninstalled}}<p class="problem">Not installed: {{.}}</p>{{end}}
-<div class="actions">
-  {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Check renewal</span></button></form>
-  <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume renewal{{else}}Pause renewal{{end}}</span></button></form>{{end}}
-  <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>Disable</span></button></form>
+{{with .ACME}}{{if .Name}}{{with .Ordered}}{{if .Problem}}<p class="problem">{{.Problem}}</p>{{end}}{{end}}
+{{with .State.Uninstalled}}<p class="problem">Not installed: {{.}}</p>{{end}}{{end}}{{end}}
+<div class="sheet">
+  {{with .Served}}<div>
+    <h3>Certificate</h3>
+    <dl>
+      <dt>Subject</dt><dd>{{.Subject}}</dd>
+      <dt>Subject Alternative Names</dt><dd class="lines under">{{range .Names}}<code>{{.}}</code>{{end}}</dd>
+      <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
+      {{template "validity" $}}
+    </dl>
+  </div>
+  <div>
+    <h3>Key and Chain</h3>
+    <dl>
+      <dt>Public Key</dt><dd>{{.Key}}</dd>
+      <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
+      <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
+      <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable{{else if .Responder}}Unavailable. Requires the issuer in the certificate chain.{{else}}Not offered. The certificate names no OCSP responder.{{end}}</dd>
+      <dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+    </dl>
+  </div>
+  {{else}}<div>
+    <h3>Certificate</h3>
+    <p class="note">The active certificate is displayed here within one minute.</p>
+  </div>
+  {{end}}<div id="renewal"{{if $follows}} data-live="2"{{end}}>
+    <h3>Renewal</h3>
+    <dl>
+      {{with .ACME}}{{if .Name}}<dt>Method</dt><dd>Let's Encrypt</dd>
+      <dt>Status</dt><dd>{{if .Busy}}In progress{{else if not .On}}Disabled{{else if .Paused}}Paused{{else}}Enabled{{end}}</dd>
+      <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
+      {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
+      {{if and (not .On) $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
+      {{if and .On .Next}}<dt>Next attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
+      {{with .Succeeded}}<dt>Last success</dt><dd>{{.}}</dd>{{end}}
+      {{with .Ordered}}{{if .Problem}}<dt>Last failure</dt><dd class="fail">{{.When}}</dd>{{end}}{{end}}
+      {{with .State.Client}}<dt>ACME client</dt><dd>{{.}}</dd>{{end}}
+      {{if .State.Binding}}<dt>Account binding</dt><dd>Configured</dd>{{end}}
+      {{else}}<dt>Method</dt><dd>Manual</dd>
+      {{if $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
+      {{end}}{{end}}
+    </dl>
+    {{if not .ACME.Name}}<p class="note">Replace the certificate before it expires.</p>{{end}}
+  </div>
 </div>
 </section>
-{{else}}
-<section class="card">
-<h2>Renewal</h2>
-<dl>
-  <dt>Method</dt><dd>Manual</dd>
-  {{if $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
-</dl>
-<p class="note">Replace the certificate before it expires.</p>
-</section>
-{{end}}{{end}}
 
 {{with .Pending}}
 <section class="card">
-<h2>Certificate Signing Request</h2>
+<header>
+  <h2>Certificate Signing Request</h2>
+  <div class="actions">
+    <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
+    <button type="button" data-copy="request">{{icon "duplicate"}}<span aria-live="polite">Copy CSR</span></button>
+    <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
+  </div>
+</header>
 <p class="note">Import the certificate that the CA issues for this CSR.</p>
 <p class="note">The CSR is retained until that certificate is active.</p>
 <textarea id="request" class="pem" rows="7" readonly spellcheck="false" aria-label="CSR">{{.}}</textarea>
-<div class="actions">
-  <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
-  <button type="button" data-copy="request">{{icon "duplicate"}}<span aria-live="polite">Copy CSR</span></button>
-  <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
-</div>
 </section>
 {{end}}
-</div>
 
 {{/* One way to replace the certificate shows at a time, starting with the
 one in use: Let's Encrypt once set up and in an answer to its form, else an
 import. The others' forms stay in the page, so a choice needs no script. */}}
 <section class="card replace">
 <h2>Replace Certificate</h2>
-<fieldset class="segmented">
+<fieldset class="tabs">
   <legend>Source</legend>
   <label><input type="radio" name="source" value="acme"{{if .ACME.Chosen}} checked{{end}}> Let's Encrypt</label>
   <label><input type="radio" name="source" value="import"{{if not .ACME.Chosen}} checked{{end}}> Import</label>
@@ -93,7 +98,7 @@ import. The others' forms stay in the page, so a choice needs no script. */}}
 </fieldset>
 
 {{with .ACME}}
-<div class="source acme">
+<div class="stack wide acme">
 <p class="note">Issues and renews a publicly trusted certificate for one hostname.</p>
 <div class="slot">
 {{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
@@ -104,7 +109,7 @@ where they fit: the certificate and how its hostname is validated, then the
 key, the agreement and the buttons. Enter in a field presses a form's first
 button, which the hidden one makes a test: the first one that shows only
 lists a provider's fields. */ -}}
-<form method="post" action="/admin/certificate/acme" class="split" data-guard>
+<form method="post" action="/admin/certificate/acme" class="columns" data-guard>
   <button name="do" value="test" hidden></button>
   <div class="stack wide">
   <fieldset>
@@ -147,16 +152,14 @@ lists a provider's fields. */ -}}
   {{/* The main button asks for a certificate until one is asked for with
   the agreement that the CA names: before the CA has named it, the button
   brings the agreement, and then it turns certificates on, which also tests
-  what is not tested. The agreement is in a slot, so that it comes when the
-  first test ends beside a form that is being filled in. */ -}}
-  <div class="slot" id="agreement"{{if and $follows (not .State.Terms)}} data-live="2"{{end}}>
-  <fieldset>
+  what is not tested. The agreement comes when the first test ends, beside
+  a form that is being filled in. */ -}}
+  <fieldset id="agreement"{{if and $follows (not .State.Terms)}} data-live="2"{{end}}>
     <legend>Subscriber Agreement</legend>
     {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
     {{else}}<p class="note">Displayed within seconds of Get certificate or Test only.</p>{{end}}
     <p class="note">Certificate Transparency logs publish the hostname.</p>
   </fieldset>
-  </div>
   <div class="actions">
     {{if .Get}}<button class="primary" name="do" value="on">{{icon "lock"}}<span>Get certificate</span></button>
     {{if not .On}}<button name="do" value="test">{{icon "verified"}}<span>Test only</span></button>{{end}}
@@ -175,37 +178,39 @@ lists a provider's fields. */ -}}
 </div>
 {{end}}
 
-<div class="source import">
+<div class="stack wide import">
 {{if .Pending}}<p class="note">For the pending CSR, omit the private key. It is stored on the server.</p>{{end}}
 {{template "import" "/admin/certificate"}}
 {{template "confirms"}}
 </div>
 
-<div class="source request">
+<div class="stack wide request">
 {{if .Pending}}
 <p class="note">A CSR is pending. Import the issued certificate, or discard the CSR to generate another.</p>
 {{else}}
 <p class="note">Generates a private key and a CSR to submit to the CA.</p>
 <p class="note">The private key remains on the server.</p>
-<form method="post" action="/admin/certificate/request" class="split" data-guard>
+<form method="post" action="/admin/certificate/request" class="columns" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="stack">
     <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
     {{template "keys" .Key}}
+    <button class="primary">{{icon "key"}}<span>Generate CSR</span></button>
   </div>
-  <div class="span actions"><button class="primary">{{icon "key"}}<span>Generate CSR</span></button></div>
 </form>
 {{end}}
 </div>
 
-<div class="source self">
+<div class="stack wide self">
 <p class="note">Valid for two years. Browsers display a warning until the certificate is trusted.</p>
-<form method="post" action="/admin/certificate/self" class="split" data-guard>
+<form method="post" action="/admin/certificate/self" class="columns" data-guard>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  {{template "keys" .Key}}
-  <div class="span actions"><button class="primary">{{icon "lock"}}<span>Generate and install</span></button></div>
+  <div class="stack">
+    {{template "keys" .Key}}
+    <button class="primary">{{icon "lock"}}<span>Generate and install</span></button>
+  </div>
 </form>
 {{template "confirms"}}
 </div>

@@ -14,12 +14,12 @@
 
 <section class="card">
 <h2>Verify Integrity</h2>
-<form method="post" action="/admin/verify" class="stack wide">
-  <p class="note">Verifies the hash chain, every visit's details, every purge, and every Agreement text.</p>
-  <p class="note">Enter a recorded chain head to verify that the visit log still contains it.</p>
-  <p class="note">If the head is not found, the alert remains until a head that the visit log contains is entered.</p>
+<p class="note">Verifies the hash chain, every visit's details, every purge, and every Agreement text.</p>
+<p class="note">Enter a recorded chain head to verify that the visit log still contains it.</p>
+<p class="note">If the head is not found, the alert remains until a head that the visit log contains is entered.</p>
+<form method="post" action="/admin/verify" class="filters">
   <label>Sequence number (optional) <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
-  <label>Hash (optional) <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
+  <label class="grow">Hash (optional) <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
   <button class="primary">{{icon "verified"}}<span>Verify visit log</span></button>
 </form>
 {{if .Ran}}

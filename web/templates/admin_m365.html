@@ -2,19 +2,22 @@
 <p class="lead">Configure the Microsoft Entra ID app registration that connects {{application}} to Microsoft 365.</p>
 
 <form method="post" action="/admin/m365" class="cards" data-guard>
-  <div class="flow">
-  <section class="card stack wide">
-  <h2>App Registration</h2>
+  <div class="columns">
+  <div class="cards">
+  <section class="card">
   {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. Microsoft 365 is not used until this page is saved.</p>{{end}}
-  <label>Cloud
-    <select name="cloud">
-      <option value="commercial"{{if eq .Cloud "commercial"}} selected{{end}}>Commercial and GCC</option>
-      <option value="gcchigh"{{if eq .Cloud "gcchigh"}} selected{{end}}>GCC High</option>
-      <option value="other"{{if eq .Cloud "other"}} selected{{end}}>Other (custom endpoints)</option>
-    </select>
-  </label>
-  <label>Directory (tenant) ID <input name="tenant" value="{{.Tenant}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-  <label>Application (client) ID <input name="client" value="{{.ClientID}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <fieldset>
+    <legend>App Registration</legend>
+    <label>Cloud
+      <select name="cloud">
+        <option value="commercial"{{if eq .Cloud "commercial"}} selected{{end}}>Commercial and GCC</option>
+        <option value="gcchigh"{{if eq .Cloud "gcchigh"}} selected{{end}}>GCC High</option>
+        <option value="other"{{if eq .Cloud "other"}} selected{{end}}>Other (custom endpoints)</option>
+      </select>
+    </label>
+    <label>Directory (tenant) ID <input name="tenant" value="{{.Tenant}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+    <label>Application (client) ID <input name="client" value="{{.ClientID}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  </fieldset>
   <fieldset class="other">
     <legend>Custom Endpoints</legend>
     <label>Sign-in endpoint <input name="login" value="{{.Login}}" maxlength="255" placeholder="https://login.example.com" autocomplete="off" spellcheck="false"></label>
@@ -25,7 +28,14 @@
 
   {{/* Its buttons submit forms of their own, which stand after this one. */}}
   <section class="card">
-  <h2>Certificate</h2>
+  <header>
+    <h2>Certificate</h2>
+    <div class="actions">
+      {{if .Active}}<a class="button" href="/admin/m365/certificate.cer">{{icon "download"}}<span>Download certificate</span></a>{{end}}
+      {{if .Next}}<button form="discard" data-confirm="Discard the pending certificate? Its private key is deleted.">{{icon "deny"}}<span>Discard pending certificate</span></button>
+      {{else}}<button form="generate"{{if not .Active}} class="primary"{{end}}>{{icon "key"}}<span>{{if .Active}}Generate new certificate{{else}}Generate certificate{{end}}</span></button>{{end}}
+    </div>
+  </header>
   {{with .Active}}
   <dl>
     <dt>Validity Period</dt><dd>Until {{.Until}} &middot; {{if lt .Days 0}}<span class="fail">Expired</span>{{else}}{{count .Days "day" "days"}}{{end}}</dd>
@@ -42,12 +52,8 @@
   {{end}}
   <p class="note">Valid for two years. No client secret is used.</p>
   <p class="note">The private key remains on the server, not in backups.</p>
-  <div class="actions">
-    {{if .Active}}<a class="button" href="/admin/m365/certificate.cer">{{icon "download"}}<span>Download certificate</span></a>{{end}}
-    {{if .Next}}<button form="discard" data-confirm="Discard the pending certificate? Its private key is deleted.">{{icon "deny"}}<span>Discard pending certificate</span></button>
-    {{else}}<button form="generate"{{if not .Active}} class="primary"{{end}}>{{icon "key"}}<span>{{if .Active}}Generate new certificate{{else}}Generate certificate{{end}}</span></button>{{end}}
-  </div>
   </section>
+  </div>
 
   <section class="card">
   <h2>Microsoft Entra Setup</h2>
@@ -97,7 +103,12 @@
 {{else}}<form id="generate" method="post" action="/admin/m365/certificate" hidden></form>{{end}}
 
 <section class="card">
-<h2>Permissions</h2>
+<header>
+  <h2>Permissions</h2>
+  <form method="post" action="/admin/m365/check" class="actions">
+    <button>{{icon "sync"}}<span>Test connection</span></button>
+  </form>
+</header>
 <p class="note">Microsoft Graph application permissions. {{if .Checked}}Last verified: {{.Checked}}.{{else}}Not verified since the service started.{{end}}</p>
 {{if .Unnamed}}<p class="notice">The access token did not list the granted permissions. The status shows what is required, not what is granted.</p>{{end}}
 <div class="scroll">
@@ -122,9 +133,6 @@
   <dt>Remove</dt><dd>Remove it from the app registration.</dd>
 </dl>
 <p class="note">Uses the saved settings. Save any changes first.</p>
-<form method="post" action="/admin/m365/check" class="actions">
-  <button>{{icon "sync"}}<span>Test connection</span></button>
-</form>
 </section>
 
 <section class="card">

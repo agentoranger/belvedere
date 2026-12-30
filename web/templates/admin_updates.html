@@ -4,28 +4,25 @@
 {{template "answer" .Answer}}
 {{/* The page follows a run, and a change to the web server until it is confirmed
 or undone: no run starts before that. */ -}}
-<div class="cards" id="run"{{if .Busy}} data-live="1"{{else if .Answer.Pending}} data-live="2"{{end}}>
-<div class="columns">
-<section class="card">
-<h2>Deployment Status</h2>
-<dl>
-  <dt>Release</dt><dd><code>{{.Version}}</code></dd>
-  {{with .Caddy.Program.Version}}<dt>Web server</dt><dd>Caddy <code>{{.}}</code></dd>{{end}}
-  <dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{else}}Not scheduled{{end}}</dd>
-  {{if and .Next .Later}}<dt>Random delay</dt><dd>Up to {{.Later}}</dd>{{end}}
-  <dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd>
+<section class="card" id="run"{{if .Busy}} data-live="1"{{else if .Answer.Pending}} data-live="2"{{end}}>
+<header>
+  <h2>Deployment Status</h2>
+  <div class="actions">
+    <form method="post" action="/admin/updates/run"><button class="primary"{{if .Busy}} disabled{{end}}>{{icon "sync"}}<span>Update now</span></button></form>
+    <form method="post" action="/admin/updates/check"><button{{if .Busy}} disabled{{end}}>{{icon "search"}}<span>Check for updates</span></button></form>
+  </div>
+</header>
+<dl class="glance">
+  <div><dt>Release</dt><dd><code>{{.Version}}</code></dd></div>
+  {{with .Caddy.Program.Version}}<div><dt>Web server</dt><dd>Caddy <code>{{.}}</code></dd></div>{{end}}
+  <div><dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{else}}Not scheduled{{end}}</dd></div>
+  {{if and .Next .Later}}<div><dt>Random delay</dt><dd>Up to {{.Later}}</dd></div>{{end}}
+  <div><dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd></div>
 </dl>
 {{if and .Caddy.Program.Version (not .Caddy.Name)}}<p class="note">Caddy is the Alpine package. An update builds the newest version.</p>
 {{end}}<p class="note">A build that fails its health check is rolled back.</p>
 <p class="note">Check for updates makes no changes.</p>
-<div class="actions">
-  <form method="post" action="/admin/updates/run"><button class="primary"{{if .Busy}} disabled{{end}}>{{icon "sync"}}<span>Update now</span></button></form>
-  <form method="post" action="/admin/updates/check"><button{{if .Busy}} disabled{{end}}>{{icon "search"}}<span>Check for updates</span></button></form>
-</div>
-</section>
-
-<section class="card">
-<h2>Last Update</h2>
+<h3>Last Update</h3>
 {{if or .Notes .Ended}}
 {{if .Failed}}<p class="problem">The last update failed.</p>{{end}}
 {{with .Ended}}<p class="note">Ended {{.}}.</p>{{end}}
@@ -37,8 +34,6 @@ or undone: no run starts before that. */ -}}
 <p class="note">No update has run.</p>
 {{end}}
 </section>
-</div>
-</div>
 
 {{if or .Output .Busy}}
 <section class="card">
@@ -49,30 +44,39 @@ or undone: no run starts before that. */ -}}
 </section>
 {{end}}
 
-<section class="card">
+<form method="post" action="/admin/updates" class="cards" data-guard>
+<section class="card switched">
 <h2>Update Schedule</h2>
-<form method="post" action="/admin/updates" class="stack wide switched" data-guard>
-  <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Enable automatic updates <small>Recommended. When disabled, no updates are installed, including security updates, until Update now is selected.</small></label>
-  <div class="fields">
-  <label>Start time ({{.Zone}})
-    <select name="hour">{{range .Hours}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-  <label>Random delay
-    <select name="delay">{{range .Delays}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<fieldset>
+  <legend>Automatic Updates</legend>
+  <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Enable automatic updates <small>Recommended.</small></label>
+  <p class="note about">When disabled, updates are installed only by Update now, security updates included.</p>
+</fieldset>
+<fieldset>
+  <legend>Time</legend>
+  <div class="stack">
+    <label>Start time ({{.Zone}})
+      <select name="hour">{{range .Hours}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label>Random delay
+      <select name="delay">{{range .Delays}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
   </div>
-  <fieldset>
-    <legend>Days</legend>
-    <div class="fields short">
-    {{range .Days}}<label class="choice"><input type="checkbox" name="day" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
-    {{end}}
-    </div>
-  </fieldset>
-  <p class="note">The random delay spreads the load on package mirrors.</p>
-  <p class="note">Default: 2:00 AM daily, random delay up to 30 minutes.</p>
-  <p class="note">A new release restarts the service once. Kiosk requests wait and complete after the restart.</p>
-  <p class="note">A new web server interrupts connections for up to three seconds.</p>
-  <button class="primary">{{icon "save"}}<span>Save</span></button>
-</form>
+  <div class="about">
+    <p class="note">The random delay spreads the load on package mirrors.</p>
+    <p class="note">Default: 2:00 AM daily, random delay up to 30 minutes.</p>
+  </div>
+</fieldset>
+<fieldset>
+  <legend>Days</legend>
+  <div class="fields short full">
+  {{range .Days}}<label class="choice"><input type="checkbox" name="day" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+  {{end}}
+  </div>
+</fieldset>
+<p class="note">A new release restarts the service once. Kiosk requests wait and complete after the restart.</p>
+<p class="note">A new web server interrupts connections for up to three seconds.</p>
 </section>
+<p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+</form>
 
 <section class="card">
 <h2>Components</h2>

@@ -2,26 +2,28 @@
 <p class="lead">Configure the theme, and the kiosk's logo, welcome message, and background. Sign-in pages keep the {{application}} colors.</p>
 
 <section class="card">
-<h2>Themes</h2>
-<form method="post" action="/admin/appearance" class="presets">
-  {{range .Presets}}<button name="preset" value="{{.Name}}"{{if .On}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>
-    <svg viewBox="0 0 96 40" aria-hidden="true" focusable="false">
-      <rect width="48" height="40" fill="{{.Light.Surface}}"/><circle cx="17" cy="20" r="8" fill="{{.Light.Ink}}"/><circle cx="33" cy="20" r="8" fill="{{.Light.Accent}}"/>
-      <rect x="48" width="48" height="40" fill="{{.Dark.Surface}}"/><circle cx="63" cy="20" r="8" fill="{{.Dark.Ink}}"/><circle cx="79" cy="20" r="8" fill="{{.Dark.Accent}}"/>
-    </svg>
-    <span>{{.Name}}</span>
-  </button>
-  {{end}}
-</form>
-</section>
-
-<section class="card">
-<h2>Mode</h2>
-<form method="post" action="/admin/appearance" class="presets">
-  <button name="mode" value="light"{{if eq .Mode "light"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Light mode</button>
-  <button name="mode" value="dark"{{if eq .Mode "dark"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Dark mode</button>
-  <button name="mode" value="auto"{{if eq .Mode "auto"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Follow device</button>
-</form>
+<h2>Theme</h2>
+<fieldset>
+  <legend>Presets</legend>
+  <form method="post" action="/admin/appearance" class="presets full">
+    {{range .Presets}}<button name="preset" value="{{.Name}}"{{if .On}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>
+      <svg viewBox="0 0 96 40" aria-hidden="true" focusable="false">
+        <rect width="48" height="40" fill="{{.Light.Surface}}"/><circle cx="17" cy="20" r="8" fill="{{.Light.Ink}}"/><circle cx="33" cy="20" r="8" fill="{{.Light.Accent}}"/>
+        <rect x="48" width="48" height="40" fill="{{.Dark.Surface}}"/><circle cx="63" cy="20" r="8" fill="{{.Dark.Ink}}"/><circle cx="79" cy="20" r="8" fill="{{.Dark.Accent}}"/>
+      </svg>
+      <span>{{.Name}}</span>
+    </button>
+    {{end}}
+  </form>
+</fieldset>
+<fieldset>
+  <legend>Mode</legend>
+  <form method="post" action="/admin/appearance" class="presets">
+    <button name="mode" value="light"{{if eq .Mode "light"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Light mode</button>
+    <button name="mode" value="dark"{{if eq .Mode "dark"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Dark mode</button>
+    <button name="mode" value="auto"{{if eq .Mode "auto"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Follow device</button>
+  </form>
+</fieldset>
 </section>
 
 <section class="card">
@@ -29,8 +31,8 @@
 <form method="post" action="/admin/appearance" class="stack wide" data-now>
   <p class="note">Three colors for light mode and three for dark mode. All other colors are derived from them.</p>
   <div class="columns">
-    <fieldset class="look-light sample">
-      <legend>Light</legend>
+    <div class="look-light sample">
+      <strong>Light</strong>
       <div class="fields short">
         <label>Ink <input type="color" name="light_ink" value="{{.Theme.Light.Ink}}"></label>
         <label>Accent <input type="color" name="light_accent" value="{{.Theme.Light.Accent}}"></label>
@@ -41,9 +43,9 @@
         <p>{{range .Icons}}{{icon .}}{{end}}</p>
         <p><span class="button primary">Check in</span> <span class="button">Check out</span></p>
       </div>
-    </fieldset>
-    <fieldset class="look-dark sample">
-      <legend>Dark</legend>
+    </div>
+    <div class="look-dark sample">
+      <strong>Dark</strong>
       <div class="fields short">
         <label>Ink <input type="color" name="dark_ink" value="{{.Theme.Dark.Ink}}"></label>
         <label>Accent <input type="color" name="dark_accent" value="{{.Theme.Dark.Accent}}"></label>
@@ -54,12 +56,12 @@
         <p>{{range .Icons}}{{icon .}}{{end}}</p>
         <p><span class="button primary">Check in</span> <span class="button">Check out</span></p>
       </div>
-    </fieldset>
+    </div>
   </div>
 
   <fieldset>
     <legend>Style</legend>
-    <div class="filters">
+    <div class="filters full">
       <label>Corners
         <select name="corners">
           <option value="square"{{if eq .Theme.Corners "square"}} selected{{end}}>Square</option>
@@ -75,7 +77,7 @@
       </label>
       <label>Icon fill opacity <input name="tint" value="{{.Theme.Tint}}" required inputmode="numeric" maxlength="2" autocomplete="off" aria-describedby="tint-hint"></label>
     </div>
-    <p class="note" id="tint-hint">Icon fill opacity: 0 to 40 percent.</p>
+    <p class="note full" id="tint-hint">Icon fill opacity: 0 to 40 percent.</p>
   </fieldset>
 
   <button class="primary">{{icon "save"}}<span>Save theme</span></button>
@@ -83,12 +85,14 @@
 </section>
 
 <section class="card">
-<h2>Welcome Message</h2>
-<form method="post" action="/admin/appearance/welcome" class="stack wide" data-guard>
-  <label>Message (optional) <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off" aria-describedby="welcome-hint"></label>
-  <p class="note" id="welcome-hint">Displayed below the logo on the kiosk's start page. Maximum 200 characters.</p>
-  <button class="primary">{{icon "save"}}<span>Save message</span></button>
-</form>
+<fieldset>
+  <legend>Welcome Message</legend>
+  <form method="post" action="/admin/appearance/welcome" class="filters full" data-guard>
+    <label class="grow">Message (optional) <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off" aria-describedby="welcome-hint"></label>
+    <button class="primary">{{icon "save"}}<span>Save message</span></button>
+  </form>
+  <p class="note full" id="welcome-hint">Displayed below the logo on the kiosk's start page. Maximum 200 characters.</p>
+</fieldset>
 </section>
 
 <div class="columns">

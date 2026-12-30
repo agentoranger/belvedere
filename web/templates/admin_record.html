@@ -41,8 +41,11 @@
 
 <section class="card">
 <h2>Agreement Version {{.NDA.ID}}</h2>
-<p class="note">Published {{.Published}} by {{.NDA.PublishedBy}}.</p>
-<p class="note">SHA-256 of the text: <code>{{.NDA.SHA256}}</code></p>
+<dl class="glance">
+  <div><dt>Published</dt><dd>{{.Published}}</dd></div>
+  <div><dt>Published by</dt><dd>{{.NDA.PublishedBy}}</dd></div>
+  <div><dt>SHA-256</dt><dd><code>{{.NDA.SHA256}}</code></dd></div>
+</dl>
 <div class="nda">
   {{range .Text}}<p>{{.}}</p>
   {{end}}

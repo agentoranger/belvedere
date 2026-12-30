@@ -498,7 +498,7 @@ func TestCertificatePage(t *testing.T) {
 	if strings.Contains(body, "-----BEGIN CERTIFICATE REQUEST-----") {
 		t.Error("the page still shows the CSR whose certificate is in force")
 	}
-	if !strings.Contains(body, `<dt>Subject Alternative Names</dt><dd class="lines"><code>visitor.example.com</code></dd>`) || !strings.Contains(body, "<dt>Issuer</dt><dd>Example Root</dd>") {
+	if !strings.Contains(body, `<dt>Subject Alternative Names</dt><dd class="lines under"><code>visitor.example.com</code></dd>`) || !strings.Contains(body, "<dt>Issuer</dt><dd>Example Root</dd>") {
 		t.Errorf("the page does not show the name and the issuer of the certificate in force: %s", body)
 	}
 	// A CA that publishes revocations only in CRLs names no responder, which
@@ -1664,7 +1664,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		`<button class="primary" name="do" value="on">`, `<button name="do" value="test"><svg`
 	buttons := func(what, body string, primary string, beside bool) {
 		t.Helper()
-		form := body[strings.Index(body, `action="/admin/certificate/acme" class="split"`):]
+		form := body[strings.Index(body, `action="/admin/certificate/acme" class="columns"`):]
 		if !strings.Contains(form[:strings.Index(form, `<fieldset>`)], first) {
 			t.Errorf("%s: the form does not begin with the hidden button that makes Enter save and test", what)
 		}
@@ -1735,7 +1735,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	// The agreement and the progress of the test follow the test beside a
 	// form that is being filled in.
-	for _, want := range []string{`<div class="slot" id="agreement" data-live="2">`, `<div class="slot" id="progress" data-live="2">`, starting,
+	for _, want := range []string{`<fieldset id="agreement" data-live="2">`, `<div class="slot" id="progress" data-live="2">`, starting,
 		"A run takes from seconds to a few minutes."} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the answer to save and test lacks %s", want)
@@ -1773,7 +1773,7 @@ func TestLetsEncryptCard(t *testing.T) {
 		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Subscriber agreement: accept it above, then select Get certificate.</span></li>", `<li class="wait">`,
 		"<dd>lego 5.5.2</dd>", `value="rsa3072" checked`,
 		`<option value="cloudflare">Cloudflare (cloudflare)</option><option value="dnsupdate" selected>DNS Update (RFC2136) (dnsupdate)</option><option value="bare">bare</option>`,
-		"<dt>Account binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>", `<div class="slot" id="agreement">`, `<div class="slot" id="progress">`} {
+		"<dt>Account binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>", `<fieldset id="agreement">`, `<div class="slot" id="progress">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card lacks %q", want)
 		}

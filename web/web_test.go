@@ -488,7 +488,7 @@ func TestStaffFieldsHaveAnEdge(t *testing.T) {
 // closes. A disclosure inside a card is not a card and has no heading.
 func TestACardThatOpensHasAHeading(t *testing.T) {
 	t.Parallel()
-	summary := regexp.MustCompile(`<details class="card[^"]*">\s*(<summary>[^\n]*)`)
+	summary := regexp.MustCompile(`<details class="card[^"]*"[^>]*>\s*(<summary>[^\n]*)`)
 	found := 0
 	for page, text := range templates(t, "templates/admin_*.html") {
 		for _, match := range summary.FindAllStringSubmatch(string(text), -1) {

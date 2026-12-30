@@ -378,7 +378,7 @@ func staffPages(t *testing.T, b *browsertest.Browser) {
 	b.Open(server.URL + "/admin/appearance")
 	b.Wait("the Appearance page with the dark mode button", loaded+` && !!`+dark, patience)
 	// The custom theme's samples show light and dark whatever the page mode.
-	if schemes := b.Do(`['.look-light', '.look-dark'].map((s) => getComputedStyle(document.querySelector('fieldset' + s)).colorScheme).join(' ')`); schemes != "light dark" {
+	if schemes := b.Do(`['.look-light', '.look-dark'].map((s) => getComputedStyle(document.querySelector('.sample' + s)).colorScheme).join(' ')`); schemes != "light dark" {
 		t.Errorf("the two samples of the custom theme have the color schemes %q, want \"light dark\"", schemes)
 	}
 	b.Do(typed("input[name=color]", "#123456"))
@@ -699,8 +699,8 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	defects := `(() => {
 		for (const folded of document.querySelectorAll('details')) folded.open = true;
 		// A card whose first field disables its feature is measured enabled.
-		for (const box of document.querySelectorAll('.switched > label:first-of-type > input')) box.checked = true;
-		for (const list of document.querySelectorAll('.switched > label:first-of-type > select')) list.selectedIndex ||= 1;
+		for (const box of document.querySelectorAll('.switched > :is(label, fieldset):first-of-type input[type=checkbox]')) box.checked = true;
+		for (const list of document.querySelectorAll('.switched > :is(label, fieldset):first-of-type select')) list.selectedIndex ||= 1;
 		const found = [];
 		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
 		const shown = (el) => el.getClientRects().length > 0;
@@ -896,7 +896,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		t.Helper()
 		b.Resize(width, 900)
 		b.Open(server.URL + "/admin/web")
-		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
+		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main .card')`, 5*time.Second)
 	}
 	view := func(section string) {
 		t.Helper()
@@ -915,8 +915,8 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			const named = (box) => box.classList[box.classList.length - 1];
 			const shown = (box) => box.getClientRects().length > 0;
 			const place = (box) => box.getBoundingClientRect();
-			for (const box of document.querySelectorAll('.board :is(.card, .tabs)')) at[named(box)] = place(box);
-			const gap = parseFloat(getComputedStyle(document.querySelector('.board')).rowGap);
+			for (const box of document.querySelectorAll('.web :is(.card, .tabs)')) at[named(box)] = place(box);
+			const gap = parseFloat(getComputedStyle(document.querySelector('.web')).rowGap);
 			const near = (a, b) => Math.abs(a - b) <= 1;
 			const under = (box, above) => near(at[box].top, at[above].bottom + gap) && near(at[box].left, at[above].left);
 			const all = (selector, held) => [...document.querySelectorAll(selector)].filter(shown).every(held);
@@ -927,14 +927,14 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			};
 
 			const only = (section) => [...document.querySelectorAll('.panel')].filter(shown).map(named).join() === section;
-			const whole = () => all('.tabs label, .rows legend', single);
+			const whole = () => all('.tabs label, .panel legend', single);
 			const saves = () => shown(document.querySelector('.save'));
 			const fits = () => document.documentElement.scrollWidth <= document.documentElement.clientWidth;
 			// Every explanation and every value that is no name, on one line,
 			// also in what a card folds away.
 			const plain = () => {
-				for (const folded of document.querySelectorAll('.board details')) folded.open = true;
-				return all('.board :is(dd:not(:has(code)), p.note)', single);
+				for (const folded of document.querySelectorAll('.web details')) folded.open = true;
+				return all('.web :is(dd:not(:has(code)), p.note)', single);
 			};
 
 			// The Verification card: its buttons beside its title, and its facts
@@ -952,7 +952,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 
 			// A section's rows: what to know about a group stands beside its
 			// fields or under them, or all of a row is stacked.
-			const rows = (how) => all('.rows > fieldset', (row) => {
+			const rows = (how) => all('.panel > fieldset', (row) => {
 				const [name, fields, about] = ['legend', '.stack', '.about'].map((part) => row.querySelector(':scope > ' + part)).map((part) => part && place(part));
 				const left = place(row).left;
 				if (!near(name.left, left)) return false;
@@ -1306,7 +1306,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	}
 	f.rootLists(cloudflareLists, updateLists)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
-	b.Wait("the ACME client to run, and its providers with the fields of the chosen one", `document.querySelector('#renewal dd').textContent === 'In progress' && !document.querySelector('#answer[data-live]') &&
+	b.Wait("the ACME client to run, and its providers with the fields of the chosen one", `document.querySelector('#renewal dd:nth-of-type(2)').textContent === 'In progress' && !document.querySelector('#answer[data-live]') &&
 		[...document.querySelectorAll('select[name=provider][data-now] option')].map((option) => option.value).join() === 'cloudflare,dnsupdate' && !document.querySelector('#provider[data-live]') &&
 		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' && window.kept === true &&
 		document.querySelector('#progress .steps').textContent.startsWith('Test: running for ')`, patience)
@@ -1317,7 +1317,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 	open()
 	f.rootServes(served)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Running: true}})
-	b.Wait("the certificate that is active now, while the ACME client runs", `!!document.querySelector('#renewal[data-live]') && document.querySelector('.served').textContent.includes('Self-signed')`, patience)
+	b.Wait("the certificate that is active now, while the ACME client runs", `!!document.querySelector('#renewal[data-live]') && document.querySelector('#served').textContent.includes('Self-signed')`, patience)
 
 	// When the run ends, the whole page is current: a certificate that the
 	// run brought shows as the active one without a reload.
@@ -1330,7 +1330,7 @@ func TestLetsEncryptFormShowsItsTestInABrowser(t *testing.T) {
 		Tested: &system.ACMERun{At: f.now, Serial: f.system.Request().Serial, Steps: []system.Step{{Name: "Order", Problem: "refused"}}}}})
 	b.Wait("the result of the test", `!document.querySelector('[data-live]') && window.kept === true && document.querySelector('.acme').textContent.includes('The credentials are missing.') &&
 		document.querySelector('.acme form .steps')?.textContent === 'Order: refused' && !!document.querySelector('.acme form input[name=terms]') &&
-		document.querySelector('.served').textContent.includes('brought.example.com') &&
+		document.querySelector('#served').textContent.includes('brought.example.com') &&
 		document.querySelector('.acme form input[name="var.DNSUPDATE_NAMESERVER"]')?.type === 'password' &&
 		document.querySelector('.acme form .actions button.primary').value === 'on' && document.querySelectorAll('.acme form .actions button').length === 2`, patience)
 	if contact, asks := b.Do(`document.querySelector('input[name=contact]').value`), b.Do(asksFirst); contact != "new@example.com" || asks != true {
@@ -1403,7 +1403,7 @@ func providerFields(t *testing.T, b *browsertest.Browser) {
 	}
 	b.Open(server.URL + "/admin/certificate")
 	b.Wait("the TLS Certificate page of a new installation", loaded+` && !!document.querySelector('select[name=provider][data-now]')`, patience)
-	b.Click(`.segmented input[value="acme"]`)
+	b.Click(`.tabs input[value="acme"]`)
 	if !shown(`input[name="var.DNSUPDATE_NAMESERVER"]`) || !shown(`input[name="var.DNSUPDATE_TSIG_SECRET"]`) || shown("button[name=preview]") || shown(".acme form > button[hidden]") {
 		t.Error("the form does not open on the default provider's fields, the additional ones too, or shows a button that is for a browser without the script, or the hidden one")
 	}
@@ -1454,10 +1454,11 @@ func providerFields(t *testing.T, b *browsertest.Browser) {
 	}
 }
 
-// The TLS Certificate page puts the active certificate beside its renewal in
-// a laptop's window and above it in a narrow one, the ways to replace it
-// below. One way shows at a time, an import first; the DNS provider only
-// for DNS-01. The fingerprint's lines are copied as one value.
+// The TLS Certificate page lists the active certificate and its renewal in
+// the groups of one card, beside one another as far as the window holds
+// them, the ways to replace it below. One way shows at a time, an import
+// first; the DNS provider only for DNS-01. The fingerprint's lines are
+// copied as one value.
 func TestCertificatePageInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1474,20 +1475,19 @@ func TestCertificatePageInABrowser(t *testing.T) {
 	box := func(selector string) string {
 		return fmt.Sprint(b.Do(`(() => { const r = document.querySelector('` + selector + `').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)].join(); })()`))
 	}
-	for width, beside := range map[int]bool{1920: true, 1366: true, 768: false} {
+	for width, columns := range map[int]int{1920: 3, 1366: 2, 768: 1} {
 		b.Resize(width, 900)
 		b.Open(server.URL + "/admin/certificate")
-		b.Wait("the TLS Certificate page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
+		b.Wait("the TLS Certificate page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main .card')`, 5*time.Second)
 		layout := b.Do(`(() => {
-			const [served, side, replace] = ['.served', '.renewal', '.replace'].map((s) => document.querySelector(s).getBoundingClientRect());
-			const near = (a, b) => Math.abs(a - b) <= 1;
+			const [served, replace] = ['#served', '.replace'].map((s) => document.querySelector(s).getBoundingClientRect());
+			const groups = [...document.querySelectorAll('#served .sheet > div')].map((group) => group.getBoundingClientRect());
 			const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth;
-			const besides = near(served.top, side.top) && near(served.bottom, side.bottom) && side.left > served.right;
-			const stacked = side.top > served.bottom && near(side.left, served.left);
-			return [fits, besides, stacked, near(replace.left, served.left) && replace.top > Math.max(served.bottom, side.bottom)].join();
+			const inside = groups.every((group) => group.left >= served.left && group.right <= served.right);
+			return [fits, new Set(groups.map((group) => Math.round(group.left))).size, inside, Math.abs(replace.left - served.left) <= 1 && replace.top > served.bottom].join();
 		})()`)
-		if want := fmt.Sprintf("true,%t,%t,true", beside, !beside); layout != want {
-			t.Errorf("at %d pixels wide: fits, beside, stacked, replace below are %v, want %s (served %s, side %s)", width, layout, want, box(".served"), box(".renewal"))
+		if want := fmt.Sprintf("true,%d,true,true", columns); layout != want {
+			t.Errorf("at %d pixels wide: fits, columns of groups, groups inside the card, replace below are %v, want %s (card %s, renewal %s)", width, layout, want, box("#served"), box("#renewal"))
 		}
 	}
 
@@ -1500,17 +1500,17 @@ func TestCertificatePageInABrowser(t *testing.T) {
 	if got := panels(); got != "import" {
 		t.Errorf("the page opens on %q, want only the import", got)
 	}
-	// The Source buttons are one joined row: each shares its neighbor's edge.
-	joined := `(() => { const r = [...document.querySelectorAll('.segmented > label')].map((l) => l.getBoundingClientRect());
-		return r.slice(1).every((b, i) => Math.abs(b.left - r[i].right) <= 1 && Math.abs(b.top - r[i].top) <= 1); })()`
-	if b.Do(joined) != true {
-		t.Error("the Source buttons are apart, or not in one row")
+	// The Source tabs are one row, as the Web Server page's.
+	row := `(() => { const r = [...document.querySelectorAll('.replace > .tabs > label')].map((l) => l.getBoundingClientRect());
+		return r.length === 4 && r.slice(1).every((b, i) => b.left >= r[i].right && Math.abs(b.top - r[i].top) <= 1); })()`
+	if b.Do(row) != true {
+		t.Error("the Source tabs are not four in one row")
 	}
-	b.Click(`.segmented input[value="self"]`)
+	b.Click(`.tabs input[value="self"]`)
 	if got := panels(); got != "self" || !shown(`.self textarea[name="names"]`) {
 		t.Errorf("choosing Self-signed shows %q, want only its form", got)
 	}
-	b.Click(`.segmented input[value="acme"]`)
+	b.Click(`.tabs input[value="acme"]`)
 	if got := panels(); got != "acme" || !shown(".provider") {
 		t.Errorf("choosing Let's Encrypt shows %q, or no DNS provider under DNS-01", got)
 	}

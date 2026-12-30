@@ -1,13 +1,15 @@
 {{define "content"}}
 {{if .Steps}}
 <section class="card">
-<h2>Setup Checklist</h2>
+<header>
+  <h2>Setup Checklist</h2>
+  <form method="post" action="/admin/setup/dismiss" class="actions"><button>{{icon "deny"}}<span>Dismiss checklist</span></button></form>
+</header>
 <p class="note">{{.StepsDone}} of {{len .Steps}} steps completed. The checklist is hidden when all steps are complete.</p>
 <ol class="steps">
   {{range .Steps}}<li{{if .Done}} class="done"{{end}}>{{if .Done}}{{icon "complete"}}{{else}}{{icon "wait"}}{{end}}<span>{{.Text}}</span>{{if not .Done}} <a href="{{.Link}}">{{.LinkText}}</a>{{end}}</li>
   {{end}}
 </ol>
-<form method="post" action="/admin/setup/dismiss" class="actions"><button>{{icon "deny"}}<span>Dismiss checklist</span></button></form>
 </section>
 {{end}}
 
@@ -24,8 +26,10 @@
 
 <div class="columns">
 <section class="card">
-<h2>Overview</h2>
-<p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a></p>
+<header>
+  <h2>Overview</h2>
+  <p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a></p>
+</header>
 {{if .Rows}}
 <div class="scroll">
 <table>

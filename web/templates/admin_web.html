@@ -10,8 +10,7 @@ while the form holds unsaved input: the Verification card, which holds a form
 of its own, and the Overview. A tab is a radio button of no form, so selecting
 one is no unsaved input, and the style sheet shows the selected tab's card
 alone. The form's cards are laid out with them. */ -}}
-<div class="cards">
-  <div class="board web">
+<div class="cards web">
   <section class="card verified" id="verified"{{if $follows}} data-live="2"{{end}}>
   <header>
     <h2>Verification</h2>
@@ -82,7 +81,7 @@ alone. The form's cards are laid out with them. */ -}}
   {{/* A group of settings is one row: its name, its fields, and what to know
   about it, which stands beside the fields in a wide window. */ -}}
   <form method="post" action="/admin/web" id="settings" data-guard="/admin/web/">
-  <section class="card rows panel hosts">
+  <section class="card panel hosts">
   <h2>Hostnames</h2>
   <fieldset>
     <legend>Accepted Hostnames</legend>
@@ -124,7 +123,7 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   </section>
 
-  <section class="card rows panel clients">
+  <section class="card panel clients">
   <h2>Client Certificates</h2>
   <fieldset>
     <legend>Client Authentication</legend>
@@ -178,7 +177,7 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   </section>
 
-  <section class="card rows panel networks">
+  <section class="card panel networks">
   <h2>Networks</h2>
   <fieldset>
     <legend>Administration Access</legend>
@@ -246,7 +245,7 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   </section>
 
-  <section class="card rows panel http">
+  <section class="card panel http">
   <h2>HTTP</h2>
   <fieldset>
     <legend>HTTP/3</legend>
@@ -301,7 +300,7 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   </section>
 
-  <section class="card rows panel tls">
+  <section class="card panel tls">
   <h2>TLS</h2>
   <fieldset>
     <legend>Versions</legend>
@@ -369,9 +368,8 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   </section>
   </form>
-  </div>
 
-  {{/* Always there, so that a preview adds no element beside the board, which
+  {{/* Always there, so that a preview adds no element beside the cards, which
   the script would then replace with what was typed into it. */ -}}
   <div class="slot">{{with .Preview}}<section class="card" id="preview">
   <h2>Preview</h2>

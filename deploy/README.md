@@ -261,7 +261,7 @@ If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname 
 | --- | --- |
 | Check renewal | Asks at once whether a renewal is due, and renews if it is. At most once in ten minutes. |
 | Pause renewal | Stops the daily renewal and keeps everything else. The certificate stays in force until it expires. |
-| Disable | Clears the choices and removes the saved credentials of the DNS provider. The certificate in force stays until another replaces it. The client stays installed, and its account and certificates stay in `/var/lib/visitor-acme/`. |
+| Disable Let's Encrypt | Clears the choices and removes the saved credentials of the DNS provider. The certificate in force stays until another replaces it. The client stays installed, and its account and certificates stay in `/var/lib/visitor-acme/`. |
 
 ### When it does not work
 
@@ -286,7 +286,7 @@ To see a run in full, as root: `cat /var/lib/visitor-acme/result.json`. lego's o
 
 A snapshot holds none of the Let's Encrypt settings. A copy of `/var/lib/visitor/` holds the choices made on the page and the DNS provider's credentials, but not `eab.key`, `acme.conf` or the client's account. If the old container had those two files, write them again on the new one as above. With the data directory copied from the old disk, open the TLS Certificate page and select Save and test: orders wait until the new container has tested the choices. From a snapshot, enter the choices and the credentials again. The new container registers its own account with the CA, so DNS-PERSIST-01 needs its records published again; meanwhile the old container's certificate can be imported. Before the old container is discarded, turn it off there, or revoke its credentials with the DNS provider, so that two kiosks never renew the same name.
 
-To stop using Let's Encrypt for good, select Disable, remove the CNAME or the persistent records and the credentials from the DNS provider, and remove `/etc/visitor/acme/` and what `/var/lib/visitor-acme/` holds from the container. The kiosk never revokes a certificate: if its key was exposed, revoke it with the CA's own tools.
+To stop using Let's Encrypt for good, select Disable Let's Encrypt, remove the CNAME or the persistent records and the credentials from the DNS provider, and remove `/etc/visitor/acme/` and what `/var/lib/visitor-acme/` holds from the container. The kiosk never revokes a certificate: if its key was exposed, revoke it with the CA's own tools.
 
 ## Web server settings
 

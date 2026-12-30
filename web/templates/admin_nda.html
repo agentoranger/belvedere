@@ -4,8 +4,11 @@
 {{with .Current}}
 <section class="card">
 <h2>Agreement Version {{.ID}} (Current)</h2>
-<p class="note">Published {{.Published}} by {{.By}}.</p>
-<p class="note">SHA-256: <code>{{.SHA256}}</code></p>
+<dl class="glance">
+  <div><dt>Published</dt><dd>{{.Published}}</dd></div>
+  <div><dt>Published by</dt><dd>{{.By}}</dd></div>
+  <div><dt>SHA-256</dt><dd><code>{{.SHA256}}</code></dd></div>
+</dl>
 <div class="nda">
   {{range $.Text}}<p>{{.}}</p>
   {{end}}
@@ -19,13 +22,18 @@
 {{end}}
 
 <section class="card">
-<h2>Kiosk Heading</h2>
-<form method="post" action="/admin/nda/heading" class="stack wide" data-guard>
-  <label>Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off" aria-describedby="heading-hint"></label>
-  <p class="note" id="heading-hint">Displayed above the Agreement on the kiosk. Default: Our confidentiality agreement.</p>
-  <p class="note">Not part of the Agreement version.</p>
-  <button class="primary">{{icon "save"}}<span>Save heading</span></button>
-</form>
+<fieldset>
+  <legend>Kiosk Heading</legend>
+  <form method="post" action="/admin/nda/heading" class="filters" data-guard>
+    <label class="grow">Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off" aria-describedby="heading-hint"></label>
+    <button class="primary">{{icon "save"}}<span>Save heading</span></button>
+  </form>
+  <p class="note" id="heading-hint">Displayed above the Agreement on the kiosk.</p>
+  <div class="about">
+    <p class="note">Default: Our confidentiality agreement.</p>
+    <p class="note">Not part of the Agreement version.</p>
+  </div>
+</fieldset>
 </section>
 
 <section class="card">
@@ -34,7 +42,7 @@
 <p class="note">Earlier visits retain the version agreed to. A published version cannot be changed or deleted.</p>
 <p class="note">Separate paragraphs with a blank line; a single line break is preserved.</p>
 <form method="post" action="/admin/nda" class="stack wide" data-guard>
-  <label class="full">Text <textarea name="text" rows="16" required>{{.Draft}}</textarea></label>
+  <label>Text <textarea name="text" rows="16" required>{{.Draft}}</textarea></label>
   <button class="primary" data-confirm="Publish this Agreement version? It applies to every check-in from now on and cannot be changed or deleted.">{{icon "agreement"}}<span>Publish</span></button>
 </form>
 </section>
