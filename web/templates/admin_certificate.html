@@ -157,10 +157,10 @@ lists a provider's fields. */ -}}
   brings the agreement, and then it turns certificates on, which also tests
   what is not tested. The agreement comes when the first test ends, beside
   a form that is being filled in. */ -}}
-  <fieldset id="agreement"{{if and $follows (not .State.Terms)}} data-live="2"{{end}}>
+  <fieldset id="agreement"{{if and $follows (not .State.Terms) (not .State.NoTerms)}} data-live="2"{{end}}>
     <legend>Subscriber Agreement</legend>
     {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> <span>Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</span></label>
-    {{else}}<p class="note">Displayed within seconds of Get certificate or Test only.</p>{{end}}
+    {{else}}<p class="note">{{if .State.NoTerms}}The certificate authority names no subscriber agreement.{{else}}Displayed within seconds of Get certificate or Test only.{{end}}</p>{{end}}
     <p class="note">Certificate Transparency logs publish the hostname.</p>
   </fieldset>
   <div class="actions">

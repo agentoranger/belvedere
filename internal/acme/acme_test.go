@@ -134,6 +134,30 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	}
 }
 
+// A CA that names no subscriber agreement has none to accept: the run goes on
+// to the order, and reports that the CA was asked and names none. A CA that
+// was not reached, or that names an agreement, is not reported so, or the
+// page would offer certificates without the agreement.
+func TestRunOrdersFromACAThatNamesNoAgreement(t *testing.T) {
+	t.Parallel()
+	tl, _, _, _ := setup(t)
+	j := job(t, ModeOrder)
+	if r := j.run(context.Background(), tl); r.NoTerms || r.Terms != terms {
+		t.Errorf("a CA that names an agreement: reported without one: %v, with the agreement %q", r.NoTerms, r.Terms)
+	}
+	j.Terms = ""
+	tl.fetch = func(context.Context, string, string) (string, time.Time, error) { return "", now, nil }
+	if r := j.run(context.Background(), tl); r.Problem != "" || !r.NoTerms || r.Terms != "" || !slices.Contains(steps(r), "Order") {
+		t.Errorf("a CA that names no agreement: the problem %q, reported without one: %v, steps %v; want an order and the report", r.Problem, r.NoTerms, steps(r))
+	}
+	tl.fetch = func(context.Context, string, string) (string, time.Time, error) {
+		return "", time.Time{}, errors.New("no route to host")
+	}
+	if r := j.run(context.Background(), tl); r.Problem == "" || r.NoTerms {
+		t.Errorf("a CA that was not reached: the problem %q, reported without an agreement: %v", r.Problem, r.NoTerms)
+	}
+}
+
 // The key type decides which of a name's two certificates is ordered. A job
 // without resolvers leaves lego to the system's: the option with an empty
 // list would name none.

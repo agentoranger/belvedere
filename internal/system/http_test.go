@@ -260,6 +260,7 @@ func TestRequestFormatOfTheHTTPChoices(t *testing.T) {
 		"a key algorithm":        func(r *Request) { r.ACME = ACME{Name: "kiosk.example.com", Key: "ec384"} },
 		"the RSA key's new word": func(r *Request) { r.ACME = ACME{Name: "kiosk.example.com", Key: certs.KeyRSA} },
 		"an IPv6 hostname":       func(r *Request) { r.Web.Restrict, r.Web.Names = true, []string{"kiosk.example.com", "2001:db8::10"} },
+		"no agreement to accept": func(r *Request) { r.ACME = ACME{On: true, Name: "kiosk.example.com"} },
 	} {
 		r := Defaults()
 		r.Web = r.Web.Earlier()

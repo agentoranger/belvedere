@@ -192,7 +192,8 @@ type Updates struct {
 // HSTS header, the two requests of the Verification card, the networks of
 // each audience, the trusted proxies, the listening addresses, separate
 // hostnames for the two audiences, client certificates, an IPv6 address
-// among the hostnames, and the key algorithms other than the default.
+// among the hostnames, the key algorithms other than the default, and
+// certificates from a CA that names no subscriber agreement.
 const Format = 3
 
 // ErrNewer is returned for a request in a format newer than Format, as after
@@ -520,9 +521,10 @@ func (r Request) needs() int {
 		len(w.AdminNames)+len(w.KioskNames)+len(w.Authorities) > 0,
 		// A release before format 3 reads neither as valid, and would take the
 		// request for a damaged one, which the next change overwrites: a word
-		// of this release for a key algorithm, and an IPv6 address among the
-		// hostnames, which alone holds a colon.
-		r.ACME.Key != "" && r.ACME.Key != EarlierRSA,
+		// of this release for a key algorithm, certificates without an
+		// accepted agreement, and an IPv6 address among the hostnames, which
+		// alone holds a colon.
+		r.ACME.Key != "" && r.ACME.Key != EarlierRSA, r.ACME.On && r.ACME.Terms == "",
 		slices.ContainsFunc(w.Names, func(name string) bool { return strings.Contains(name, ":") }):
 		return 3
 	case r.LogDays != 0:

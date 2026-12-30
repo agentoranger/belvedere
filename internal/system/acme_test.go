@@ -60,7 +60,9 @@ func TestACMEClean(t *testing.T) {
 		{ACME{}, ""},
 		{ACME{Name: " Kiosk.Example.com. ", Contact: " it@example.com "}, ""},
 		{ACME{On: true, Name: "kiosk.example.com", Terms: terms}, ""},
-		{ACME{On: true, Name: "kiosk.example.com"}, "The subscriber agreement must be accepted."},
+		// Whether there is an agreement to accept is the CA's to say, which
+		// the page and every run ask: a CA may name none.
+		{ACME{On: true, Name: "kiosk.example.com"}, ""},
 		{ACME{On: true, Terms: terms}, "Hostname is required."},
 		{ACME{Test: 1}, "Hostname is required."},
 		{ACME{Name: "kiosk.local"}, "only private networks use"},

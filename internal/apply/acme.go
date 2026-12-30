@@ -734,8 +734,13 @@ func (k *acmeKept) collect(home *os.Root, now time.Time) {
 		return
 	}
 	k.Collected, k.Waiting = r.At, ""
-	if system.Agreement(r.Terms) {
-		k.Terms = r.Terms
+	// The CA is asked before every order, so its newest answer stands: an
+	// agreement to accept, or none.
+	switch {
+	case system.Agreement(r.Terms):
+		k.Terms, k.NoTerms = r.Terms, false
+	case r.NoTerms:
+		k.Terms, k.NoTerms = "", true
 	}
 	if r.Mode == acme.ModeTest || r.Mode == acme.ModeOrder {
 		k.ended(r.Mode, r.ACMERun, r.RetryAfter)

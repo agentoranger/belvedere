@@ -34,8 +34,8 @@ type ACME struct {
 	// Contact is an optional email address the account is registered with.
 	Contact string `json:"contact,omitempty"`
 	// Terms is the address of the CA's subscriber agreement that the
-	// Administrator accepted. The root job orders nothing while the CA names
-	// another agreement.
+	// Administrator accepted, or empty for a CA that names none. The root job
+	// orders nothing while the CA names another agreement.
 	Terms string `json:"terms,omitempty"`
 	// Key is the certificate key's algorithm, as the Value of one of
 	// certs.Keys: empty for the default.
@@ -139,11 +139,11 @@ func (a ACME) Clean() (ACME, error) {
 	if contact, ok := visit.Email(a.Contact); a.Contact != "" && (!ok || contact[0] == '-') {
 		return a, web.Problem("Contact email must be a single email address, for example it@example.com.")
 	}
+	// Whether an agreement must be accepted is the CA's to say: the page asks
+	// for the one that the CA names, and every run stops at one that is not
+	// the accepted one.
 	if a.Terms != "" && !Agreement(a.Terms) {
 		return a, web.Problem("Unknown subscriber agreement.")
-	}
-	if a.On && a.Terms == "" {
-		return a, web.Problem("The subscriber agreement must be accepted.")
 	}
 	return a, nil
 }
@@ -191,8 +191,10 @@ type ACMEState struct {
 	// some CAs require.
 	Binding bool `json:"binding,omitempty"`
 	// Terms is the address of the subscriber agreement that the CA names,
-	// once a run has asked it.
-	Terms string `json:"terms,omitempty"`
+	// once a run has asked it. NoTerms marks a CA that a run asked and that
+	// names none, as RFC 8555 allows: there is none to accept.
+	Terms   string `json:"terms,omitempty"`
+	NoTerms bool   `json:"no_terms,omitempty"`
 	// Running marks a test or an order that has not finished, and Started
 	// is when the last one was started: the page shows for how long it has
 	// run.

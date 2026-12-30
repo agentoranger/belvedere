@@ -2529,3 +2529,38 @@ func TestAdministrationNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
 		t.Errorf("a list with this browser's address, saved before the root job's first answer: status %d, want it saved: %s", w.Code, w.Body)
 	}
 }
+
+// A CA may name no subscriber agreement (RFC 8555), as an internal one that
+// acme.conf names: there is none to accept. The first Get certificate asks
+// for the test that asks the CA, as with any CA, and the second enables
+// certificates, while the page says that the CA names none.
+func TestLetsEncryptWithACAThatNamesNoAgreement(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	form := url.Values{"do": {"on"}, "name": {"kiosk.example.com"}}
+	w := f.request("POST", "/admin/certificate/acme", session, form)
+	asked := f.system.Request()
+	if w.Code != http.StatusOK || asked.ACME.On || asked.ACME.Test != asked.Serial {
+		t.Fatalf("Get certificate before the CA was asked: status %d and %+v, want 200 and a test asked for", w.Code, asked.ACME)
+	}
+	tested := asked.ACME.For(f.now, asked.Serial)
+	tested.Steps = []system.Step{{Name: "Hostname"}, {Name: "Certificate authority"}, {Name: "Test order"}}
+	f.rootStatus(system.Status{ACME: system.ACMEState{NoTerms: true, Tested: &tested}})
+	body := f.request("GET", "/admin/certificate", session, nil).Body.String()
+	if !strings.Contains(body, "The certificate authority names no subscriber agreement.") || strings.Contains(body, `name="terms"`) ||
+		strings.Contains(body, "Displayed within seconds") || !strings.Contains(body, `<button class="primary" name="do" value="on">`) {
+		t.Errorf("after the CA named no agreement, the page does not say so, offers one to accept, or offers no certificate: %s", body)
+	}
+	w = f.request("POST", "/admin/certificate/acme", session, form)
+	if got := f.system.Request().ACME; w.Code != http.StatusOK || !got.On || got.Terms != "" ||
+		!strings.Contains(w.Body.String(), "s Encrypt. A certificate is ordered, and installed after it passes its checks.") {
+		t.Errorf("Get certificate with a CA that names no agreement: status %d and %+v, want 200 and certificates enabled: %s", w.Code, got, w.Body)
+	}
+	// Nothing is left to accept, so the main button saves and tests.
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `<button class="primary" name="do" value="test">`) ||
+		!strings.Contains(body, "<dt>Status</dt><dd>In progress</dd>") {
+		t.Errorf("once certificates are enabled without an agreement, the page still asks for one, or follows no order: %s", body)
+	}
+}

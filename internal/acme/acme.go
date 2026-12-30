@@ -97,8 +97,9 @@ type Result struct {
 	system.ACMERun
 	Mode string `json:"mode"`
 	// Terms is the subscriber agreement the CA names, when the run reached
-	// the CA.
-	Terms string `json:"terms,omitempty"`
+	// the CA, and NoTerms marks a CA that it reached and that names none.
+	Terms   string `json:"terms,omitempty"`
+	NoTerms bool   `json:"no_terms,omitempty"`
 	// RetryAfter is when the CA said to try again, after a rate limit.
 	RetryAfter time.Time `json:"retry_after,omitzero"`
 }
@@ -204,7 +205,7 @@ func (j Job) run(ctx context.Context, t tools) Result {
 		if err != nil {
 			return "The certificate authority could not be reached: " + err.Error()
 		}
-		r.Terms = terms
+		r.Terms, r.NoTerms = terms, terms == ""
 		if skew := t.now().Sub(date); !date.IsZero() && (skew > 5*time.Minute || skew < -5*time.Minute) {
 			return fmt.Sprintf("This container's clock differs from the certificate authority's by %s. Correct the host's clock.", skew.Round(time.Second))
 		}

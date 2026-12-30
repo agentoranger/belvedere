@@ -608,6 +608,32 @@ func TestACMECountsATestKeptUnderTheEarlierWordForRSA(t *testing.T) {
 	}
 }
 
+// The CA is asked before every order, and its newest answer stands. One that
+// names no subscriber agreement is reported so, for the page to offer
+// certificates without one, and certificates that were enabled without one
+// are ordered. One that names an agreement later is reported with it.
+func TestACMEOrdersFromACAThatNamesNoAgreement(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms"
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName})
+	b.run(noon)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest, NoTerms: true}, nil, nil)
+	// The run that takes the result of the test starts the order.
+	ran := b.run(noon.Add(time.Second))
+	if s := b.desk.Status().ACME; !s.NoTerms || s.Terms != "" {
+		t.Errorf("after a CA named no agreement the page is told: none %v, the agreement %q", s.NoTerms, s.Terms)
+	}
+	if !strings.Contains(ran, startedRun) || b.job().Mode != acme.ModeOrder || b.job().Terms != "" {
+		t.Fatalf("with certificates enabled without an agreement, the run ran %q for %+v; want an order", ran, b.job())
+	}
+	b.finish(acme.Result{At: noon.Add(2 * time.Minute), Name: acmeName, Mode: acme.ModeOrder, Terms: terms, Problem: system.Unaccepted(terms)}, nil, nil)
+	b.run(noon.Add(3 * time.Minute))
+	if s := b.desk.Status().ACME; s.NoTerms || s.Terms != terms || s.Ordered == nil || s.Ordered.Problem != system.Unaccepted(terms) {
+		t.Errorf("after the CA named an agreement the page is told: none %v, the agreement %q, the order %+v", s.NoTerms, s.Terms, s.Ordered)
+	}
+}
+
 // A request that v0.34.0 saved may name the provider that runs a program,
 // which that release offered. It is read, so that the kiosk's other choices
 // stay, and nothing is ordered through it: the page says why.

@@ -34,7 +34,7 @@ type acmeCard struct {
 	// order that runs leaves the steps of the test it follows in place.
 	Testing bool
 	// Accepted reports whether the accepted agreement is the one the CA
-	// names now.
+	// names now, or the CA names none.
 	Accepted bool
 	// Link is set when a browser can open the agreement.
 	Link string
@@ -226,7 +226,7 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 // provider. The fields are there under every method, so that a change to
 // DNS-01 in the browser, which saves nothing, finds them.
 func (c *acmeCard) fill(form system.ACME) {
-	c.Form, c.Accepted = form, form.Terms != "" && form.Terms == c.State.Terms
+	c.Form, c.Accepted = form, c.State.NoTerms || form.Terms != "" && form.Terms == c.State.Terms
 	c.Code, c.Providers, c.Cataloged = cmp.Or(form.Provider, system.DefaultProvider), c.catalog, len(c.catalog) > 0
 	c.Listed, c.Kept, c.Opened, c.Credentials, c.Optional, c.named = false, false, false, nil, nil, c.Code
 	at := slices.IndexFunc(c.catalog, func(p system.Provider) bool { return p.Code == c.Code })
@@ -329,11 +329,17 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		}
 		// Until the CA has named its agreement there is none to accept, so
 		// the button asks for a test, which stops at the agreement and shows
-		// it.
-		if unnamed = do == "on" && a.Terms == "" && state.Status.ACME.Terms == ""; unnamed {
+		// it. A CA that names none has none to accept, and one that names one
+		// has it accepted before anything is ordered.
+		named := state.Status.ACME
+		if unnamed = do == "on" && a.Terms == "" && named.Terms == "" && !named.NoTerms; unnamed {
 			do = "test"
 		}
 		a.On = a.On || do == "on"
+		if a.On && a.Terms == "" && named.Terms != "" {
+			h.reject(w, r, user, sent(), "The subscriber agreement must be accepted.")
+			return
+		}
 		// The choices are checked before the credentials are stored, so
 		// that a form refused for its hostname stores nothing.
 		checked, err := a.Clean()
