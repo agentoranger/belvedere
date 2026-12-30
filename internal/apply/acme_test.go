@@ -585,6 +585,48 @@ func TestACMEOrdersAtOnceAfterTheKeyTypeChanges(t *testing.T) {
 	}
 }
 
+// A kiosk that v0.34.0 tested with its RSA key goes on ordering after the
+// upgrade. That release kept the test under its own word for the key, and
+// the request is read with this release's: compared as they are, no test
+// would have passed, and nothing would be ordered until an Administrator
+// asked for another one.
+func TestACMECountsATestKeptUnderTheEarlierWordForRSA(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName, Key: certs.KeyRSA, Terms: "https://ca.example.net/terms"})
+	b.run(noon)
+	// The run that takes the result keeps it as v0.34.0 did.
+	b.finish(acme.Result{At: noon, Name: acmeName, Key: "rsa", Mode: acme.ModeTest}, nil, nil)
+	if ran := b.run(noon.Add(time.Second)); strings.Contains(ran, startedRun) {
+		t.Fatalf("the run that took the test's result started %q", ran)
+	}
+	if ran := b.run(noon.Add(time.Minute)); !strings.Contains(ran, startedRun) || b.job().Mode != acme.ModeOrder || b.job().Key != certs.KeyRSA {
+		t.Fatalf("with a test kept under %q, the run ran %q; want an order with the key %q", "rsa", ran, certs.KeyRSA)
+	}
+	if s := b.desk.Status().ACME; !s.Tested.Passed(b.desk.Request().ACME) || !s.Held.IsZero() {
+		t.Errorf("the page is told %+v, held since %v; want the test as passed for the saved choices and nothing held", s.Tested, s.Held)
+	}
+}
+
+// A request that v0.34.0 saved may name the provider that runs a program,
+// which that release offered. It is read, so that the kiosk's other choices
+// stay, and nothing is ordered through it: the page says why.
+func TestACMEOrdersNothingThroughTheProviderThatRunsAProgram(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName, Provider: "exec", Terms: "https://ca.example.net/terms"})
+	if err := b.desk.TestACME(); err != nil {
+		t.Fatal(err)
+	}
+	// A file that root wrote for it under v0.34.0 is handed to no run.
+	b.secret("exec"+providerFile, "EXEC_PATH=/root/update-dns\n")
+	ran := b.run(noon) + b.run(noon.Add(time.Minute))
+	const want = "The DNS provider exec is not offered, because it runs a program. Select another DNS provider on the TLS Certificate page."
+	if got := b.desk.Status().ACME.Ready; got != want || strings.Contains(ran, startedRun) || strings.Contains(ran, "--code exec") {
+		t.Errorf("with the provider exec the runs ran %q and reported %q; want no run of the client for it and %q", ran, got, want)
+	}
+}
+
 // What was kept while the clock was a month ahead holds nothing up once the
 // clock is right: a new result is taken, and the next order is not a month
 // away.

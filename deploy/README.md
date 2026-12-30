@@ -270,6 +270,7 @@ The page names the step of the last test or order that failed, and what the CA o
 | Finding | Next step |
 | --- | --- |
 | The DNS providers are not listed | The root job lists them within a minute of installing the client. If the page still waits for the list, the line above the form says why the client could not be installed: the container must reach Alpine's package repository. |
+| The DNS provider `exec` is not offered | A release up to v0.34.0 offered lego's provider that runs a program. Nothing is ordered through it: select another DNS provider, enter its credentials and select Save and test. The other settings of the kiosk are unchanged. |
 | Not configured | Enter the credentials of the DNS provider on the page and select Get certificate, or Save and test once certificates are turned on. If the page shows no fields for the provider, it says why: lego does not list the provider, or lists no variable of it that can be entered on a page. |
 | The saved credentials cannot be used | The root job checks them against lego's list and names the variable and the reason. Enter that value again. Saving any value also drops a saved one whose variable lego no longer lists. |
 | `eab.key` refused | Write the file readable by root only, not as a link. |

@@ -71,6 +71,10 @@ const (
 	execProvider   = "exec"
 )
 
+// EarlierRSA is the word of v0.34.0 for its one RSA key, of 3,072 bits. A
+// request that holds it is read as certs.KeyRSA and stays in its format.
+const EarlierRSA = "rsa"
+
 // DNSProvider returns the DNS-01 provider's code, or nothing for the other
 // methods.
 func (a ACME) DNSProvider() string {
@@ -105,8 +109,7 @@ var internalSuffixes = []string{"local", "localhost", "localdomain", "internal",
 func (a ACME) Clean() (ACME, error) {
 	a.Name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(a.Name)), ".")
 	a.Contact = strings.TrimSpace(a.Contact)
-	// v0.34.0 had one RSA key, of 3,072 bits, under this word.
-	if a.Key == "rsa" {
+	if a.Key == EarlierRSA {
 		a.Key = certs.KeyRSA
 	}
 	if _, known := certs.KeyFor(a.Key); !known {
@@ -118,7 +121,10 @@ func (a ACME) Clean() (ACME, error) {
 	if a.Method != "" || a.Provider == DefaultProvider {
 		a.Provider = ""
 	}
-	if a.Provider != "" && !ProviderCode(a.Provider) {
+	// v0.34.0 offered the provider that runs a program, and a request that
+	// names it is still a request: refused here, every other choice in it
+	// would be lost with it. The root job orders nothing through it.
+	if a.Provider != "" && a.Provider != execProvider && !ProviderCode(a.Provider) {
 		return a, web.Problem("Unknown DNS provider.")
 	}
 	if a.Name == "" {

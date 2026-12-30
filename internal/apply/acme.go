@@ -227,6 +227,10 @@ func (k *acmeKept) list(ctx context.Context, p Paths, tools toolset, code string
 	if code == "" || k.Listed == code {
 		return ""
 	}
+	// A request that v0.34.0 saved may name the provider that runs a program.
+	if !system.ProviderCode(code) {
+		return "The DNS provider " + code + " is not offered, because it runs a program. Select another DNS provider on the TLS Certificate page."
+	}
 	if len(k.Providers) > 0 && !slices.Contains(k.Providers, code) {
 		return k.Client + " has no DNS provider named " + code + "."
 	}
@@ -452,6 +456,14 @@ func (st *state) acme(ctx context.Context, p Paths, data *os.Root, tools toolset
 		return
 	}
 	a, k := request.ACME, &st.ACME
+	// A run that v0.34.0 kept names its RSA key by that release's word, which
+	// a request is read without: a test that passed there still counts, or
+	// nothing would be ordered until an Administrator asked for another.
+	for _, run := range []*system.ACMERun{k.Tested, k.Ordered} {
+		if run != nil && run.Key == system.EarlierRSA {
+			run.Key = certs.KeyRSA
+		}
+	}
 	// A request file that was removed starts its count again, as updateRun
 	// says, and the serials of the earlier count are forgotten.
 	if k.Test > request.Serial || k.Renew > request.Serial {

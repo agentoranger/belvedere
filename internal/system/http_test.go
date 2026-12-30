@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -254,6 +255,11 @@ func TestRequestFormatOfTheHTTPChoices(t *testing.T) {
 		"the header's duration":  func(r *Request) { r.Web.HSTS, r.Web.HSTSAge = HSTSOn, 86400 },
 		"a verification":         func(r *Request) { r.Serial, r.VerifyNow = 1, 1 },
 		"a look at the program":  func(r *Request) { r.Serial, r.RefreshNow = 1, 1 },
+		// Old fields with values that v0.34.0 refuses: it would take the
+		// request for a damaged one and overwrite it with the next change.
+		"a key algorithm":        func(r *Request) { r.ACME = ACME{Name: "kiosk.example.com", Key: "ec384"} },
+		"the RSA key's new word": func(r *Request) { r.ACME = ACME{Name: "kiosk.example.com", Key: certs.KeyRSA} },
+		"an IPv6 hostname":       func(r *Request) { r.Web.Restrict, r.Web.Names = true, []string{"kiosk.example.com", "2001:db8::10"} },
 	} {
 		r := Defaults()
 		r.Web = r.Web.Earlier()

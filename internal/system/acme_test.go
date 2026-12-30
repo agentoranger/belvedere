@@ -93,8 +93,10 @@ func TestACMEClean(t *testing.T) {
 		{ACME{Name: "kiosk.example.com", Provider: strings.Repeat("a", 64)}, ""},
 		{ACME{Name: "kiosk.example.com", Provider: strings.Repeat("a", 65)}, "Unknown DNS provider."},
 		{ACME{Name: "kiosk.example.com", Provider: "manual"}, "Unknown DNS provider."},
-		// A provider that runs a program named by one of its variables.
-		{ACME{Name: "kiosk.example.com", Provider: "exec"}, "Unknown DNS provider."},
+		// The provider that runs a program named by one of its variables is
+		// no code (ProviderCode), but v0.34.0 offered it, and a request that
+		// names it must still be read: the root job refuses to use it.
+		{ACME{Name: "kiosk.example.com", Provider: "exec"}, ""},
 		{ACME{Name: "kiosk.example.com", Provider: "exec2"}, ""},
 		{ACME{Name: "kiosk.example.com", Provider: ".example"}, "Unknown DNS provider."},
 		{ACME{Name: "kiosk.example.com", Provider: "-example"}, "Unknown DNS provider."},
@@ -111,6 +113,32 @@ func TestACMEClean(t *testing.T) {
 		if c.want == "" && c.in.Name != "" && (got.Name != "kiosk.example.com" || strings.TrimSpace(got.Contact) != got.Contact) {
 			t.Errorf("%+v was cleaned to %+v", c.in, got)
 		}
+	}
+}
+
+// A request that v0.34.0 saved is read whole, with that release's word for
+// its RSA key and with the provider it still offered: refused for either,
+// the request would count as damaged, the root job would act on nothing in
+// it, and the next save would replace every choice with the defaults. Read,
+// its key has this release's word, which the next save writes in the format
+// that an earlier release leaves alone.
+func TestRequestOfTheEarlierReleaseIsRead(t *testing.T) {
+	t.Parallel()
+	text := `{"version":1,"serial":4,"web":{"groups":["x25519"],"restrict":true,"names":["kiosk.example.com","192.0.2.10"]},` +
+		`"updates":{"automatic":true,"hour":3,"delay":30,"days":["mon"]},"update_now":0,"check":0,` +
+		`"acme":{"provider":"exec","on":true,"name":"kiosk.example.com","terms":"https://ca.example.net/terms","key":"rsa","test":2}}`
+	r, err := ReadRequest([]byte(text))
+	if err != nil {
+		t.Fatalf("a request of v0.34.0 with its RSA key and the provider exec: %v", err)
+	}
+	if r.ACME.Key != certs.KeyRSA || r.ACME.Provider != "exec" || r.Updates.Hour != 3 || !r.Web.Restrict || r.Version != 1 {
+		t.Errorf("read as %+v; want its choices kept, the key as %q", r, certs.KeyRSA)
+	}
+	if ProviderCode("exec") {
+		t.Error("the provider that runs a program counts as a code, which the root job would list and hand credentials to")
+	}
+	if r.needs() != 3 {
+		t.Errorf("read, the request needs format %d; want 3, since v0.34.0 reads no key %q", r.needs(), r.ACME.Key)
 	}
 }
 

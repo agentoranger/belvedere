@@ -191,7 +191,8 @@ type Updates struct {
 // Format 3 adds port 80 for challenges only, the matching server name, the
 // HSTS header, the two requests of the Verification card, the networks of
 // each audience, the trusted proxies, the listening addresses, separate
-// hostnames for the two audiences, and client certificates.
+// hostnames for the two audiences, client certificates, an IPv6 address
+// among the hostnames, and the key algorithms other than the default.
 const Format = 3
 
 // ErrNewer is returned for a request in a format newer than Format, as after
@@ -470,6 +471,10 @@ func CheckLogDays(days int) error {
 
 // Clean returns the whole request in canonical form.
 func (r Request) Clean() (Request, error) {
+	// The format is judged on the request as it is stored, which is how the
+	// release that wrote it judged it: this release reads the word of an
+	// earlier one for a key as its own, which that release would not read.
+	held := r.needs()
 	var err error
 	if r.Web, err = r.Web.Clean(); err != nil {
 		return r, err
@@ -488,7 +493,7 @@ func (r Request) Clean() (Request, error) {
 	// No page sends such a request. The root job reports it, after "Failed to
 	// read the saved settings: ", as it reports a file that is no request.
 	counted := []int64{r.Confirm, r.Retry, r.UpdateNow, r.Check, r.ACME.Test, r.ACME.Renew, r.VerifyNow, r.RefreshNow}
-	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || slices.ContainsFunc(counted, func(at int64) bool { return at < 0 || at > r.Serial }) {
+	if r.Version < held || r.Version > Format || r.Serial < 0 || slices.ContainsFunc(counted, func(at int64) bool { return at < 0 || at > r.Serial }) {
 		return r, web.Problem("the serial numbers in the request file are out of order.")
 	}
 	return r, nil
@@ -502,7 +507,13 @@ func (r Request) needs() int {
 		w.AdminRestrict || w.KioskRestrict || w.TrustProxies || w.Listen != "",
 		len(w.AdminNetworks)+len(w.KioskNetworks)+len(w.Proxies)+len(w.Addresses) > 0,
 		w.Split || w.Clients != "" || w.AdminClients != "" || w.KioskClients != "",
-		len(w.AdminNames)+len(w.KioskNames)+len(w.Authorities) > 0:
+		len(w.AdminNames)+len(w.KioskNames)+len(w.Authorities) > 0,
+		// A release before format 3 reads neither as valid, and would take the
+		// request for a damaged one, which the next change overwrites: a word
+		// of this release for a key algorithm, and an IPv6 address among the
+		// hostnames, which alone holds a colon.
+		r.ACME.Key != "" && r.ACME.Key != EarlierRSA,
+		slices.ContainsFunc(w.Names, func(name string) bool { return strings.Contains(name, ":") }):
 		return 3
 	case r.LogDays != 0:
 		return 2
