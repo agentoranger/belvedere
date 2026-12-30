@@ -122,7 +122,7 @@ func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.In
 		return &acmeRun{ACMERun: *run, When: h.when(r, run.At)}
 	}
 	card.Tested, card.Ordered = shown(s.Tested), shown(s.Ordered)
-	card.Testing = card.Test != 0 && (s.Tested == nil || s.Tested.Serial < card.Test)
+	card.Testing = unreported(state)
 	// The newer run decides: an order that found the test's record ends the
 	// request, and an order's record is the production account's, not the
 	// test's.
@@ -138,6 +138,19 @@ func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.In
 	card.Get = !card.On || !card.Accepted
 	card.progress(h.now(), !state.Waiting())
 	return card
+}
+
+// unreported reports whether a test that was asked for is still to report. A
+// request that came with a data directory copied from another server names a
+// test that ran there: the root job takes it as handled, starts none for it
+// and has started no run at all, so that test never reports, and Save and
+// test must ask for one here.
+func unreported(state system.State) bool {
+	a, s := state.Request.ACME, state.Status.ACME
+	if a.Test == 0 || s.Tested != nil && s.Tested.Serial >= a.Test {
+		return false
+	}
+	return state.Waiting() || s.Running || s.Ready != "" || !s.Started.IsZero()
 }
 
 // progress lists what the root job did and does for the choices: the test
@@ -191,7 +204,9 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 		running("Order")
 	case s.Ordered != nil && s.Ordered.Problem != "":
 		add("fail", "Order: "+s.Ordered.Problem)
-	case s.Ordered.Passed(c.ACME):
+	case s.Ordered != nil && s.Ordered.Name == c.Name && s.Ordered.Key == c.Key:
+		// Another validation method or DNS provider is no other certificate:
+		// the root job orders again when the one it has is due.
 		add("pass", "Order: passed, "+c.Ordered.When)
 	case c.Paused:
 		add("todo", "Order: renewal is paused")
@@ -340,7 +355,7 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		asked := state.Request.ACME
 		asked.On = checked.On
 		reported := state.Status.ACME.Tested
-		repeated = !entered && asked == checked && asked.Test != 0 && (reported == nil || reported.Serial < asked.Test)
+		repeated = !entered && asked == checked && unreported(state)
 		// Turning on tests what no test has passed with: other choices, or
 		// credentials entered with it. The root job orders once that test
 		// has passed.

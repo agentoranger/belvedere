@@ -1921,14 +1921,16 @@ func TestLetsEncryptCard(t *testing.T) {
 	failed, other := passed, passed
 	failed.Problem, other.Name = "The name server refused the update.", "other.example.com"
 	failed.Steps = []system.Step{{Name: "Hostname"}, {Name: "Test order", Problem: failed.Problem}}
-	// A test that was asked for and has no record yet is about to start.
+	// A test that was asked for, and that the root job answered without ever
+	// starting a run, came with a request copied from another server: none
+	// starts, and the card follows none.
 	for name, tt := range map[string]struct {
 		tested                    *system.ACMERun
 		ready, want, status, line string
 	}{
 		"the last test failed":                  {&failed, "", untested, "Enabled", `<li class="fail">` + "\x00<span>Test order: The name server refused the update.</span>"},
 		"the last test was of another hostname": {&other, "", untested, "Enabled", "<span>Order: pending a passed test</span>"},
-		"there was no test":                     {nil, "", untested, "In progress", starting},
+		"there was no test":                     {nil, "", untested, "Enabled", "<span>Order: pending a passed test</span>"},
 		"port 80 is closed since the last test": {&passed, "Port 80 is closed.", "the ACME client is not ready. Port 80 is closed.", "Enabled", "<span>Order: pending the ACME client</span>"},
 	} {
 		serial := f.system.Request().Serial
@@ -2430,5 +2432,70 @@ func TestWebServerNetworkChoices(t *testing.T) {
 	w = f.request("POST", "/admin/web", session, with("defaults", "1"))
 	if got := f.system.Request().Web; w.Code != http.StatusOK || got.AdminRestrict || got.AdminNetworks != nil || got.TrustProxies || got.Proxies != nil || got.Listen != "" {
 		t.Errorf("restoring the defaults: status %d and %+v, want no restriction, no proxy and every address", w.Code, got)
+	}
+}
+
+// A data directory copied from the old disk brings a request that names a
+// test, which ran on the old server: the new one's root job takes it as
+// handled and starts none. The operator reference says to select Save and
+// test, so the button asks for a test here, and the page does not follow one
+// that never comes.
+func TestLetsEncryptTestOfACopiedRequestIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms}})
+	form := url.Values{"do": {"test"}, "name": {"kiosk.example.com"}, "terms": {terms}}
+	f.request("POST", "/admin/certificate/acme", session, form)
+	copied := f.system.Request()
+	if copied.ACME.Test != copied.Serial {
+		t.Fatalf("the request asks for no test: %+v", copied.ACME)
+	}
+	// The new server's root job has answered the request and started nothing.
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms}})
+	body := f.request("GET", "/admin/certificate", session, nil).Body.String()
+	if strings.Contains(body, "<span>Test: starting</span>") || strings.Contains(body, `id="progress" data-live`) {
+		t.Errorf("the page follows a test that the root job never starts: %s", body)
+	}
+	w := f.request("POST", "/admin/certificate/acme", session, form)
+	if again := f.system.Request(); w.Code != http.StatusOK || again.ACME.Test != again.Serial || again.Serial == copied.Serial ||
+		!strings.Contains(w.Body.String(), "A test order is placed with the staging environment.") {
+		t.Errorf("Save and test over a copied request: status %d and the test %d of request %d; want 200, a new test asked for and its notice: %s",
+			w.Code, again.ACME.Test, again.Serial, w.Body)
+	}
+}
+
+// Another validation method or DNS provider is no other certificate: the
+// root job orders again when the one it has is due, up to a day later. Until
+// then the page shows the order that passed, and follows nothing.
+func TestLetsEncryptOrderStandsWhenOnlyTheMethodChanges(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	now := system.ACME{On: true, Name: "kiosk.example.com", Method: system.MethodHTTP, Terms: terms}
+	if err := f.system.SaveACME(now); err != nil {
+		t.Fatal(err)
+	}
+	tested := now.For(f.now.Add(-time.Minute), 1)
+	ordered := system.ACME{Name: now.Name}.For(f.now.Add(-time.Hour), 1)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: &tested, Ordered: &ordered, Started: f.now.Add(-time.Hour)}})
+	body := f.request("GET", "/admin/certificate", session, nil).Body.String()
+	if !strings.Contains(body, "<span>Order: passed, ") || strings.Contains(body, "<span>Order: starting</span>") ||
+		strings.Contains(body, `id="progress" data-live`) || !strings.Contains(body, "<dt>Status</dt><dd>Enabled</dd>") {
+		t.Errorf("after only the validation method changed, the page lacks the order that passed, shows one as starting, or is followed: %s", body)
+	}
+	// Another key is another certificate, which the root job orders at once.
+	now.Key = "ec384"
+	if err := f.system.SaveACME(now); err != nil {
+		t.Fatal(err)
+	}
+	tested = now.For(f.now, 2)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: &tested, Ordered: &ordered, Started: f.now.Add(-time.Hour)}})
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, "<span>Order: starting</span>") {
+		t.Errorf("after the key changed, the page does not show the order of the new certificate as starting: %s", body)
 	}
 }
