@@ -446,14 +446,19 @@ func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 func (d *Desk) Settle() error {
 	d.mu.Lock() // no other change is requested meanwhile
 	defer d.mu.Unlock()
+	// Nearly always there is no signing request, and nothing more to read
+	// for a page that asks every two seconds.
+	_, key, ok := d.pending()
+	if !ok {
+		return nil
+	}
 	// The root job copies the served certificate before it writes its status,
 	// so the status is read first. A problem there may be an undo that is not
 	// finished yet.
 	state := d.Look()
 	open := state.Waiting() || state.Status.Web.Pending != nil || state.Status.Problem != ""
 	leaf, _ := d.Served()
-	_, key, ok := d.pending()
-	if !ok || leaf == nil || open || !certs.SamePublic(leaf.PublicKey, key.Public()) {
+	if leaf == nil || open || !certs.SamePublic(leaf.PublicKey, key.Public()) {
 		return nil
 	}
 	return d.dropPending()

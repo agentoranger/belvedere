@@ -46,8 +46,8 @@ import (
 // request, and the certificate the web server serves.
 func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 	f.t.Helper()
-	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Caddy: "v2.11.9", Zone: "America/New_York", Repository: "https://github.com/example/visitor-kiosk",
-		Scheduled: f.now.Format(time.DateOnly)}
+	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Zone: "America/New_York", Repository: "https://github.com/example/visitor-kiosk",
+		Scheduled: f.now.Format(time.DateOnly), Web: system.WebState{Capabilities: system.Capabilities{Caddy: "v2.11.9"}}}
 	text, err := json.Marshal(status)
 	if err != nil {
 		f.t.Fatal(err)
@@ -1490,7 +1490,7 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 			`<dt>Fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
 		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code class="print" id="fingerprint">C5:99</code>`},
 	} {
-		f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Verified: verified}})
+		f.rootStatus(system.Status{Web: system.WebState{Verified: verified}})
 		body := f.request("GET", "/admin/web", session, nil).Body.String()
 		for _, want := range wants {
 			if !strings.Contains(body, want) {
@@ -1514,6 +1514,8 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 	off := system.Defaults().Web
 	required := off
 	required.FIPS, required.Groups = system.FIPSRequired, []string{"secp256r1", "secp384r1"}
+	lacking := caps
+	lacking.Groups = []string{"secp256r1"}
 	const support = `<dt>FIPS 140-3 module</dt><dd>v1.26.0-cd900eea (<a href="https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5581" rel="noreferrer">CMVP #5581</a>)</dd>`
 	const verified, unverified = "<dt>Approved mode</dt><dd>Verified</dd>", "<dt>Approved mode</dt><dd>Not verified</dd>"
 	for _, c := range []struct {
@@ -1521,6 +1523,8 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 		web         system.WebState
 		wants, bans []string
 	}{
+		{"the web server lacks a group of the active settings", system.WebState{Capabilities: lacking, Active: &required},
+			[]string{`<p class="problem">Caddy does not support the key exchange group `}, []string{"<dt>FIPS 140-3 mode</dt>"}},
 		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
 			[]string{support, "The active settings are reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
 		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
@@ -1531,7 +1535,7 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Enabled</dd>", unverified}, []string{verified}},
 		{"the mode is on and not verified yet", system.WebState{Capabilities: caps, Active: &required}, []string{unverified}, []string{verified}},
 	} {
-		f.rootStatus(system.Status{Caddy: caps.Caddy, Web: c.web})
+		f.rootStatus(system.Status{Web: c.web})
 		body := f.request("GET", "/admin/web", session, nil).Body.String()
 		for _, want := range c.wants {
 			if !strings.Contains(body, want) {
@@ -1561,7 +1565,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"},
 		Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}}
 	defaults := system.Defaults().Web
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock, Active: &defaults}})
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: stock, Active: &defaults}})
 
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
@@ -1618,7 +1622,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 
 	// The root job applied it and waits for a browser.
 	active := request
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock, Active: &active,
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: stock, Active: &active,
 		Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
 	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `action="/admin/web/confirm"`) || !strings.Contains(body, `name="serial" value="1"`) {
 		t.Error("a page with the root job's status lacks the form that confirms the change")
@@ -1644,7 +1648,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		t.Errorf("a change that refuses nothing, while an earlier one waits: status %d, want 200 and the notice to confirm both: %s", w.Code, w.Body)
 	}
 	// The choices in force are shown before the capabilities are known.
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &active}})
+	f.rootStatus(system.Status{Web: system.WebState{Active: &active}})
 	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>") {
 		t.Error("the page does not show the choices in force that the root job reported without its capabilities")
 	}
@@ -2312,7 +2316,7 @@ func TestWebServerNetworkChoices(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("192.0.2.5"), netip.MustParseAddr("2001:db8::5")}
 	}
 	defaults := system.Defaults().Web
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
+	f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
 
 	// The page names the address this browser counts as coming from and the
 	// server's own, so both lists can be filled in from it.

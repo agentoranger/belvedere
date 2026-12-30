@@ -497,7 +497,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	// Root's response files.
 	certificate, _, _ := bundle.PEM()
 	for name, body := range map[string]string{
-		StatusFile: `{"serial":1,"at":"2026-12-10T10:00:00Z","caddy":"v2.11.9","problem":"refused"}`,
+		StatusFile: `{"serial":1,"at":"2026-12-10T10:00:00Z","web":{"capabilities":{"caddy":"v2.11.9"}},"problem":"refused"}`,
 		ServedFile: string(certificate),
 		UpdateFile: "2026-12-10 02:11:40 -0800\nBuilt v0.4.0 in 35 seconds.\n\nv0.4.0 is running.\n",
 	} {
@@ -505,7 +505,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if status := desk.Status(); status.Serial != 1 || status.Caddy != "v2.11.9" || status.Problem != "refused" || desk.Look().Waiting() {
+	if status := desk.Status(); status.Serial != 1 || status.Web.Capabilities.Caddy != "v2.11.9" || status.Problem != "refused" || desk.Look().Waiting() {
 		t.Errorf("Status after root wrote its response: %+v; want serial 1, Caddy v2.11.9, the problem \"refused\" and no request waiting", status)
 	}
 	if leaf, chain := desk.Served(); leaf == nil || !leaf.Equal(bundle.Leaf) || len(chain) != 0 {

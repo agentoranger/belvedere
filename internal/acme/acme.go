@@ -238,11 +238,10 @@ func (j Job) run(ctx context.Context, t tools) Result {
 func (j Job) environment() ([]string, string) {
 	var env []string
 	if j.Credentials != "" {
-		values, err := readVariables(j.Credentials, func(name string) bool {
-			// A provider may not set what changes which program runs or
-			// how lego runs.
-			return name != "PATH" && name != "HOME" && !strings.HasPrefix(name, "LD_") && !strings.HasPrefix(name, "LEGO_")
-		})
+		// A provider may not set what changes which program runs or how lego
+		// runs: the rule of the page's fields, which the root job wrote the
+		// file by.
+		values, err := readVariables(j.Credentials, system.Settable)
 		if err != nil {
 			return nil, "The file " + filepath.Base(j.Credentials) + " cannot be used: " + err.Error()
 		}
@@ -267,8 +266,6 @@ func (j Job) environment() ([]string, string) {
 	return env, ""
 }
 
-var variableName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-
 // readVariables reads a shell environment file of NAME=value lines, sorted.
 // Every name must be allowed. An error names the line, never its value.
 func readVariables(path string, allowed func(string) bool) ([]string, error) {
@@ -286,7 +283,7 @@ func readVariables(path string, allowed func(string) bool) ([]string, error) {
 			continue
 		}
 		name, value, ok := strings.Cut(line, "=")
-		if !ok || !variableName.MatchString(name) || !allowed(name) {
+		if !ok || !allowed(name) {
 			return nil, fmt.Errorf("line %d does not set a variable it may set", i+1)
 		}
 		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {

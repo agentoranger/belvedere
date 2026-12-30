@@ -599,6 +599,17 @@ func Covers(cert *x509.Certificate, host string) bool {
 	return cert.VerifyHostname(host) == nil
 }
 
+// Uncovered returns those of hosts that the certificate is not valid for.
+func Uncovered(cert *x509.Certificate, hosts []string) []string {
+	var bare []string
+	for _, host := range hosts {
+		if !Covers(cert, host) {
+			bare = append(bare, host)
+		}
+	}
+	return bare
+}
+
 // Key is a key algorithm that this installation generates a certificate's
 // key with. Value is its word in a form and in the settings: empty for the
 // default, as a setting that is left out, and otherwise the ACME client's

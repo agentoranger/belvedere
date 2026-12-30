@@ -234,15 +234,10 @@ func (w Web) checkSplit() error {
 // serves every one of them, and a browser that met a warning under one
 // would be told nothing of the other.
 func (w Web) Uncovered(leaf *x509.Certificate) []string {
-	var bare []string
-	if w.Split && leaf != nil {
-		for _, name := range w.Names {
-			if !certs.Covers(leaf, name) {
-				bare = append(bare, name)
-			}
-		}
+	if !w.Split || leaf == nil {
+		return nil
 	}
-	return bare
+	return certs.Uncovered(leaf, w.Names)
 }
 
 // SplitOrdered is why separate hostnames and certificates from Let's Encrypt

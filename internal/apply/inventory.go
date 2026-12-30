@@ -58,7 +58,7 @@ func (st *state) inventory(ctx context.Context, p Paths, tools toolset, refresh 
 	}
 	st.Surveyed = now
 	if !same {
-		st.Caddy, st.CaddyFile, st.Capabilities = "", "", system.Capabilities{}
+		st.CaddyFile, st.Capabilities = "", system.Capabilities{}
 	}
 	if file == "" {
 		return
@@ -71,7 +71,7 @@ func (st *state) inventory(ctx context.Context, p Paths, tools toolset, refresh 
 	if same {
 		caps = after(caps, st.Capabilities)
 	}
-	st.Caddy, st.CaddyFile, st.Capabilities = caps.Caddy, file, caps
+	st.CaddyFile, st.Capabilities = file, caps
 }
 
 // survey asks the web server's program what it is and what it accepts.

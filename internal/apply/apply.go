@@ -199,10 +199,9 @@ type state struct {
 	Problem string    `json:"problem,omitempty"`
 	Since   time.Time `json:"since,omitzero"`
 	Serial  int64     `json:"serial"`
-	// Caddy is the web server's version, and CaddyFile the file, size and
-	// modification time of the program that reported it. The program is
-	// asked again only when those have changed.
-	Caddy     string `json:"caddy,omitempty"`
+	// CaddyFile is the file, size and modification time of the program that
+	// reported the Capabilities, its version among them. The program is asked
+	// again only when those have changed.
 	CaddyFile string `json:"caddy_file,omitempty"`
 	// Capabilities is what the program can do (inventory), and Surveyed when
 	// it was last asked.
@@ -661,16 +660,17 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 // closes returns why the request's choices may not close port 80 or give
 // each hostname to one audience, or "": certificates from Let's Encrypt are
 // validated on that port, and are ordered for one hostname. The service
-// refuses to save either pair, and this is the same rule for a request that
-// it wrote all the same. A port that is closed already stays closed, and
+// refuses to save either pair, and this is its rule (Conflicts) for a request
+// that it wrote all the same. A port that is closed already stays closed, and
 // hostnames that are separate stay so: the step for Let's Encrypt says why it
 // orders nothing.
 func (st *state) closes(p Paths, request system.Request) string {
-	if request.Web.HTTP == system.HTTPOff && request.ACME.HTTP01() && st.inForce(p).HTTP != system.HTTPOff {
-		return "Failed to apply the web server change: " + string(system.PortClosed)
-	}
-	if request.Web.Split && request.ACME.Name != "" && !st.inForce(p).Split {
-		return "Failed to apply the web server change: " + string(system.SplitOrdered)
+	for _, conflict := range request.Conflicts() {
+		in := st.inForce(p)
+		if conflict == system.PortClosed && in.HTTP == system.HTTPOff || conflict == system.SplitOrdered && in.Split {
+			continue
+		}
+		return "Failed to apply the web server change: " + string(conflict)
 	}
 	return ""
 }
@@ -787,7 +787,7 @@ func answered(p Paths) (last system.Status) {
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, failed string, now time.Time) error {
 	active := st.inForce(p)
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Since: st.Since, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Due: st.Due, Repository: repository(p.Repository), Caddy: st.Caddy,
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Since: st.Since, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Due: st.Due, Repository: repository(p.Repository),
 		Web: system.WebState{Capabilities: st.Capabilities, Active: &active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState, LogDays: st.LogDays}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)

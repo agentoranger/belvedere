@@ -391,7 +391,7 @@ func TestRunWithoutRequestChangesNothing(t *testing.T) {
 	}
 	// The status and the certificate copy are written anyway.
 	status := b.desk.Status()
-	if status.Serial != 0 || status.Caddy != "v2.11.9" || status.Problem != "" || !status.At.Equal(noon) {
+	if status.Serial != 0 || status.Web.Capabilities.Caddy != "v2.11.9" || status.Problem != "" || !status.At.Equal(noon) {
 		t.Errorf("status after the first run: %+v, want serial 0, Caddy v2.11.9, no problem and the time of the run", status)
 	}
 	if b.read(filepath.Join(b.paths.Answers, system.ServedFile)) != "the first certificate\n" {
@@ -1681,7 +1681,7 @@ func TestCaddyVersionIsAskedOnlyOfProgramNotAskedBefore(t *testing.T) {
 		before := b.queries
 		b.run(noon.Add(time.Duration(minute) * time.Minute))
 		minute++
-		if got, has := b.queries-before, b.desk.Status().Caddy; got != queries || has != version {
+		if got, has := b.queries-before, b.desk.Status().Web.Capabilities.Caddy; got != queries || has != version {
 			t.Errorf("%s: the program was asked %d times and the status has the version %q; want %d times and %q", what, got, has, queries, version)
 		}
 	}

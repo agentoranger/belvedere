@@ -46,13 +46,14 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 	// The logs belong to root, so their period is a request to the root job.
 	// Both parts of the form are checked before either is stored, and the
 	// request goes first, since only it can still be refused.
-	kept := h.system.Look().LogDays()
+	state := h.system.Look()
+	kept := state.LogDays()
 	days := kept
 	err := settings.CheckGeneral(sent)
 	// The sign-in with Microsoft returns to the public address, which is a
 	// staff page: no hostname of the kiosk alone may be saved as it.
 	if address, _ := url.Parse(strings.TrimSpace(sent.Address)); err == nil {
-		if problem := staffAddress(h.system.Request().Web, address); problem != "" {
+		if problem := staffAddress(state.Request.Web, address); problem != "" {
 			err = web.Problem("Failed to save the settings: " + problem + " Enter an Administration hostname, or add " +
 				address.Hostname() + " to the Administration hostnames on the Web Server page first.")
 		}

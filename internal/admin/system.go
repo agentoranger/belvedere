@@ -2,6 +2,7 @@ package admin
 
 import (
 	"cmp"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"log/slog"
@@ -60,7 +61,7 @@ type answer struct {
 func (h *Handler) answer(r *http.Request, state system.State) answer {
 	status := state.Status
 	status.Alert(h.alerts, h.now())
-	a := answer{Never: status.At.IsZero(), Waiting: state.Waiting(), Caddy: status.Caddy}
+	a := answer{Never: status.At.IsZero(), Waiting: state.Waiting(), Caddy: status.Web.Capabilities.Caddy}
 	if !a.Waiting {
 		a.Problem = status.Problem
 	}
@@ -296,19 +297,28 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 	if leaf != nil {
 		page.Key = certs.Describe(leaf, nil).Key
 	}
-	// Until the root job reports what is in force, nothing is shown as in
-	// force: an installation upgraded a minute ago may run other choices.
-	if active := reported.Active; active != nil {
-		if e, err := active.Resolve(reported.Capabilities, leaf); err != nil {
-			page.Problem, _ = problemOf(err)
-		} else {
-			page.InForce = &e
-		}
+	var err error
+	if page.InForce, err = inForce(reported, leaf); err != nil {
+		page.Problem, _ = problemOf(err)
 	}
 	if v := reported.Verified; v != nil {
 		page.Verified = &verified{Verification: *v, When: h.when(r, v.At), Print: pairs(v.Fingerprint)}
 	}
 	return page
+}
+
+// inForce returns the policy of the choices that the root job reports in
+// force, or the problem with them. Until it reports any, nothing is in force:
+// an installation upgraded a minute ago may run other choices.
+func inForce(reported system.WebState, leaf *x509.Certificate) (*system.Effective, error) {
+	if reported.Active == nil {
+		return nil, nil
+	}
+	e, err := reported.Active.Resolve(reported.Capabilities, leaf)
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
 }
 
 func (p webPage) reload() int { return p.Answer.reload() }
@@ -395,7 +405,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		h.reply(w, r, user, http.StatusOK, page, "Successfully generated a preview without saving the settings. The preview is at the end of this page.")
 		return
 	}
-	if refused := h.shutOut(r, clean, next, h.webData(r, state, clean).InForce); refused != "" {
+	was, _ := inForce(state.Status.Web, leaf)
+	if refused := h.shutOut(r, clean, next, was); refused != "" {
 		h.reject(w, r, user, submitted(), "Failed to save the settings: "+refused)
 		return
 	}
@@ -413,8 +424,9 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			hostOf(r)+" to the Administration hostnames, or open this page under one of them.")
 		return
 	}
-	if address := h.settings.Get().Address; staffAddress(clean, address) != "" {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: "+staffAddress(clean, address)+
+	address := h.settings.Get().Address
+	if problem := staffAddress(clean, address); problem != "" {
+		h.reject(w, r, user, submitted(), "Failed to save the settings: "+problem+
 			" Add "+address.Hostname()+" to the Administration hostnames, or change the public address under Settings first.")
 		return
 	}
@@ -448,13 +460,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		said += "\n" + note
 	}
 	if leaf != nil && clean.Restrict {
-		var bare []string
-		for _, name := range clean.Names {
-			if !certs.Covers(leaf, name) {
-				bare = append(bare, name)
-			}
-		}
-		if len(bare) > 0 {
+		if bare := certs.Uncovered(leaf, clean.Names); len(bare) > 0 {
 			said += "\nThe certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
 		}
 	}

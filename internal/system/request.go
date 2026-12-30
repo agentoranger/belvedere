@@ -428,15 +428,25 @@ const PortClosed = web.Problem("Let's Encrypt validates the hostname by HTTP-01,
 	"On the Web Server page, select Redirect to HTTPS or ACME challenges only for port 80. " +
 	"To disable port 80, first select another validation method on the TLS Certificate page, or disable Let's Encrypt there.")
 
-// conflict returns why the web server's choices and those for certificates
-// from Let's Encrypt cannot both be saved, or nil: PortClosed, or
-// SplitOrdered for separate hostnames beside an order for one.
+// Conflicts returns why the web server's choices and those for certificates
+// from Let's Encrypt cannot both be saved: PortClosed, SplitOrdered for
+// separate hostnames beside an order for one, both, or none. The service
+// saves no such pair, and the root job applies none.
+func (r *Request) Conflicts() []web.Problem {
+	var both []web.Problem
+	if r.Web.HTTP == HTTPOff && r.ACME.HTTP01() {
+		both = append(both, PortClosed)
+	}
+	if r.Web.Split && r.ACME.Name != "" {
+		both = append(both, SplitOrdered)
+	}
+	return both
+}
+
+// conflict returns the first of Conflicts as the error of a change, or nil.
 func (r *Request) conflict() error {
-	switch {
-	case r.Web.HTTP == HTTPOff && r.ACME.HTTP01():
-		return PortClosed
-	case r.Web.Split && r.ACME.Name != "":
-		return SplitOrdered
+	if both := r.Conflicts(); len(both) > 0 {
+		return both[0]
 	}
 	return nil
 }
@@ -617,8 +627,6 @@ type Status struct {
 	// if there is none, or if it is from before that time was kept.
 	Problem string    `json:"problem,omitempty"`
 	Since   time.Time `json:"since,omitzero"`
-	// Caddy is the web server's version.
-	Caddy string `json:"caddy,omitempty"`
 	// Zone is the container's time zone, in which the schedule is read.
 	Zone string `json:"zone,omitempty"`
 	// Started is when the root job last started an update run or an update

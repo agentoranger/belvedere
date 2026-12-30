@@ -595,7 +595,7 @@ func TestAlpinesWebServerServesUntilOneIsBuilt(t *testing.T) {
 	b.run(noon)
 	status := b.desk.Status()
 	stock := fmt.Sprintf("%x", sha256.Sum256([]byte("Alpine's web server\n")))
-	if caps := status.Web.Capabilities; status.Caddy != "v2.11.9" || caps.Build != "" || caps.SHA256 != stock || status.Web.Verified.Problem != "" {
+	if caps := status.Web.Capabilities; caps.Caddy != "v2.11.9" || caps.Build != "" || caps.SHA256 != stock || status.Web.Verified.Problem != "" {
 		t.Errorf("with Alpine's web server only: %+v, want its version and digest, no build name and no problem", status)
 	}
 	name := "v2.12.0-go1.27.5+v4_0a1b2c3d"
@@ -608,7 +608,7 @@ func TestAlpinesWebServerServesUntilOneIsBuilt(t *testing.T) {
 	b.process("42", "41", b.paths.Caddy)
 	b.run(noon.Add(time.Minute))
 	status = b.desk.Status()
-	if caps := status.Web.Capabilities; status.Caddy != "v2.12.0" || caps.Build != name || caps.SHA256 != digestOf(build) || status.Web.Verified.Problem != "" {
+	if caps := status.Web.Capabilities; caps.Caddy != "v2.12.0" || caps.Build != name || caps.SHA256 != digestOf(build) || status.Web.Verified.Problem != "" {
 		t.Errorf("after the first build: %+v, want its version, name and digest and no problem", status)
 	}
 }

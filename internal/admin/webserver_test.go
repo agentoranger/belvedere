@@ -86,7 +86,7 @@ func TestWebServerPageSavesTheHSTSChoices(t *testing.T) {
 	upgraded := setup(t)
 	session = upgraded.signIn()
 	earlier := system.Defaults().Web.Earlier()
-	upgraded.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &earlier}})
+	upgraded.rootStatus(system.Status{Web: system.WebState{Active: &earlier}})
 	body = upgraded.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`<input type="checkbox" name="hsts" checked> Enable HSTS`, `<option value="63072000" selected>2 years</option>`,
@@ -172,7 +172,7 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	defaults := system.Defaults().Web
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
+	f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`<input type="checkbox" name="strict_sni"> Require matching TLS server name (SNI)`,
@@ -296,7 +296,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 	choices := system.Defaults().Web
 	choices.HTTP3 = true
 	proof := &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Fingerprint: strings.Repeat("ab", 32), Checks: 14, Requests: 5, QUIC: system.QUICPassed}
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: caps, Active: &choices, Verified: proof}})
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: caps, Active: &choices, Verified: proof}})
 	if err := os.WriteFile(filepath.Join(f.answers, system.ConfigFile), []byte("https:// {\n\t# <the site>\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 	}
 	proof.QUIC = system.QUICUntested
 	caps.Unsure, caps.Problem = []string{"secp256r1mlkem768"}, "The web server gave no definite answer about secp256r1mlkem768. It is asked again within two minutes."
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: caps, Active: &choices, Verified: proof}})
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: caps, Active: &choices, Verified: proof}})
 	body = f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`<dt>Capabilities</dt><dd><span class="due">Stale</span> &middot; `, "<dt>HTTP/3</dt><dd>Advertised &middot; Connectivity not tested</dd>",
@@ -333,7 +333,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		t.Errorf("a group without a definite answer saved: status %d, want 400 and what to do", w.Code)
 	}
 	caps.At = time.Time{}
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: caps, Active: &choices}})
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: caps, Active: &choices}})
 	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, `<span class="due">Stale</span> &middot; never confirmed</dd>`) ||
 		strings.Contains(body, "<dt>HTTP/3</dt>") {
 		t.Error("the page of a program that never answered everything lacks \"never confirmed\", or shows a QUIC result without a proof")

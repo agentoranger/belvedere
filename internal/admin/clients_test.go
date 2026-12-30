@@ -33,7 +33,7 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	defaults := system.Defaults().Web
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
+	f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
 	both, err := certs.SelfSigned([]string{"visitor.example.com", "kiosk.example.com", "tablet.example.com"}, "", f.now)
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		t.Errorf("a public address under the kiosk's hostname: status %d, want 400 and the address kept", w.Code)
 	}
 	active := f.system.Request().Web
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &active, Pending: &system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(system.ConfirmWithin)}}})
+	f.rootStatus(system.Status{Web: system.WebState{Active: &active, Pending: &system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(system.ConfirmWithin)}}})
 	// Hostnames that are separate already move nobody when saved again, and
 	// one more hostname for an audience does.
 	again := split("preview", "1", "admin_clients", "required", "ca_admin", other, "ca_kiosk", other)

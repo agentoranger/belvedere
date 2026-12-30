@@ -642,7 +642,7 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	if err := os.WriteFile(filepath.Join(f.answers, system.ConfigFile), []byte("https:// {\n"+matcher+"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web,
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Active: &web,
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
 			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}, Module: "v1.26.0-00000000"},
 		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
@@ -796,7 +796,7 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	// change waits for its confirmation, which three pages ask for.
 	const build = "v2.11.9-go1.27.5+v4_7b9623a3"
 	f.installCaddy(build)
-	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web, Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)},
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Active: &web, Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)},
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: build, Module: "v1.26.0-cd900eea",
 			Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
 	fits("/admin/certificate", `input[name=source][value=acme]`, `input[name=source][value=request]`, `input[name=source][value=self]`)
@@ -882,7 +882,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	web := system.Defaults().Web
-	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web,
+	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Active: &web,
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
 			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}},
 		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
@@ -1203,7 +1203,7 @@ func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
 	}
 	// status is the root job's answer to the change, and answered waits for it.
 	status := func(problem string, pending *system.Pending) {
-		f.rootStatus(system.Status{Caddy: "v2.11.9", Problem: problem, Web: system.WebState{Active: &web, Pending: pending, Verified: &system.Verification{At: f.now, Checks: len(web.Groups)},
+		f.rootStatus(system.Status{Problem: problem, Web: system.WebState{Active: &web, Pending: pending, Verified: &system.Verification{At: f.now, Checks: len(web.Groups)},
 			Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
 	}
 	answered := func(problem string, pending *system.Pending) {
@@ -1808,7 +1808,7 @@ func TestFormsShowTheirWaitAndAreSentWithHiddenFieldsInABrowser(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	defaults := system.Defaults().Web
-	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
+	f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
 	service := &unsteady{Handler: f.handler}
 	server := httptest.NewTLSServer(service)
 	t.Cleanup(server.Close)
