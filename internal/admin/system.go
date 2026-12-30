@@ -374,12 +374,13 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if r.PostFormValue("defaults") != "" {
 		wanted, pasted = system.Defaults().Web, nil
 	}
-	// What was pasted and could not be read stays in its field, unless it
-	// holds a key: that one is not sent back over the network.
+	// What was pasted and could not be read stays in its field, with the
+	// trust ticked for it, unless it holds a key: that one is not sent back
+	// over the network.
 	submitted := func() content {
 		page := h.webData(r, h.system.Look(), wanted)
 		if text := r.PostFormValue("ca_new"); pasted != nil && !strings.Contains(text, "PRIVATE KEY") {
-			page.Pasted = text
+			page.Pasted, page.New = text, ticks(r, system.Authority{}, pastedPrint)
 		}
 		return page
 	}
@@ -512,15 +513,11 @@ func fields(r *http.Request, field string) []string {
 // certificate that was pasted, trusted where the form ticks it as new. The
 // error is the problem with what was pasted.
 func (h *Handler) clientAuthorities(r *http.Request, saved []system.Authority) ([]system.Authority, error) {
-	in := func(field, print string) bool { return slices.Contains(r.PostForm[field], print) }
 	var list []system.Authority
 	for _, a := range saved {
-		print := system.Print(a.Certificate)
-		if in("ca_remove", print) {
-			continue
+		if print := system.Print(a.Certificate); !slices.Contains(r.PostForm["ca_remove"], print) {
+			list = append(list, ticks(r, a, print))
 		}
-		a.Shared, a.Admin, a.Kiosk = in("ca_shared", print), in("ca_admin", print), in("ca_kiosk", print)
-		list = append(list, a)
 	}
 	text := r.PostFormValue("ca_new")
 	if strings.TrimSpace(text) == "" {
@@ -530,9 +527,18 @@ func (h *Handler) clientAuthorities(r *http.Request, saved []system.Authority) (
 	if err != nil {
 		return list, err
 	}
-	a := system.Trust(cert)
-	a.Shared, a.Admin, a.Kiosk = in("ca_shared", "new"), in("ca_admin", "new"), in("ca_kiosk", "new")
-	return append(list, a), nil
+	return append(list, ticks(r, system.Trust(cert), pastedPrint)), nil
+}
+
+// pastedPrint is the value of the form's ticks for the certificate that is
+// pasted into it, which has no fingerprint yet.
+const pastedPrint = "new"
+
+// ticks returns a with the trust that the form ticks for it under print.
+func ticks(r *http.Request, a system.Authority, print string) system.Authority {
+	in := func(field string) bool { return slices.Contains(r.PostForm[field], print) }
+	a.Shared, a.Admin, a.Kiosk = in("ca_shared"), in("ca_admin"), in("ca_kiosk")
+	return a
 }
 
 // staffAddress returns why the public address cannot stay as it is with the

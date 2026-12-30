@@ -97,7 +97,7 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 			split("kiosk_clients", "required", "ca_new", first, "ca_admin", "new"), nil},
 		{"The text holds a private key.", with("ca_new", string(secret)), nil},
 		{"client.example.com is not a CA certificate.", with("ca_new", leaf), nil},
-		{"The text holds more than one certificate.", with("ca_new", first+second), nil},
+		{"The text holds more than one certificate.", with("ca_new", first+second, "ca_shared", "new"), nil},
 		{"Failed to save the settings: this page was opened as kiosk.example.com, which is not an Administration hostname.", split(), []func(*http.Request){under("kiosk.example.com")}},
 	} {
 		w := f.request("POST", "/admin/web", session, refused.form, refused.edit...)
@@ -111,6 +111,11 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		}
 		if strings.Contains(w.Body.String(), "PRIVATE KEY-----") {
 			t.Errorf("the page of the refusal %q sends a private key back", refused.want)
+		}
+		// The trust ticked for it stays with it: the next paste would
+		// otherwise be saved as trusted nowhere.
+		if ticked := `name="ca_shared" value="new" checked`; strings.Contains(w.Body.String(), ticked) != (refused.form.Get("ca_shared") == "new") {
+			t.Errorf("the page of the refusal %q does not show the trust of the pasted certificate as it was sent", refused.want)
 		}
 	}
 
