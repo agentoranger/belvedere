@@ -306,7 +306,7 @@ func TestNetworkChoicesAreChecked(t *testing.T) {
 		"Administration without a list": {with(func(w *Web) { w.AdminRestrict = true }),
 			"Administration networks: at least one address or network is required."},
 		"the guest kiosk with an empty list": {with(func(w *Web) { w.KioskRestrict, w.KioskNetworks = true, []string{" ", ""} }),
-			"Guest kiosk networks: at least one address or network is required."},
+			"Kiosk networks: at least one address or network is required."},
 		"trusted proxies without one": {with(func(w *Web) { w.TrustProxies = true }),
 			"Trusted proxies: at least one address or network is required."},
 		"a hostname as a network": {with(func(w *Web) { w.AdminNetworks = []string{"staff.example.com"} }),

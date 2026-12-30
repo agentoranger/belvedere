@@ -85,14 +85,14 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		form url.Values
 		edit []func(*http.Request)
 	}{
-		{"Guest kiosk hostnames: at least one hostname is required.", with("split", "on", "admin_names", "visitor.example.com"), nil},
-		{"The hostname kiosk.example.com is assigned to both Administration and Guest kiosk.",
+		{"Kiosk hostnames: at least one hostname is required.", with("split", "on", "admin_names", "visitor.example.com"), nil},
+		{"The hostname kiosk.example.com is assigned to both Administration and Kiosk.",
 			with("split", "on", "admin_names", "visitor.example.com kiosk.example.com", "kiosk_names", "kiosk.example.com"), nil},
 		{"The hostname desk.example.com is assigned, but it is not in the list of hostnames.", split("admin_names", "visitor.example.com desk.example.com"), nil},
 		{"Unknown choice of client certificates.", with("clients", "sometimes"), nil},
 		{"Client certificates for all hostnames require at least one CA certificate that is trusted there.", with("clients", "required"), nil},
 		{"Client certificates for all hostnames require at least one CA certificate that is trusted there.", with("clients", "optional", "ca_new", first), nil},
-		{"Client certificates for the Guest kiosk hostnames require at least one CA certificate that is trusted there.",
+		{"Client certificates for the Kiosk hostnames require at least one CA certificate that is trusted there.",
 			split("kiosk_clients", "required", "ca_new", first, "ca_admin", "new"), nil},
 		{"The text holds a private key.", with("ca_new", string(secret)), nil},
 		{"client.example.com is not a CA certificate.", with("ca_new", leaf), nil},
@@ -144,10 +144,10 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 	w := f.request("POST", "/admin/web", session, split("preview", "1", "admin_clients", "required", "ca_new", first, "ca_admin", "new"))
 	for _, want := range []string{
 		shown, `name="ca_admin" value="new" checked`, `name="ca_kiosk" value="new">`,
-		`<span><code>visitor.example.com</code> Administration</span><span><code>kiosk.example.com</code> Guest kiosk</span>`,
-		`<span>Administration: Required &middot; 1 trusted CA</span><span>Guest kiosk: Disabled</span>`,
+		`<span><code>visitor.example.com</code> Administration</span><span><code>kiosk.example.com</code> Kiosk</span>`,
+		`<span>Administration: Required &middot; 1 trusted CA</span><span>Kiosk: Disabled</span>`,
 		"<span>connections to the staff pages without a certificate from a trusted client CA</span>",
-		"Staff sign in again under an Administration hostname", "A tablet that was enrolled under another hostname than a Guest kiosk hostname must be enrolled again.",
+		"Staff sign in again under an Administration hostname", "A tablet that was enrolled under another hostname than a Kiosk hostname must be enrolled again.",
 		"The redirect URI registered with Microsoft Entra ID must be the public address under Settings",
 		"Client certificates add to the sign-in and the enrollment of the Administration hostnames and replace neither. No revocation list is checked",
 		"Saving these settings requires confirmation within 3 minutes.",
@@ -185,7 +185,7 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<legend>Trusted CA Certificate</legend>", "<dt>Subject</dt><dd>Example Root</dd>", "<dt>Issuer</dt><dd>Self-signed</dd>", "<dt>Validity Period</dt>",
-		`<dt>SHA-256 Fingerprint</dt><dd><code class="print">`, `name="ca_admin" value="` + print + `" checked`, `name="ca_kiosk" value="` + print + `">`,
+		`<dt>Fingerprint</dt><dd><code class="print">`, `name="ca_admin" value="` + print + `" checked`, `name="ca_kiosk" value="` + print + `">`,
 		`name="ca_remove" value="` + print + `">`, `name="split" checked`, ">visitor.example.com</textarea>", ">kiosk.example.com</textarea>",
 		"These settings refuse ", "select Confirm on this page within 3 minutes",
 	} {

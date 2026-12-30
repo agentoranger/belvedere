@@ -550,7 +550,7 @@ func moved(clean system.Web, inForce *system.Effective, next system.Effective) [
 	if was.Moves(next) {
 		notes = append(notes,
 			"Staff sign in again under an Administration hostname: a browser keeps a session for the hostname it signed in under.",
-			"A tablet that was enrolled under another hostname than a Guest kiosk hostname must be enrolled again.",
+			"A tablet that was enrolled under another hostname than a Kiosk hostname must be enrolled again.",
 			"The redirect URI registered with Microsoft Entra ID must be the public address under Settings, which is an Administration hostname.")
 	}
 	for _, site := range clean.Sites() {
@@ -586,7 +586,7 @@ func universal(w system.Web) []string {
 		what string
 		on   bool
 		list []string
-	}{{"Administration", w.AdminRestrict, w.AdminNetworks}, {"Guest kiosk", w.KioskRestrict, w.KioskNetworks}} {
+	}{{"Administration", w.AdminRestrict, w.AdminNetworks}, {"Kiosk", w.KioskRestrict, w.KioskNetworks}} {
 		if all := system.Universal(list.list); list.on && all != "" {
 			family := "IPv4"
 			if strings.Contains(all, ":") {

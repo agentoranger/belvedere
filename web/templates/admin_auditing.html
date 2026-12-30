@@ -86,7 +86,7 @@
   <dt>Subject</dt><dd>{{.Subject}}</dd>
   <dt>Issuer</dt><dd>{{.Issuer}}</dd>
   {{template "validity" .}}
-  <dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+  <dt>Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
 </dl>
 {{end}}
 {{if or .Client .Unusable}}

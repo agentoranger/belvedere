@@ -75,7 +75,7 @@ func TestSeparateHostnamesAreAssignedToOneAudience(t *testing.T) {
 		{"without the restriction", separate(func(w *Web) { w.Restrict = false }), "require Restrict to listed hostnames"},
 		{"without the matching server name", separate(func(w *Web) { w.StrictSNI = false }), "require Require matching TLS server name"},
 		{"no hostname for the staff pages", separate(func(w *Web) { w.AdminNames = nil }), "Administration hostnames: at least one"},
-		{"no hostname for the kiosk", separate(func(w *Web) { w.KioskNames = []string{" "} }), "Guest kiosk hostnames: at least one"},
+		{"no hostname for the kiosk", separate(func(w *Web) { w.KioskNames = []string{" "} }), "Kiosk hostnames: at least one"},
 		{"a hostname for both", separate(func(w *Web) { w.KioskNames = []string{"kiosk.example.com", "ADMIN.example.com"} }), "admin.example.com is assigned to both"},
 		{"a listed hostname for neither", separate(func(w *Web) { w.Names = append(w.Names, "other.example.com") }), "other.example.com is listed, but assigned to neither"},
 		{"an assigned hostname that is not listed", separate(func(w *Web) { w.KioskNames = append(w.KioskNames, "lobby.example.com") }), "lobby.example.com is assigned, but it is not in the list"},
@@ -160,7 +160,7 @@ func TestClientCertificateChoicesAreChecked(t *testing.T) {
 		{"no authority for the kiosk", separate(func(w *Web) {
 			w.KioskClients, w.Authorities = ClientsOptional, []Authority{trusted(one, true, true, false)}
 		}),
-			"for the Guest kiosk hostnames require at least one CA certificate"},
+			"for the Kiosk hostnames require at least one CA certificate"},
 		{"no authority for the staff pages", separate(func(w *Web) {
 			w.AdminClients, w.Authorities = ClientsRequired, []Authority{trusted(one, true, false, true)}
 		}),

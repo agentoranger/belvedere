@@ -370,7 +370,7 @@ func (w Web) cleanNetworks() (Web, error) {
 		needed  bool
 	}{
 		{"Administration networks", &w.AdminNetworks, w.AdminRestrict},
-		{"Guest kiosk networks", &w.KioskNetworks, w.KioskRestrict},
+		{"Kiosk networks", &w.KioskNetworks, w.KioskRestrict},
 		{"Trusted proxies", &w.Proxies, w.TrustProxies},
 	} {
 		clean, err := Networks(list.what, *list.entries)

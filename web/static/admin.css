@@ -450,7 +450,7 @@ main,
 }
 
 /* A list of names too long to stand beside its term in such a column, such
-   as cipher suites, stands under the term. */
+   as the cipher suites of TLS 1.2, stands under the term. */
 dt:has(+ dd.under),
 dd.under {
   grid-column: 1 / -1;

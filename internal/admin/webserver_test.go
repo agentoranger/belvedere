@@ -307,7 +307,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		`<div class="output file"><pre id="configuration">https:// {` + "\n\t# &lt;the site&gt;\n}\n</pre></div>", `data-copy="configuration"`,
 		// The Overview has a group for the web server and one for each tab of the settings.
 		"<h3>Web Server</h3>", "<h3>Hostnames</h3>", "<h3>Client Certificates</h3>", "<h3>Networks</h3>", "<h3>HTTP</h3>", "<h3>TLS</h3>",
-		`<dt>Hostnames</dt><dd class="lines">Any</dd>`, "<dt>Port 80</dt><dd>Redirect to HTTPS</dd>", `<dt>TLS 1.3 cipher suites</dt><dd class="lines under"><code>`,
+		`<dt>Hostnames</dt><dd class="lines">Any</dd>`, "<dt>Port 80</dt><dd>Redirect to HTTPS</dd>", `<dt>TLS cipher suites</dt><dd class="lines"><code>`,
 		`name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
 	} {
 		if !strings.Contains(body, want) {

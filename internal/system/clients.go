@@ -100,7 +100,7 @@ func (s Site) Scope() string {
 	case s.Staff:
 		return "the Administration hostnames"
 	}
-	return "the Guest kiosk hostnames"
+	return "the Kiosk hostnames"
 }
 
 // Sites returns the groups of hostnames of the choices: one that serves both
@@ -209,16 +209,16 @@ func (w Web) checkSplit() error {
 	case len(w.AdminNames) == 0:
 		return web.Problem("Administration hostnames: at least one hostname is required.")
 	case len(w.KioskNames) == 0:
-		return web.Problem("Guest kiosk hostnames: at least one hostname is required.")
+		return web.Problem("Kiosk hostnames: at least one hostname is required.")
 	}
 	for _, name := range w.AdminNames {
 		if slices.Contains(w.KioskNames, name) {
-			return web.Problem("The hostname " + name + " is assigned to both Administration and Guest kiosk. Assign it to one of them.")
+			return web.Problem("The hostname " + name + " is assigned to both Administration and Kiosk. Assign it to one of them.")
 		}
 	}
 	for _, name := range w.Names {
 		if !slices.Contains(w.AdminNames, name) && !slices.Contains(w.KioskNames, name) {
-			return web.Problem("The hostname " + name + " is listed, but assigned to neither Administration nor Guest kiosk. Assign it, or remove it from the list.")
+			return web.Problem("The hostname " + name + " is listed, but assigned to neither Administration nor Kiosk. Assign it, or remove it from the list.")
 		}
 	}
 	for _, name := range slices.Concat(w.AdminNames, w.KioskNames) {

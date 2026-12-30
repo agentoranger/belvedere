@@ -108,7 +108,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Logo | 1 MB; a PNG, an SVG or a GIF |
 | Background | A PNG or JPEG of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
 | Names the web server answers to | 16, each a host name or an IP address |
-| Administration networks, guest kiosk networks, trusted proxies | 32 entries a list, each one IPv4 or IPv6 address or CIDR range of at most 64 bytes |
+| Administration networks, kiosk networks, trusted proxies | 32 entries a list, each one IPv4 or IPv6 address or CIDR range of at most 64 bytes |
 | Selected listening addresses | 16, each an address of the server |
 | HSTS maximum age | 1 hour, 1 day, 7 days, 30 days, 6 months (180 days), 1 year (365 days) or 2 years |
 | A value of a DNS provider's variable | One line of 1 to 4,096 bytes, no control character, no space at either end; 16 KB for one provider's values together |

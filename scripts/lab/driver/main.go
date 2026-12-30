@@ -868,7 +868,7 @@ func webServer(admin *browser, kiosk string) {
 	// and P-384 hybrids, the page does not offer them, and a form that asks
 	// for one is refused before anything is saved.
 	p := admin.get("/admin/web")
-	want(strings.Contains(p.body, "(CMVP #"), "the Web server page does not name the certificate of Caddy's cryptographic module:\n%s", p.body)
+	want(strings.Contains(p.body, `rel="noreferrer">CMVP #`), "the Web server page does not name the certificate of Caddy's cryptographic module:\n%s", p.body)
 	unknown := strings.Contains(p.body, `value="secp256r1mlkem768" disabled`)
 	forged := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "compress": {"zstd"}}
 	refused := func(what, field, value string) {
@@ -910,7 +910,7 @@ func webServer(admin *browser, kiosk string) {
 		fail("port 80 accepts connections after the listener on port 80 was turned off")
 	}
 	p = admin.get("/admin/web")
-	want(strings.Contains(p.body, `<dt>Result</dt><dd><span class="pass">`) && strings.Contains(p.body, `<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code>`),
+	want(strings.Contains(p.body, `<dt>Result</dt><dd><span class="pass">`) && strings.Contains(p.body, `<dt>Negotiated</dt><dd class="lines"><code>TLS 1.3</code><code>X25519MLKEM768</code>`),
 		"the Web server page does not show the settings in force as verified, with the hybrid group negotiated:\n%s", p.body)
 	// The root job's own connection over QUIC, on the kiosk, beside the one
 	// that this client made from outside it.

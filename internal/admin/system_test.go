@@ -1477,8 +1477,8 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 	failed := &system.Verification{At: f.now, Fingerprint: "C599", Checks: 3, Problem: "A client with only P-384 was served."}
 	for verified, wants := range map[*system.Verification][]string{
 		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", `<dt>Result</dt><dd><span class="pass">`, "Passed</span> &middot; 14 handshakes</dd>",
-			`<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`,
-			`<dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
+			`<dt>Negotiated</dt><dd class="lines"><code>TLS 1.3</code><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`,
+			`<dt>Fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
 		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code class="print" id="fingerprint">C5:99</code>`},
 	} {
 		f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Verified: verified}})
@@ -1505,7 +1505,7 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 	off := system.Defaults().Web
 	required := off
 	required.FIPS, required.Groups = system.FIPSRequired, []string{"secp256r1", "secp384r1"}
-	const support = "<dt>FIPS 140-3 module</dt><dd>v1.26.0-cd900eea (CMVP #5581)</dd>"
+	const support = `<dt>FIPS 140-3 module</dt><dd>v1.26.0-cd900eea (<a href="https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5581" rel="noreferrer">CMVP #5581</a>)</dd>`
 	const verified, unverified = "<dt>Approved mode</dt><dd>Verified</dd>", "<dt>Approved mode</dt><dd>Not verified</dd>"
 	for _, c := range []struct {
 		when        string
@@ -2309,7 +2309,7 @@ func TestWebServerNetworkChoices(t *testing.T) {
 	for _, want := range []string{
 		`<dt>This browser</dt><dd><code>192.0.2.1</code></dd>`, `<dt>This server</dt><dd class="lines"><code>192.0.2.5</code><code>2001:db8::5</code></dd>`,
 		`name="admin_access" value="" checked`, `name="kiosk_access" value="" checked`, `name="listen" value="" checked`, `name="trust_proxies">`,
-		`<dt>Administration networks</dt><dd class="lines">Any</dd>`, `<dt>Guest kiosk networks</dt><dd class="lines">Any</dd>`,
+		`<dt>Administration networks</dt><dd class="lines">Any</dd>`, `<dt>Kiosk networks</dt><dd class="lines">Any</dd>`,
 		`<dt>Trusted proxies</dt><dd class="lines">None</dd>`, `<dt>Listening addresses</dt><dd class="lines">All</dd>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -2332,7 +2332,7 @@ func TestWebServerNetworkChoices(t *testing.T) {
 		edit []func(*http.Request)
 	}{
 		{"Administration networks: at least one address or network is required.", with("admin_access", "restrict"), nil},
-		{"Guest kiosk networks: invalid address or network &#34;kiosks.example.com&#34;.", with("kiosk_access", "restrict", "kiosk_networks", "kiosks.example.com"), nil},
+		{"Kiosk networks: invalid address or network &#34;kiosks.example.com&#34;.", with("kiosk_access", "restrict", "kiosk_networks", "kiosks.example.com"), nil},
 		{"Trusted proxies: 0.0.0.0/0 is every address.", with("trust_proxies", "on", "proxies", "0.0.0.0/0"), nil},
 		{"Trusted proxies: at least one address or network is required.", with("trust_proxies", "on"), nil},
 		{"Unknown choice of listening addresses.", with("listen", "sometimes"), nil},
@@ -2353,14 +2353,14 @@ func TestWebServerNetworkChoices(t *testing.T) {
 	// and a list that restricts nothing.
 	w := f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
 		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.77/24"))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Guest kiosk networks: invalid address or network &#34;198.51.100.77/24&#34;. It has address bits after its prefix. Enter 198.51.100.0/24 for the network") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Kiosk networks: invalid address or network &#34;198.51.100.77/24&#34;. It has address bits after its prefix. Enter 198.51.100.0/24 for the network") {
 		t.Errorf("a network with host bits: status %d, want 400 and the reason: %s", w.Code, w.Body)
 	}
 	w = f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
 		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\r\n::ffff:203.0.113.7", "listen", "selected", "addresses", "2001:DB8::5"))
 	for _, want := range []string{
 		`<dt>Administration networks</dt><dd class="lines"><code>0.0.0.0/0</code></dd>`,
-		`<dt>Guest kiosk networks</dt><dd class="lines"><code>198.51.100.0/24</code><code>203.0.113.7</code></dd>`,
+		`<dt>Kiosk networks</dt><dd class="lines"><code>198.51.100.0/24</code><code>203.0.113.7</code></dd>`,
 		`<dt>Listening addresses</dt><dd class="lines"><code>2001:db8::5</code></dd>`,
 		`<p class="notice">Administration networks include 0.0.0.0/0, which is every IPv4 address.</p>`,
 		"<span>requests to the staff pages from networks that are not listed</span>", "<span>requests to the kiosk from networks that are not listed</span>",
@@ -2379,7 +2379,7 @@ func TestWebServerNetworkChoices(t *testing.T) {
 		t.Errorf("a preview of a restricted list without every address, beside an unused list with it: status %d, want 200 and no remark", w.Code)
 	}
 	w = f.request("POST", "/admin/web", session, with("preview", "1", "kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\n::/0"))
-	if !strings.Contains(w.Body.String(), `<p class="notice">Guest kiosk networks include ::/0, which is every IPv6 address.</p>`) || strings.Count(w.Body.String(), "which is every") != 1 {
+	if !strings.Contains(w.Body.String(), `<p class="notice">Kiosk networks include ::/0, which is every IPv6 address.</p>`) || strings.Count(w.Body.String(), "which is every") != 1 {
 		t.Errorf("a preview of a kiosk list with ::/0: want the one remark about it")
 	}
 
