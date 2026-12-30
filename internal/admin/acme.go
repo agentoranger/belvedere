@@ -54,9 +54,11 @@ type acmeCard struct {
 	// Lines are the progress of what was asked for last: the steps of the
 	// test, then the order and the install once certificates are turned on.
 	// Busy reports whether any of it is still to come by itself, so that
-	// the page follows it.
-	Lines []acmeLine
-	Busy  bool
+	// the page follows it, and Failed whether the last order failed, so
+	// that the page says how to order again without the wait.
+	Lines  []acmeLine
+	Busy   bool
+	Failed bool
 	// Cataloged reports whether the root job has listed the client's
 	// providers, and Listed whether Code is one of them: Credentials and
 	// Optional are the fields of its variables, in the client's two groups.
@@ -185,7 +187,7 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 				add("pass", step.Name+": passed")
 			case step.Problem == system.Unaccepted(s.Terms):
 				// Every first test stops here, which is no failure.
-				add("wait", "Subscriber agreement: accept it above, then select Get certificate.")
+				add("wait", "Subscriber agreement: accept it and select Get certificate.")
 			default:
 				add("fail", step.Name+": "+step.Problem)
 			}
@@ -201,6 +203,15 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 		running("Order")
 	case s.Ordered != nil && s.Ordered.Problem != "":
 		add("fail", "Order: "+s.Ordered.Problem)
+		// The root job tries again by itself after a wait that grows with
+		// every failure, and at once when it is asked to check the renewal.
+		c.Failed = true
+		switch {
+		case c.Paused:
+			add("todo", "Next attempt: none while renewal is paused")
+		case c.Next != "":
+			add("todo", "Next attempt: "+c.Next)
+		}
 	case s.Ordered != nil && s.Ordered.Name == c.Name && s.Ordered.Key == c.Key:
 		// Another validation method or DNS provider is no other certificate:
 		// the root job orders again when the one it has is due.
@@ -415,6 +426,12 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 	case do == "on" && test:
 		said = "Successfully enabled Let's Encrypt. A test starts now. " +
 			"A certificate is ordered and installed after the test passes."
+	case do == "on" && state.Request.ACME.On:
+		// Certificates were enabled already, so the order keeps its schedule.
+		said = "Successfully saved the settings. A certificate is ordered at the next attempt, displayed under Renewal. " +
+			"To order now, select Check renewal."
+	case do == "off" && !state.Request.ACME.On:
+		said = "Successfully deleted the Let's Encrypt settings and the saved DNS provider credentials."
 	}
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), said)
 }

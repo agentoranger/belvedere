@@ -1783,7 +1783,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			Problem: system.Unaccepted(terms)}}})
 	body := page()
 	for _, want := range []string{`<code id="record">_validation-persist.kiosk.example.com TXT &#34;letsencrypt.org; accounturi=`,
-		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Subscriber agreement: accept it above, then select Get certificate.</span></li>", `<li class="wait">`,
+		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Subscriber agreement: accept it and select Get certificate.</span></li>", `<li class="wait">`,
 		"<dd>lego 5.5.2</dd>", `value="rsa3072" checked`,
 		`<option value="cloudflare">Cloudflare (cloudflare)</option><option value="dnsupdate" selected>DNS Update (RFC2136) (dnsupdate)</option><option value="bare">bare</option>`,
 		"<dt>Account binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>", `<fieldset id="agreement">`, `<div class="slot" id="progress">`} {
@@ -2238,7 +2238,7 @@ func TestLetsEncryptCardTakesTheCredentialsOfTheDNSProvider(t *testing.T) {
 		t.Errorf("the log does not record the refused value's variable: %s", logged)
 	}
 
-	send("Let's Encrypt is turned off", http.StatusOK, "Successfully disabled Let", url.Values{"do": {"off"}})
+	send("the settings of Let's Encrypt are deleted", http.StatusOK, "Successfully deleted the Let", url.Values{"do": {"off"}})
 	stored("turning off", "", nil)
 	if _, err := os.Lstat(filepath.Join(f.dir, system.Folder, system.CredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("after turning off, the file of the credentials: %v, want that it does not exist", err)
@@ -2562,5 +2562,74 @@ func TestLetsEncryptWithACAThatNamesNoAgreement(t *testing.T) {
 	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `<button class="primary" name="do" value="test">`) ||
 		!strings.Contains(body, "<dt>Status</dt><dd>In progress</dd>") {
 		t.Errorf("once certificates are enabled without an agreement, the page still asks for one, or follows no order: %s", body)
+	}
+}
+
+// After a failed order the root job tries again by itself, later after every
+// failure, and at once when it is asked to check the renewal. The page says
+// both under the failure, and is not followed: nothing comes within seconds.
+// Paused, nothing comes by itself.
+func TestLetsEncryptFailedOrderSaysWhatComesNext(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	choices := system.ACME{On: true, Name: "kiosk.example.com", Terms: terms}
+	failed := func() string {
+		t.Helper()
+		if err := f.system.SaveACME(choices); err != nil {
+			t.Fatal(err)
+		}
+		tested, ordered := choices.For(f.now.Add(-2*time.Hour), 1), choices.For(f.now.Add(-time.Hour), 1)
+		ordered.Problem = "The ACME client failed: no answer."
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: &tested, Ordered: &ordered, Next: f.now.Add(time.Hour), Started: f.now.Add(-time.Hour)}})
+		return f.request("GET", "/admin/certificate", session, nil).Body.String()
+	}
+	body := failed()
+	const how = `<p class="note">To try now, select Check renewal.</p>`
+	next := regexp.MustCompile(`<li class="fail">.*?<span>Order: The ACME client failed: no answer\.</span></li><li class="todo">.*?<span>Next attempt: [^<]*\d[^<]*</span></li>`)
+	if !next.MatchString(body) || !strings.Contains(body, how) || strings.Contains(body, `id="progress" data-live`) {
+		t.Errorf("after a failed order the page does not say when the next attempt is made and how to try now, or is followed: %s", body)
+	}
+	// A press of Get certificate, as after the CA changed its agreement,
+	// orders nothing by itself: the order keeps its schedule.
+	w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}})
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "A certificate is ordered, and installed") ||
+		!strings.Contains(w.Body.String(), "A certificate is ordered at the next attempt, displayed under Renewal. To order now, select Check renewal.") {
+		t.Errorf("Get certificate while certificates are enabled and an order waits: status %d, want 200 and the notice of the next attempt: %s", w.Code, w.Body)
+	}
+	choices.Paused = true
+	if body := failed(); !strings.Contains(body, "<span>Next attempt: none while renewal is paused</span>") || !strings.Contains(body, how) {
+		t.Errorf("after a failed order, with renewal paused, the page does not say that no attempt comes by itself: %s", body)
+	}
+}
+
+// Settings that Test only saved are no enabled certificates: the status
+// reads Disabled, so the button that deletes them says that it deletes them,
+// and so does its answer.
+func TestLetsEncryptSettingsWithoutCertificatesAreDeleted(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms}})
+	for _, c := range []struct {
+		do, button, notice string
+	}{
+		{"test", "<span>Delete Let's Encrypt settings</span>", "Successfully deleted the Let's Encrypt settings and the saved DNS provider credentials."},
+		{"on", "<span>Disable Let's Encrypt</span>", "Successfully disabled Let's Encrypt. The active certificate remains until it expires or is replaced."},
+	} {
+		f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {c.do}, "name": {"kiosk.example.com"}, "terms": {terms}})
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms}})
+		body := f.request("GET", "/admin/certificate", session, nil).Body.String()
+		if strings.Count(body, "<span>Delete Let's Encrypt settings</span>")+strings.Count(body, "<span>Disable Let's Encrypt</span>") != 1 || !strings.Contains(body, c.button) {
+			t.Errorf("after %q the page lacks the one button %q", c.do, c.button)
+		}
+		w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"off"}})
+		if w.Code != http.StatusOK || f.system.Request().ACME.Name != "" || !strings.Contains(w.Body.String(), html.EscapeString(c.notice)) {
+			t.Errorf("the button after %q: status %d, want 200, no settings left and the notice %q: %s", c.do, w.Code, c.notice, w.Body)
+		}
 	}
 }

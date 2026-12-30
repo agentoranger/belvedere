@@ -15,7 +15,7 @@ shown stays too, or a tick on it would accept another one. */ -}}
   {{with .ACME}}{{if .Name}}<div class="actions">
     {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Check renewal</span></button></form>
     <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume renewal{{else}}Pause renewal{{end}}</span></button></form>{{end}}
-    <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? Its settings and the saved DNS provider credentials are deleted. The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>Disable Let's Encrypt</span></button></form>
+    <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? Its settings and the saved DNS provider credentials are deleted. The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>{{if .On}}Disable Let's Encrypt{{else}}Delete Let's Encrypt settings{{end}}</span></button></form>
   </div>{{end}}{{end}}
 </header>
 {{if and .Served (not .Covered)}}<p class="problem">Does not cover <code>{{.Here}}</code>. Browsers display a security warning.</p>{{end}}
@@ -172,6 +172,7 @@ lists a provider's fields. */ -}}
   <div class="slot" id="progress"{{if $follows}} data-live="2"{{end}}>
   {{if .Lines}}<div>
     <ol class="steps">{{range .Lines}}<li class="{{.State}}">{{if eq .State "pass"}}{{icon "complete"}}{{else if eq .State "fail"}}{{icon "deny"}}{{else if eq .State "wait"}}{{icon "wait"}}{{else}}{{icon "queue"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol>
+    {{if .Failed}}<p class="note">To try now, select Check renewal.</p>{{end}}
     {{if .Busy}}<p class="note">A run takes from seconds to a few minutes.</p>
     {{if and .On (ne $.Here .Name)}}<p class="note">After installation, open this page at <code>{{.Name}}</code>. The certificate does not cover <code>{{$.Here}}</code>.</p>{{end}}{{end}}
   </div>{{end}}
