@@ -2,6 +2,46 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.35.0 (2026-12-30)
+
+This release sets up Let's Encrypt on the TLS Certificate page, credentials included, adds settings for networks, hostnames, client certificates, port 80, and HSTS to the Web Server page, and gives the staff pages one layout. A kiosk that uses Let's Encrypt with DNS-01 validation requires an action.
+
+**Database migration:** None
+
+### What's new
+
+- **Let's Encrypt without a terminal:** The TLS Certificate page sets up certificates from Let's Encrypt in one form: the hostname, the validation method, the DNS provider, and the key algorithm. The form lists every DNS provider that the ACME client lego supports, except `exec`, and shows a field for each variable of the selected provider. Get certificate displays the CA's subscriber agreement, then tests the settings with the staging environment, orders the certificate, and installs it. A list under the buttons follows the test, the order, and the installation step by step. A saved value of a provider's variable is never displayed again: its field shows asterisks.
+- **Key algorithms:** The three forms that create a certificate (Let's Encrypt, signing request, self-signed) offer ECDSA (NIST P-256), which is the default, ECDSA (NIST P-384), RSA (2048-bit), RSA (3072-bit), and RSA (4096-bit). Previously, the first two offered ECDSA P-256 and RSA 3072, and a self-signed certificate was always ECDSA P-256.
+- **Network access:** The Web Server page restricts the staff pages (Administration Access) and the kiosk (Kiosk Access) each to up to 32 addresses and CIDR ranges. A request from another network receives 403 from the web server. Up to 32 trusted proxies name the client's address behind a reverse proxy or load balancer. The web server listens on all addresses, on IPv4 only, on IPv6 only, or on up to 16 selected addresses of the server.
+- **Separate hostnames:** Each listed hostname can serve the staff pages alone or the kiosk alone. An Administration hostname answers the kiosk's paths with 404, and a Kiosk hostname answers the staff pages with 404.
+- **Client certificates:** The web server can ask for a client certificate (Optional) or refuse a connection without one (Required), for all hostnames or for the Administration and the Kiosk hostnames each. Up to 8 trusted CA certificates are pasted as PEM text. A client certificate adds to sign-in and enrollment and replaces neither. No revocation list is checked.
+- **Port 80, HSTS, and the TLS server name:** Port 80 redirects to HTTPS (default), answers ACME challenges only, or is disabled. The `Strict-Transport-Security` header is a setting: enabled or disabled, a max age from 1 hour to 2 years, and Include subdomains. Disabled sends `max-age=0`. Require matching TLS server name refuses a request whose Host header is not the server name of its TLS connection, with 421.
+- **Verification and Overview:** The Verification card of the Web Server page gains Verify now and Refresh capabilities, and displays the counts of TLS handshakes and HTTP requests of the last proof. The page opens on an Overview of the active settings: the certificate with its fingerprint, the result for HTTP/3, the FIPS 140-3 module with a link to its CMVP certificate, and one group for each section. View configuration and the recovery instructions are on the Overview.
+- **One layout for the staff pages:** A settings form is titled cards side by side with one Save bar. A part of a form that belongs to one choice is displayed only while that choice is selected, and keeps its saved values: the time of a daily backup, the SSH and SMB fields, the SMTP server, the custom endpoints of a cloud. The Web Server and TLS Certificate pages display one section at a time under tabs. Status cards hold their buttons in the line of their title. Help texts, notices, and problems use one vocabulary: Enabled and Disabled, active, retained, selected, displayed.
+
+### Changes
+
+- The update installs Alpine's package `lego` (about 73 MB) and creates the user `visitor-acme` on every kiosk within its first minute, with or without Let's Encrypt, and Disable Let's Encrypt no longer removes them. Previously, both were installed only while Let's Encrypt was enabled. A kiosk that cannot reach Alpine's package repository states the reason on the TLS Certificate page and lists no DNS providers.
+- The DNS provider's credentials are entered on the TLS Certificate page and kept in `/var/lib/visitor/system/acme-credentials.json`, readable by the service user alone. The root job writes them to `/etc/visitor/acme/<provider>.env` and removes that file for every other provider. Previously, root wrote the file by hand. See "Required actions".
+- A kiosk with Let's Encrypt and the key RSA 3072 continues to renew without an action. Its key is named RSA (3072-bit), and its next order is a new certificate instead of a renewal.
+- The kiosk no longer checks the hostname's address records, its CAA records, and the name server's authority before an order. The test order reports these faults in the CA's own words. `CAA=` in `acme.conf` is refused as an unknown setting.
+- After the update, the root job generates the web server's configuration again and restarts the web server once more within the first minute.
+- A new installation sends `Strict-Transport-Security` for one year without subdomains. An installation that an earlier release set up continues to send two years with subdomains until the setting is saved.
+- The new settings have the safeguards of the hostname restriction. The Administration networks are accepted only from a browser whose address is in the list, separate hostnames only from a browser that opened the page under an Administration hostname, and a required server name only from one that opened it under a hostname. A change that refuses what the active settings accept must be confirmed within 3 minutes, as before, or the previous settings are restored.
+- Once a setting of this release is saved, a rollback to v0.34.0 applies no setting and starts no update run until this release is installed again or `/var/lib/visitor/system/request.json` is removed. This holds for every setting listed under "What's new", for an IPv6 address among the hostnames, and for a key algorithm other than ECDSA (NIST P-256).
+- Under Required, `/healthz` on a hostname that requires client certificates requires one as well. The container's own health check asks `https://localhost`.
+- The TLS Certificate page displays "The certificate names no OCSP responder." for a certificate without one, as Let's Encrypt has issued since 2025, and no longer reports it as a fault. The certificate chain is displayed with arrows.
+- Renamed on the staff pages: the Let's Encrypt buttons Check renewal (was Renew when due) and Disable Let's Encrypt (was Turn off), the Let's Encrypt status Enabled, Disabled, Paused, and In progress (were On, Off, Paused, and Running), Validity Period (was Valid until), Fingerprint (was SHA-256 Fingerprint), Lines queued (was Lines waiting), and Agreement Heading (was Kiosk Heading). Key algorithms and groups are named in full: ECDSA (NIST P-256), RSA (3072-bit), X25519 + ML-KEM-768.
+- An installation updates to this release from v0.34.0 only. This release reads no file, state, or stored account identifier of an earlier release.
+
+### Required actions
+
+An action is required in the following cases:
+
+- **The kiosk uses Let's Encrypt with DNS (DNS-01) validation:** Within its first minute, the update removes the file `/etc/visitor/acme/<provider>.env` that root wrote. On the TLS Certificate page, enter the DNS provider's credentials (for `dnsupdate`: the name server, and the name, secret, and algorithm of the TSIG key) and select Save and test. Until then no certificate is ordered or renewed, the active certificate remains, and `acme_failed` is raised after one day. A file `tsig.key` is no longer read ([Certificates from Let's Encrypt](https://github.com/agentoranger/belvedere/blob/main/deploy/README.md#certificates-from-lets-encrypt)).
+- **The kiosk's Let's Encrypt settings name the DNS provider `exec`:** Nothing is ordered through it, and the TLS Certificate page says so. Select another DNS provider, enter its credentials, and select Save and test.
+- **The installation runs v0.33.0 or earlier:** Update it to v0.34.0 before this release, and apply the required actions of the releases in between ([Changelog](https://github.com/agentoranger/belvedere/blob/main/CHANGELOG.md)).
+
 ## v0.34.0 (2026-12-27)
 
 This release replaces the shared first password of new installations with a setup code, displays which addresses the mail server refused, and keeps one full mailbox from delaying other emails.
