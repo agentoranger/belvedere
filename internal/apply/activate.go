@@ -633,7 +633,8 @@ func bare(host string) string {
 // expected is what the web server must show for choices whose policy is
 // next, serving chain.
 func expected(choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
-	e := expect{Host: checkedHost(choices), Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3}
+	e := expect{Host: checkedHost(choices), Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next,
+		HTTP3: choices.HTTP3, NoHTTP1: choices.NoHTTP1, NoHTTP2: choices.NoHTTP2}
 	for _, s := range choices.Sites() {
 		e.Sites = append(e.Sites, site{Host: siteHost(s), Staff: s.Staff, Kiosk: s.Kiosk, Clients: s.Clients})
 	}

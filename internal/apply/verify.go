@@ -51,7 +51,9 @@ type expect struct {
 	// the pinned leaf identifies instead.
 	Public, Roots string
 	Effective     system.Effective
-	HTTP3         bool
+	// HTTP3 reports that HTTP/3 is on, and NoHTTP1 and NoHTTP2 that the
+	// version is taken away from port 443.
+	HTTP3, NoHTTP1, NoHTTP2 bool
 	// Current reports that the configuration in force is the text that this
 	// release writes for the choices. What only that text does is not expected
 	// of an earlier release's, which serves until the root job's next run.
@@ -339,10 +341,10 @@ func (p *prober) exchange(conn net.Conn, host, path string) (int, http.Header) {
 	return response.StatusCode, response.Header
 }
 
-// secure makes one request over HTTP/1.1 on a TLS connection of its own, with
-// a server name and a Host header that can differ. The error is the
-// connection's: without one, the web server's listener works, whatever it
-// then answered.
+// secure makes one request on a TLS connection of its own, with a server name
+// and a Host header that can differ, over HTTP/1.1 or, where that is taken
+// away, over HTTP/2. The error is the connection's: without one, the web
+// server's listener works, whatever it then answered.
 func (p *prober) secure(name, host, path string) (int, http.Header, error) {
 	return p.present(name, host, path, nil)
 }
@@ -352,8 +354,21 @@ func (p *prober) secure(name, host, path string) (int, http.Header, error) {
 // the certificate, so a refusal is a connection that was made and a request
 // that got no answer.
 func (p *prober) present(name, host, path string, certificate *tls.Certificate) (int, http.Header, error) {
+	return p.over(p.e.NoHTTP1, name, host, path, certificate)
+}
+
+// over is present on a connection that offers one HTTP version alone: HTTP/2
+// if second, HTTP/1.1 otherwise. A web server without HTTP/1.1 completes the
+// handshake of a client that offers it alone and names no protocol, as it
+// does for a client that offers none, and then answers nothing. One without
+// HTTP/2 refuses the handshake of a client that offers HTTP/2 alone.
+func (p *prober) over(second bool, name, host, path string, certificate *tls.Certificate) (int, http.Header, error) {
 	p.checks++
-	config := &tls.Config{ServerName: bare(name), InsecureSkipVerify: true, VerifyConnection: p.identity, NextProtos: []string{"http/1.1"}}
+	offered, version := "http/1.1", system.HTTP1
+	if second {
+		offered, version = "h2", system.HTTP2
+	}
+	config := &tls.Config{ServerName: bare(name), InsecureSkipVerify: true, VerifyConnection: p.identity, NextProtos: []string{offered}}
 	if certificate != nil {
 		// Asked this way, the client presents the certificate whichever
 		// authorities the web server names as acceptable.
@@ -366,11 +381,30 @@ func (p *prober) present(name, host, path string, certificate *tls.Certificate) 
 		return 0, nil, err
 	}
 	defer conn.Close()
-	if protocol := conn.(*tls.Conn).ConnectionState().NegotiatedProtocol; protocol != "http/1.1" && protocol != "" {
-		return 0, nil, fmt.Errorf("the web server chose %s for a client that offers only HTTP/1.1", protocol)
+	if protocol := conn.(*tls.Conn).ConnectionState().NegotiatedProtocol; protocol != offered && (second || protocol != "") {
+		return 0, nil, fmt.Errorf("the web server chose %s for a client that offers only %s", cmp.Or(protocol, "no protocol"), version)
 	}
-	code, header := p.exchange(conn, host, path)
-	return code, header, nil
+	if !second {
+		code, header := p.exchange(conn, host, path)
+		return code, header, nil
+	}
+	// The transport speaks HTTP/2 on the connection that it is handed, which
+	// has negotiated it.
+	p.requests++
+	transport := &http.Transport{ForceAttemptHTTP2: true, DisableKeepAlives: true,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
+	defer transport.CloseIdleConnections()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+path, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		return 0, nil, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	response.Body.Close()
+	return response.StatusCode, response.Header, nil
 }
 
 // plain makes one request on port 80.
@@ -385,37 +419,13 @@ func (p *prober) plain(host, path string) (int, http.Header, error) {
 	return code, header, nil
 }
 
-// second makes the health route's request over HTTP/2, on a connection of
-// its own.
-func (p *prober) second() (*http.Response, error) {
-	p.checks++
-	p.requests++
-	address := p.e.Address
-	transport := &http.Transport{
-		ForceAttemptHTTP2: true, DisableKeepAlives: true,
-		TLSClientConfig: &tls.Config{ServerName: bare(p.e.Host), InsecureSkipVerify: true, VerifyConnection: p.identity},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, address)
-		},
-	}
-	defer transport.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(p.ctx, http.MethodGet, "https://"+p.e.Host+"/healthz", nil)
-	if err != nil {
-		return nil, err
-	}
-	response, err := (&http.Client{Timeout: 5 * time.Second, Transport: transport}).Do(request)
-	if err != nil {
-		return nil, err
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-	response.Body.Close()
-	return response, nil
-}
-
 // healthy judges an answer of the health route through the web server: 200,
 // with exactly the Strict-Transport-Security header in force, and HTTP/3
 // advertised exactly when it is on.
 func (p *prober) healthy(over string, code int, header http.Header) string {
+	if code == 0 {
+		return "The health route was not answered over " + over + " through the verified connection."
+	}
 	if code != http.StatusOK {
 		return fmt.Sprintf("The health route answered %d over %s through the verified connection.", code, over)
 	}
@@ -570,27 +580,27 @@ func (p *prober) sockets() string {
 }
 
 // http checks what the HTTP side shows: the health route over HTTP/1.1 and
-// over HTTP/2, each on a connection that offers only that; a request for a
-// hostname that is not listed; a request whose Host header is not its
-// connection's server name; and port 80.
+// over HTTP/2, each on a connection that offers only that, and no answer over
+// one that is taken away; a request for a hostname that is not listed; a
+// request whose Host header is not its connection's server name; and port 80.
 func (p *prober) http() string {
 	e := p.e.Effective
-	code, header, err := p.secure(p.e.Host, p.e.Host, "/healthz")
-	if err != nil {
-		return "The health route could not be reached over HTTP/1.1 through the verified connection: " + err.Error()
-	}
-	if problem := p.healthy("HTTP/1.1", code, header); problem != "" {
-		return problem
-	}
-	response, err := p.second()
-	if err != nil {
-		return "The health route could not be reached over HTTP/2 through the verified connection: " + err.Error()
-	}
-	if response.ProtoMajor != 2 {
-		return "The web server answered a client that offers HTTP/2 with " + response.Proto + "."
-	}
-	if problem := p.healthy("HTTP/2", response.StatusCode, response.Header); problem != "" {
-		return problem
+	for _, version := range []struct {
+		name        string
+		second, off bool
+	}{{system.HTTP1, false, p.e.NoHTTP1}, {system.HTTP2, true, p.e.NoHTTP2}} {
+		code, header, err := p.over(version.second, p.e.Host, p.e.Host, "/healthz", nil)
+		switch {
+		case version.off && code != 0:
+			return fmt.Sprintf("%s is disabled, but a client that offers it alone was answered with %d.", version.name, code)
+		case version.off:
+		case err != nil:
+			return "The health route could not be reached over " + version.name + " through the verified connection: " + err.Error()
+		default:
+			if problem := p.healthy(version.name, code, header); problem != "" {
+				return problem
+			}
+		}
 	}
 	if e.Restrict {
 		// A refusal is seen only on a connection that was made: one that

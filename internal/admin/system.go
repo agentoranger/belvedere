@@ -338,6 +338,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		Names: fields(r, "names"), PQC: r.PostFormValue("pqc"), FIPS: r.PostFormValue("fips"), HTTP: r.PostFormValue("http"),
 		HeaderTimeout: timeout(r, "header_timeout"), IdleTimeout: timeout(r, "idle_timeout"),
 		StrictSNI: ticked(r, "strict_sni"), HSTS: system.HSTSOff, HSTSAge: number(r, "hsts_age"), HSTSSubdomains: ticked(r, "hsts_subdomains"),
+		NoHTTP1: !ticked(r, "http1"), NoHTTP2: !ticked(r, "http2"),
 	}
 	if ticked(r, "hsts") {
 		wanted.HSTS = system.HSTSOn
@@ -370,6 +371,12 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if _, sent := r.PostForm["hsts_age"]; !sent {
 		saved := state.Request.Web
 		wanted.HSTS, wanted.HSTSAge, wanted.HSTSSubdomains = saved.HSTS, saved.HSTSAge, saved.HSTSSubdomains
+	}
+	// Nor does a page of a release before HTTP/1.1 and HTTP/2 were choices
+	// send a tick for either, which would read as both taken away. The page
+	// that lists them says so in a field of its own.
+	if _, sent := r.PostForm["versions"]; !sent {
+		wanted.NoHTTP1, wanted.NoHTTP2 = state.Request.Web.NoHTTP1, state.Request.Web.NoHTTP2
 	}
 	if r.PostFormValue("defaults") != "" {
 		wanted, pasted = system.Defaults().Web, nil

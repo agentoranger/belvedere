@@ -36,11 +36,15 @@ type server struct {
 	answer   http.HandlerFunc
 	forwards bool
 	// hsts is every Strict-Transport-Security header the HTTPS listener
-	// sends. old makes it speak HTTP/1.1 only, deaf makes it agree on
-	// HTTP/2 and then close the connection, and down makes the health route
-	// answer 503, as while the service is stopped.
+	// sends. old makes it speak HTTP/1.1 only and name no protocol, deaf
+	// makes it agree on HTTP/2 and then close the connection, and down makes
+	// the health route answer 503, as while the service is stopped.
 	hsts            []string
 	old, deaf, down bool
+	// no1 and no2 make it a web server without HTTP/1.1 or without HTTP/2, as
+	// Caddy is one: the first agrees on HTTP/2 alone and closes a connection
+	// that agreed on nothing, the second agrees on HTTP/1.1 alone.
+	no1, no2 bool
 	// listed are the hostnames the server answers, as with host
 	// restrictions: it closes the connection of a request for another, on
 	// port 80 too unless open80. strict makes it refuse a Host header that
@@ -70,9 +74,14 @@ func redirects(status int, to string) http.HandlerFunc {
 }
 
 // hangsUp answers as a program that accepts a connection and closes it
-// without a word of HTTP.
+// without a word of HTTP. Over HTTP/2, whose connection is not the handler's
+// to close, it ends the request without an answer, as Caddy's abort does.
 func hangsUp(w http.ResponseWriter, _ *http.Request) {
-	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		panic(http.ErrAbortHandler)
+	}
+	if conn, _, err := hijacker.Hijack(); err == nil {
 		conn.Close()
 	}
 }
@@ -88,12 +97,16 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		t.Fatal(err)
 	}
 	s.tls.Certificates = []tls.Certificate{pair}
-	listen := func(wrap func(net.Listener) net.Listener, handler http.HandlerFunc) string {
+	listen := func(wrap func(net.Listener) net.Listener, handler http.HandlerFunc, secure bool) string {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+		if s.no1 && secure {
+			srv.Protocols = new(http.Protocols)
+			srv.Protocols.SetHTTP2(true)
+		}
 		if s.deaf {
 			srv.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
 				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) { conn.Close() },
@@ -103,7 +116,13 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		t.Cleanup(func() { srv.Close() })
 		return ln.Addr().String()
 	}
-	if !s.old {
+	switch {
+	case s.old:
+	case s.no1:
+		s.tls.NextProtos = []string{"h2"}
+	case s.no2:
+		s.tls.NextProtos = []string{"http/1.1"}
+	default:
 		s.tls.NextProtos = []string{"h2", "http/1.1"}
 	}
 	if s.sites != nil {
@@ -154,7 +173,7 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		} else if s.down {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
-	})
+	}, true)
 	if s.noPlain {
 		// A socket bound and never listening refuses connections and keeps
 		// its port, which a closed listener's port does not: another test
@@ -188,7 +207,7 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		default:
 			answer(w, r)
 		}
-	})
+	}, false)
 }
 
 func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
@@ -292,6 +311,8 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 	off.HTTP = system.HTTPOff
 	h3 := system.Defaults().Web
 	h3.HTTP3 = true
+	no1, no2 := system.Defaults().Web, system.Defaults().Web
+	no1.NoHTTP1, no2.NoHTTP2 = true, true
 	for _, c := range []struct {
 		what    string
 		choices system.Web
@@ -340,6 +361,12 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, h3: true}, nil, ""},
 		{"HTTP/3 on but not advertised", h3,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "HTTP/3 is enabled, but not advertised."},
+		{"no HTTP/1.1", no1,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, no1: true}, nil, ""},
+		{"no HTTP/1.1, but spoken", no1,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "HTTP/1.1 is disabled, but a client that offers it alone was answered with 200."},
+		{"no HTTP/2", no2,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, no2: true}, nil, ""},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
@@ -373,10 +400,12 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 }
 
 // The proof makes real requests for what a handshake does not show: the
-// Strict-Transport-Security header over HTTP/1.1 and HTTP/2, a hostname that
-// is not listed, a Host header that is not the connection's server name, and
-// port 80 in each of its settings. A web server that does otherwise than the
-// choices say is reported, and requests are counted apart from handshakes.
+// Strict-Transport-Security header over HTTP/1.1 and HTTP/2, no answer over
+// the one of them that is taken away, a hostname that is not listed, a Host
+// header that is not the connection's server name, and port 80 in each of its
+// settings. Without HTTP/1.1 the requests are made over HTTP/2. A web server
+// that does otherwise than the choices say is reported, and requests are
+// counted apart from handshakes.
 func TestVerifyChecksHeadersHostnamesAndPort80(t *testing.T) {
 	t.Parallel()
 	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", time.Now())
@@ -394,6 +423,11 @@ func TestVerifyChecksHeadersHostnamesAndPort80(t *testing.T) {
 	listed := with(func(w *system.Web) { w.Restrict, w.Names = true, []string{"visitor.example.com"} })
 	strict := with(func(w *system.Web) { w.StrictSNI = true })
 	challenges := with(func(w *system.Web) { w.HTTP = system.HTTPChallenges })
+	no1 := with(func(w *system.Web) { w.NoHTTP1 = true })
+	no2 := with(func(w *system.Web) { w.NoHTTP2 = true })
+	listed2 := with(func(w *system.Web) {
+		w.NoHTTP1, w.StrictSNI, w.Restrict, w.Names = true, true, true, []string{"visitor.example.com"}
+	})
 	names := []string{"visitor.example.com"}
 	located := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "https://"+r.Host+r.URL.RequestURI())
@@ -422,10 +456,27 @@ func TestVerifyChecksHeadersHostnamesAndPort80(t *testing.T) {
 			`The Strict-Transport-Security header over HTTP/1.1 is "max-age=31536000, max-age=31536000", not "max-age=31536000".`},
 		{"the header of other choices", unset, server{}, []string{"max-age=31536000"}, false, 0, 0,
 			`The Strict-Transport-Security header over HTTP/1.1 is "max-age=31536000", not "max-age=0".`},
-		{"a server without HTTP/2", plain, server{old: true}, nil, false, 0, 0, "The web server answered a client that offers HTTP/2 with HTTP/1.1."},
+		{"a server without HTTP/2", plain, server{old: true}, nil, false, 0, 0,
+			"The health route could not be reached over HTTP/2 through the verified connection: the web server chose no protocol for a client that offers only HTTP/2"},
+		{"a server that refuses HTTP/2", plain, server{no2: true}, nil, false, 0, 0,
+			"The health route could not be reached over HTTP/2 through the verified connection: "},
 		{"a service that is down", plain, server{down: true}, nil, false, 0, 0, "The health route answered 503 over HTTP/1.1 through the verified connection."},
 		{"a server that does not answer over HTTP/2", plain, server{deaf: true}, nil, false, 0, 0,
-			"The health route could not be reached over HTTP/2 through the verified connection: "},
+			"The health route was not answered over HTTP/2 through the verified connection."},
+		{"a server that does not answer over HTTP/1.1", plain, server{no1: true}, nil, false, 0, 0,
+			"The health route was not answered over HTTP/1.1 through the verified connection."},
+		// A connection that offers the version taken away is made, or tried,
+		// and gets no answer.
+		{"no HTTP/1.1", no1, server{no1: true}, nil, false, 5, 3, ""},
+		{"no HTTP/1.1, but spoken", no1, server{}, nil, false, 0, 0, "HTTP/1.1 is disabled, but a client that offers it alone was answered with 200."},
+		{"no HTTP/1.1, and no HTTP/2 either", no1, server{old: true}, nil, false, 0, 0, "HTTP/1.1 is disabled, but a client that offers it alone was answered with 200."},
+		{"no HTTP/1.1, the service down", no1, server{no1: true, down: true}, nil, false, 0, 0, "The health route answered 503 over HTTP/2 through the verified connection."},
+		{"no HTTP/1.1, the refusals over HTTP/2", listed2, server{no1: true, listed: names, strict: true}, nil, false, 7, 4, ""},
+		{"no HTTP/1.1, a hostname that is not listed answered over HTTP/2", listed2, server{no1: true, strict: true}, nil, false, 0, 0,
+			"A request for a hostname that is not listed was answered with 200."},
+		{"no HTTP/2", no2, server{no2: true}, nil, false, 4, 3, ""},
+		{"no HTTP/2, on a server that names no protocol", no2, server{old: true}, nil, false, 4, 3, ""},
+		{"no HTTP/2, but spoken", no2, server{}, nil, false, 0, 0, "HTTP/2 is disabled, but a client that offers it alone was answered with 200."},
 		{"listed hostnames only", listed, server{listed: names}, nil, false, 7, 4, ""},
 		{"a hostname that is not listed, answered", listed, server{}, nil, false, 0, 0, "A request for a hostname that is not listed was answered with 200."},
 		{"a matching server name required", strict, server{strict: true}, nil, false, 5, 3, ""},

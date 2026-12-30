@@ -243,11 +243,18 @@ alone. The form's cards are laid out with them. */ -}}
   <section class="card panel http">
   <h2>HTTP</h2>
   <div class="columns">
+  {{/* The hidden field says that this page lists HTTP/1.1 and HTTP/2: a box
+  without a tick sends nothing, as a page without the box does. */ -}}
   <fieldset>
-    <legend>HTTP/3</legend>
+    <legend>HTTP Versions</legend>
     <div class="stack">
-      <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Listens on UDP port 443.</small></label>
+      <label class="choice"><input type="checkbox" name="http1"{{if not .Web.NoHTTP1}} checked{{end}}> HTTP/1.1 <small>For clients and proxies without HTTP/2.</small></label>
+      <label class="choice"><input type="checkbox" name="http2"{{if not .Web.NoHTTP2}} checked{{end}}> HTTP/2</label>
+      <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> HTTP/3 <small>Listens on UDP port 443.</small></label>
+      <input type="hidden" name="versions" value="1">
     </div>
+    <p class="note">Select HTTP/1.1, HTTP/2, or both.</p>
+    <p class="note">Port 80 always answers over HTTP/1.1.</p>
     <p class="note">UDP port 443 is not verified from the network.</p>
   </fieldset>
   <fieldset>

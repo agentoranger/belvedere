@@ -513,12 +513,37 @@ func altSvc(kiosk string) string {
 	return header.Get("Alt-Svc")
 }
 
+// spoken requests the health route as a client that offers one HTTP version
+// alone, HTTP/2 if second and HTTP/1.1 otherwise, and returns the version of
+// the answer, or "" when the kiosk gave none.
+func spoken(kiosk string, second bool) string {
+	only := new(http.Protocols)
+	only.SetHTTP1(!second)
+	only.SetHTTP2(second)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		Protocols: only, TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: kioskHost},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(kiosk, "443"))
+		},
+	}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get("https://" + kioskHost + "/healthz")
+	if err != nil {
+		return ""
+	}
+	resp.Body.Close()
+	return resp.Proto
+}
+
 // reach requests the health route under a host name or address, and returns
 // the response's header and whether it was a success. It does not verify
-// the certificate, because the tests are about the name and the header.
+// the certificate, because the tests are about the name and the header. It
+// offers HTTP/2 and HTTP/1.1, as a browser does, so it is answered whichever
+// of the two the kiosk has.
 func reach(kiosk, host string) (http.Header, bool) {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: host},
+		ForceAttemptHTTP2: true,
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, ServerName: host},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(kiosk, "443"))
 		},

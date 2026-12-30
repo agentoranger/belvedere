@@ -91,7 +91,7 @@ func TestVerifyChecksSeparateHostnamesAndClientCertificates(t *testing.T) {
 			"A client with a certificate that no trusted authority issued was answered with 200 under the hostname admin.example.com, not refused."},
 		{"certificates optional", shared(system.ClientsOptional), both(given), "admin.example.com", ""},
 		{"certificates optional, but required", shared(system.ClientsOptional), both(required), "admin.example.com",
-			"The health route answered 0 over HTTP/1.1 through the verified connection."},
+			"The health route was not answered over HTTP/1.1 through the verified connection."},
 		{"optional for the kiosk, but required", each(system.ClientsRequired, system.ClientsOptional), apart(hosted{clients: required}, hosted{clients: required}), system.HealthHost,
 			"A client without a certificate was refused under the hostname kiosk.example.com, where a certificate is optional."},
 		{"certificates optional, but not verified", shared(system.ClientsOptional), both(none), "admin.example.com",

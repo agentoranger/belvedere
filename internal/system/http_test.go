@@ -243,9 +243,134 @@ func TestPort80AndHTTP01AreNotSavedTogether(t *testing.T) {
 	}
 }
 
-// What this release added to a request puts it in format 3, which an earlier
-// release refuses to read and so leaves in force what it had. A release that
-// meets a later format does the same.
+// HTTP/1.1 and HTTP/2 are choices of port 443, and never both taken away.
+// Port 80 keeps HTTP/1.1 in a block of its own, named by an address that it
+// listens on and with the same timeouts: Caddy opens no listener for a
+// server without TLS that lacks HTTP/1.1.
+func TestHTTPVersions(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what      string
+		web       Web
+		protocols string
+		port80    string
+		versions  []string
+	}{
+		{"the defaults", Defaults().Web, "h1 h2", "", []string{HTTP1, HTTP2}},
+		{"with HTTP/3", with(func(w *Web) { w.HTTP3 = true }), "h1 h2 h3", "", []string{HTTP1, HTTP2, HTTP3}},
+		{"no HTTP/1.1", with(func(w *Web) { w.NoHTTP1 = true }), "h2", ":80", []string{HTTP2}},
+		{"no HTTP/1.1, with HTTP/3", with(func(w *Web) { w.NoHTTP1, w.HTTP3 = true, true }), "h2 h3", ":80", []string{HTTP2, HTTP3}},
+		{"no HTTP/1.1, challenges only", with(func(w *Web) { w.NoHTTP1, w.HTTP = true, HTTPChallenges }), "h2", ":80", []string{HTTP2}},
+		{"no HTTP/1.1, port 80 disabled", with(func(w *Web) { w.NoHTTP1, w.HTTP = true, HTTPOff }), "h2", "", []string{HTTP2}},
+		{"no HTTP/1.1, IPv4 only", with(func(w *Web) { w.NoHTTP1, w.Listen = true, ListenIPv4 }), "h2", "tcp4/0.0.0.0:80", []string{HTTP2}},
+		{"no HTTP/1.1, IPv6 only", with(func(w *Web) { w.NoHTTP1, w.Listen = true, ListenIPv6 }), "h2", "tcp6/[::]:80", []string{HTTP2}},
+		{"no HTTP/1.1, selected addresses", with(func(w *Web) { w.NoHTTP1, w.Listen, w.Addresses = true, ListenSelected, []string{"192.0.2.5"} }),
+			"h2", "tcp4/127.0.0.1:80", []string{HTTP2}},
+		{"no HTTP/2", with(func(w *Web) { w.NoHTTP2 = true }), "h1", "", []string{HTTP1}},
+		{"no HTTP/2, with HTTP/3", with(func(w *Web) { w.NoHTTP2, w.HTTP3 = true, true }), "h1 h3", "", []string{HTTP1, HTTP3}},
+	} {
+		c.web.HeaderTimeout = 10
+		clean, err := c.web.Clean()
+		if err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		text := clean.Caddyfile()
+		const limits = "\n\t\ttimeouts {\n\t\t\tread_header 10s\n\t\t}\n\t}\n"
+		if common := "\n\t\tprotocols " + c.protocols + "\n"; strings.Count(text, common) != 1 || strings.Count(text, "\n\tservers {\n") != 1 {
+			t.Errorf("%s: the configuration lacks the block of every server with %q:\n%s", c.what, common, text)
+		}
+		// Port 80's block comes first: of two that apply, Caddy takes the first.
+		own := "\n\tservers " + c.port80 + " {\n\t\tprotocols h1" + limits + "\tservers {\n"
+		if blocks := strings.Count(text, "\n\tservers "); c.port80 == "" && blocks != 1 || c.port80 != "" && (blocks != 2 || !strings.Contains(text, own)) {
+			t.Errorf("%s: %d blocks of servers, and one for port 80 alone exactly if this is its key: %q\n%s", c.what, blocks, c.port80, text)
+		}
+		if e, err := clean.Resolve(stock, nil); err != nil || !slices.Equal(e.Protocols, c.versions) {
+			t.Errorf("%s: the policy's versions are %q, error %v; want %q", c.what, e.Protocols, err, c.versions)
+		}
+		// The configuration names the choice that took a version away.
+		for comment, taken := range map[string]bool{
+			"\t\t# A choice: no HTTP/1.1. A client that offers it alone connects and is\n\t\t# not answered.\n\t\tprotocols ": !slices.Contains(c.versions, HTTP1),
+			"\t\t# A choice: no HTTP/2. A client that offers it alone cannot connect.\n\t\tprotocols ":                        !slices.Contains(c.versions, HTTP2),
+		} {
+			if strings.Contains(text, comment) != taken {
+				t.Errorf("%s: the configuration holds %q: %t, want %t", c.what, comment, !taken, taken)
+			}
+		}
+	}
+	none := with(func(w *Web) { w.NoHTTP1, w.NoHTTP2, w.HTTP3 = true, true, true })
+	if _, err := none.Clean(); !strings.Contains(problem(err), "HTTP/1.1 or HTTP/2 must be enabled.") {
+		t.Errorf("HTTP/3 alone: %v, want a problem that names the two versions", err)
+	}
+
+	// A client that speaks one version alone is refused once the other is the
+	// only one left. Without HTTP/3 a browser connects as it did first.
+	all := Effective{Protocols: []string{HTTP1, HTTP2, HTTP3}}
+	for _, c := range []struct {
+		what     string
+		from, to Effective
+		lost     []string
+	}{
+		{"HTTP/1.1 taken away", all, Effective{Protocols: []string{HTTP2, HTTP3}}, []string{"clients without HTTP/2"}},
+		{"HTTP/2 taken away", all, Effective{Protocols: []string{HTTP1, HTTP3}}, []string{"clients without HTTP/1.1"}},
+		{"HTTP/3 taken away", all, Effective{Protocols: []string{HTTP1, HTTP2}}, nil},
+		{"HTTP/1.1 given back", Effective{Protocols: []string{HTTP2}}, all, nil},
+		{"one exchanged for the other", Effective{Protocols: []string{HTTP1}}, Effective{Protocols: []string{HTTP2}}, []string{"clients without HTTP/2"}},
+	} {
+		if lost := c.from.Lost(c.to); !slices.Equal(lost, c.lost) || c.from.Narrows(c.to) != (len(c.lost) > 0) {
+			t.Errorf("%s: lost %q, narrows %t; want %q", c.what, lost, c.from.Narrows(c.to), c.lost)
+		}
+	}
+}
+
+// A version taken away puts a request in format 4, which the release before
+// it refuses to read and so leaves in force what it had. A release that meets
+// a later format does the same.
+func TestRequestFormatOfTheHTTPVersions(t *testing.T) {
+	t.Parallel()
+	for what, edit := range map[string]func(*Request){
+		"no HTTP/1.1": func(r *Request) { r.Web.NoHTTP1 = true },
+		"no HTTP/2":   func(r *Request) { r.Web.NoHTTP2 = true },
+	} {
+		r := Defaults()
+		r.Web = r.Web.Earlier()
+		edit(&r)
+		if r.needs() != 4 {
+			t.Errorf("%s: format %d, want 4", what, r.needs())
+		}
+		r.Version = 3
+		if _, err := r.Clean(); err == nil {
+			t.Errorf("%s: read in format 3", what)
+		}
+		r.Version = 4
+		text, _ := json.Marshal(r)
+		if read, err := ReadRequest(text); err != nil || read.Web.NoHTTP1 != r.Web.NoHTTP1 || read.Web.NoHTTP2 != r.Web.NoHTTP2 {
+			t.Errorf("%s: read as %+v, error %v\n%s", what, read.Web, err, text)
+		}
+	}
+	// Both versions are in a request that names neither, as every earlier
+	// release wrote it.
+	if text, _ := json.Marshal(Defaults()); strings.Contains(string(text), "no_http") {
+		t.Errorf("the defaults name a version: %s", text)
+	}
+	if Format != 4 {
+		t.Errorf("the format is %d: a new one needs its own test of what an earlier release does with it", Format)
+	}
+	if _, err := ReadRequest([]byte(`{"version":5,"serial":1,"web":{"groups":["x25519"],"no_http1":true}}`)); !errors.Is(err, ErrNewer) {
+		t.Errorf("a request in format 5: %v, want ErrNewer", err)
+	}
+	for _, bad := range []string{
+		`{"version":4,"serial":1,"web":{"groups":["x25519"],"no_http1":true,"no_http2":true}}`,
+		`{"version":4,"serial":1,"web":{"groups":["x25519"],"no_http1":"h1"}}`,
+		`{"version":3,"serial":1,"web":{"groups":["x25519"],"no_http2":true}}`,
+	} {
+		if _, err := ReadRequest([]byte(bad)); err == nil {
+			t.Errorf("the request %s was read", bad)
+		}
+	}
+}
+
+// What format 3 added to a request puts it there: a release before that
+// format refuses to read it and so leaves in force what it had.
 func TestRequestFormatOfTheHTTPChoices(t *testing.T) {
 	t.Parallel()
 	for what, edit := range map[string]func(*Request){
@@ -277,12 +402,6 @@ func TestRequestFormatOfTheHTTPChoices(t *testing.T) {
 		if _, err := ReadRequest(text); err != nil {
 			t.Errorf("%s: %v\n%s", what, err, text)
 		}
-	}
-	if Format != 3 {
-		t.Errorf("the format is %d: a new one needs its own test of what an earlier release does with it", Format)
-	}
-	if _, err := ReadRequest([]byte(`{"version":4,"serial":1,"web":{"groups":["x25519"],"listen":"selected"}}`)); !errors.Is(err, ErrNewer) {
-		t.Errorf("a request in format 4: %v, want ErrNewer", err)
 	}
 	for _, bad := range []string{
 		`{"version":3,"serial":1,"verify_now":2,"web":{"groups":["x25519"]}}`,

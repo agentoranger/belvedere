@@ -77,12 +77,14 @@ func published(p Paths) {
 // healthy tries fifteen times, two seconds apart: half a minute if the web
 // server refuses connections, longer if attempts hit their five-second
 // timeout. The request never leaves the container, so the certificate,
-// validated before it was installed, is not verified here.
+// validated before it was installed, is not verified here. The client offers
+// HTTP/2 and HTTP/1.1, of which the web server has at least one.
 func healthy(ctx context.Context, host string) error {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: bare(host)},
+			ForceAttemptHTTP2: true,
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, ServerName: bare(host)},
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:443")
 			},

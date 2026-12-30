@@ -248,6 +248,14 @@ func (c Capabilities) Certificate() string {
 	return ""
 }
 
+// The HTTP versions, as the page, the policy in force and the proof name
+// them.
+const (
+	HTTP1 = "HTTP/1.1"
+	HTTP2 = "HTTP/2"
+	HTTP3 = "HTTP/3"
+)
+
 // Effective is the policy that a set of choices puts in force, as the page
 // shows it and the web server's configuration states it.
 type Effective struct {
@@ -335,6 +343,9 @@ func (w Web) checkModes() error {
 	}
 	if w.HTTP != "" && w.HTTP != HTTPOff && w.HTTP != HTTPChallenges {
 		return web.Problem("Unknown HTTP listener setting.")
+	}
+	if w.NoHTTP1 && w.NoHTTP2 {
+		return web.Problem("HTTP/1.1 or HTTP/2 must be enabled. A browser connects over HTTP/3 only after one of them advertised it.")
 	}
 	listed := slices.ContainsFunc(HSTSAges, func(a Age) bool { return a.Seconds == w.HSTSAge })
 	switch {
@@ -462,9 +473,15 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	if !e.FIPS {
 		e.TLS13 = append(e.TLS13, "TLS_CHACHA20_POLY1305_SHA256")
 	}
-	e.Protocols, e.Ports = []string{"HTTP/1.1", "HTTP/2"}, []string{"443/tcp"}
+	e.Ports = []string{"443/tcp"}
+	if !w.NoHTTP1 {
+		e.Protocols = append(e.Protocols, HTTP1)
+	}
+	if !w.NoHTTP2 {
+		e.Protocols = append(e.Protocols, HTTP2)
+	}
 	if w.HTTP3 {
-		e.Protocols, e.Ports = append(e.Protocols, "HTTP/3"), append(e.Ports, "443/udp")
+		e.Protocols, e.Ports = append(e.Protocols, HTTP3), append(e.Ports, "443/udp")
 	}
 	// Ports are in numeric order, as a reader looks them up.
 	if w.HTTP != HTTPOff {
@@ -485,8 +502,10 @@ func (e Effective) Moves(n Effective) bool {
 // taken away, FIPS mode turned on, a hostname no longer answered, a server
 // name that must match, networks that an audience is restricted to,
 // addresses no longer listened on, hostnames given to one audience, and
-// client certificates asked for or no longer trusted. Port 80 is not among
-// them: the browser that asks for a change is connected to port 443.
+// client certificates asked for or no longer trusted, and HTTP/1.1 or HTTP/2
+// taken away. Port 80 is not among them: the browser that asks for a change
+// is connected to port 443. Neither is HTTP/3, without which a browser
+// connects as it did first.
 func (e Effective) Lost(n Effective) []string {
 	var lost []string
 	if e.TLS12 && !n.TLS12 {
@@ -556,6 +575,13 @@ func (e Effective) Lost(n Effective) []string {
 			lost = append(lost, "connections to "+audience.what+" without a certificate from a trusted CA")
 		case audience.next == ClientsOptional && (audience.was == "" || gone):
 			lost = append(lost, "connections to "+audience.what+" that present a certificate from no trusted CA")
+		}
+	}
+	// A client that speaks one of the two alone is refused once the other is
+	// the only one left.
+	for at, version := range []string{HTTP1, HTTP2} {
+		if slices.Contains(e.Protocols, version) && !slices.Contains(n.Protocols, version) {
+			lost = append(lost, "clients without "+[]string{HTTP2, HTTP1}[at])
 		}
 	}
 	return lost

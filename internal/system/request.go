@@ -123,6 +123,11 @@ type Web struct {
 	// StrictSNI refuses a request whose Host header is not the server name
 	// of its TLS connection.
 	StrictSNI bool `json:"strict_sni,omitempty"`
+	// NoHTTP1 and NoHTTP2 take HTTP/1.1 and HTTP/2 away from port 443, never
+	// both: a client learns of HTTP/3 only over one of them. Port 80 answers
+	// over HTTP/1.1 whatever they say.
+	NoHTTP1 bool `json:"no_http1,omitempty"`
+	NoHTTP2 bool `json:"no_http2,omitempty"`
 	// HSTS is HSTSOn or HSTSOff, HSTSAge the header's max-age in seconds,
 	// from HSTSAges, and HSTSSubdomains its includeSubDomains. Without HSTS
 	// the other two are unset, and the header is web.EarlierHSTS; the choices
@@ -193,8 +198,9 @@ type Updates struct {
 // each audience, the trusted proxies, the listening addresses, separate
 // hostnames for the two audiences, client certificates, an IPv6 address
 // among the hostnames, the key algorithms other than the default, and
-// certificates from a CA that names no subscriber agreement.
-const Format = 3
+// certificates from a CA that names no subscriber agreement. Format 4 adds
+// HTTP/1.1 and HTTP/2 as choices.
+const Format = 4
 
 // ErrNewer is returned for a request in a format newer than Format, as after
 // a rollback to an older release. Neither the service nor root acts on it.
@@ -514,6 +520,8 @@ func (r Request) Clean() (Request, error) {
 func (r Request) needs() int {
 	w := r.Web
 	switch {
+	case w.NoHTTP1 || w.NoHTTP2:
+		return 4
 	case w.HTTP == HTTPChallenges || w.StrictSNI || w.HSTS != "" || r.VerifyNow != 0 || r.RefreshNow != 0,
 		w.AdminRestrict || w.KioskRestrict || w.TrustProxies || w.Listen != "",
 		len(w.AdminNetworks)+len(w.KioskNetworks)+len(w.Proxies)+len(w.Addresses) > 0,

@@ -859,6 +859,7 @@ func webServer(admin *browser, kiosk string) {
 	want(answers(kiosk, kiosk), "a new installation does not respond to a request that uses its address as the host name")
 	want(!overHTTP3(kiosk, chaCha20), "a new installation responds over HTTP/3, want it off by default")
 	httpPolicy(admin, kiosk)
+	httpVersions(admin, kiosk)
 	networks(admin, kiosk)
 	clients(admin, kiosk)
 
@@ -884,12 +885,14 @@ func webServer(admin *browser, kiosk string) {
 	refused("saving post-quantum key exchange off with a hybrid group", "pqc", "off")
 
 	// The page rejects a name list that would lock out the current browser.
-	// Then TLS 1.2 and HTTP/3 are turned on, port 80 off, and the names are
-	// restricted to this one. A group is taken away, so the change waits for
-	// this browser to confirm it over a connection to the new settings.
+	// Then TLS 1.2 and HTTP/3 are turned on, HTTP/1.1 and port 80 off, and the
+	// names are restricted to this one. A group is taken away, so the change
+	// waits for this browser to confirm it over a connection to the new
+	// settings. They stay for the scenes and the update run after this one,
+	// whose own checks of the web server then pass without HTTP/1.1.
 	form := url.Values{"tls": {"1.2"}, "group": {"x25519mlkem768", "x25519", "secp256r1"}, "compress": {"zstd", "gzip"},
 		"suite": {"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"},
-		"names": {"elsewhere.lab.test"}, "restrict": {"on"}, "http3": {"on"}, "http": {"off"}, "header_timeout": {"10"}}
+		"names": {"elsewhere.lab.test"}, "restrict": {"on"}, "versions": {"1"}, "http2": {"on"}, "http3": {"on"}, "http": {"off"}, "header_timeout": {"10"}}
 	admin.post("/admin/web", form).shows("saving a list of host names that excludes the name this browser uses", http.StatusBadRequest)
 	form.Set("names", kioskHost)
 	admin.post("/admin/web", form).shows("saving the Web server page with TLS 1.2 on and the host names restricted", http.StatusOK)
@@ -905,6 +908,8 @@ func webServer(admin *browser, kiosk string) {
 	want(!answers(kiosk, kiosk), "the kiosk still responds to a request that uses its address as the host name, although the host names are restricted")
 	want(strings.Contains(altSvc(kiosk), "h3="), "the kiosk does not advertise HTTP/3 after it was turned on: Alt-Svc %q", altSvc(kiosk))
 	want(overHTTP3(kiosk, chaCha20), "the kiosk does not respond over HTTP/3 after it was turned on")
+	want(spoken(kiosk, false) == "" && spoken(kiosk, true) == "HTTP/2.0", "after HTTP/1.1 was turned off, a client of HTTP/1.1 alone was answered over %q and one of HTTP/2 alone over %q",
+		spoken(kiosk, false), spoken(kiosk, true))
 	if conn, err := net.DialTimeout("tcp", net.JoinHostPort(kiosk, "80"), 5*time.Second); err == nil {
 		conn.Close()
 		fail("port 80 accepts connections after the listener on port 80 was turned off")
@@ -916,7 +921,7 @@ func webServer(admin *browser, kiosk string) {
 	// that this client made from outside it.
 	want(strings.Contains(p.body, `<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>`),
 		"the Web server page does not show that the root job connected over QUIC:\n%s", p.body)
-	say("the web server applied TLS 1.2, HTTP/3, port 80 off and the single host name once this browser confirmed them, " +
+	say("the web server applied TLS 1.2, HTTP/3, HTTP/1.1 and port 80 off and the single host name once this browser confirmed them, " +
 		"serves a classical client under Prefer post-quantum, and does not serve a request for any other name")
 
 	// A certificate as a password-protected PFX file, as OpenSSL writes it.
@@ -1054,6 +1059,49 @@ func httpPolicy(admin *browser, kiosk string) {
 	want(status(asked(kiosk, kiosk, kiosk, "/healthz")) == http.StatusOK, "the kiosk does not answer at its address after the defaults were restored")
 	say("port 80 redirects listed names only, or answers challenges alone; the header is the one chosen, max-age=0 when disabled; " +
 		"a server name that does not match is refused with 421; and a verification and the capabilities are made again when asked for")
+}
+
+// httpVersions plays the choice of HTTP versions on a kiosk with the default
+// settings, with two clients that each offer one version alone, and leaves
+// the kiosk with the defaults.
+func httpVersions(admin *browser, kiosk string) {
+	answered := func(when, first, second string) {
+		one, two := spoken(kiosk, false), spoken(kiosk, true)
+		want(one == first && two == second, "%s, a client of HTTP/1.1 alone was answered over %q and one of HTTP/2 alone over %q; want %q and %q", when, one, two, first, second)
+	}
+	shows := func(when string, texts ...string) {
+		p := admin.get("/admin/web")
+		for _, text := range texts {
+			want(strings.Contains(p.body, text), "the Web server page, %s, lacks %q:\n%s", when, text, p.body)
+		}
+	}
+	answered("on a new installation", "HTTP/1.1", "HTTP/2.0")
+	// A browser reaches HTTP/3 only after one of the other two.
+	admin.post("/admin/web", webDefaults("versions", "1", "http3", "on")).shows("saving HTTP/3 alone", http.StatusBadRequest)
+
+	// Without HTTP/1.1 a client that lacks HTTP/2 is shut out, so this browser
+	// confirms the change. Port 80 still answers, over HTTP/1.1.
+	admin.post("/admin/web", webDefaults("versions", "1", "http2", "on", "http3", "on")).shows("saving HTTP/2 and HTTP/3 without HTTP/1.1", http.StatusOK)
+	admin.applied("/admin/web")
+	admin.confirm()
+	answered("without HTTP/1.1", "", "HTTP/2.0")
+	r := asked(kiosk, "", kioskHost, "/healthz")
+	want(r != nil && r.Proto == "HTTP/1.1" && (r.StatusCode == http.StatusMovedPermanently || r.StatusCode == http.StatusPermanentRedirect),
+		"port 80 does not redirect over HTTP/1.1 while port 443 is without it")
+	want(overHTTP3(kiosk, chaCha20), "the kiosk does not respond over HTTP/3 while it is without HTTP/1.1")
+	shows("without HTTP/1.1", "<dt>HTTP versions</dt><dd>HTTP/2, HTTP/3</dd>", `<dt>Result</dt><dd><span class="pass">`, "servers :80 {", "protocols h2 h3")
+
+	// Without HTTP/2 a client that offers it alone is shut out.
+	admin.post("/admin/web", webDefaults("versions", "1", "http1", "on")).shows("saving HTTP/1.1 without HTTP/2", http.StatusOK)
+	admin.applied("/admin/web")
+	admin.confirm()
+	answered("without HTTP/2", "HTTP/1.1", "")
+	shows("without HTTP/2", "<dt>HTTP versions</dt><dd>HTTP/1.1</dd>", `<dt>Result</dt><dd><span class="pass">`)
+
+	admin.post("/admin/web", url.Values{"defaults": {"1"}}).shows("restoring the defaults of the Web server page", http.StatusOK)
+	admin.applied("/admin/web")
+	answered("after the defaults were restored", "HTTP/1.1", "HTTP/2.0")
+	say("without HTTP/1.1 or without HTTP/2, a client that offers that version alone gets no answer, the other one is served, and port 80 still redirects")
 }
 
 // webDefaults returns the form of the Web Server page with its defaults and

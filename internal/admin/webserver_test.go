@@ -221,6 +221,87 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 	}
 }
 
+// HTTP/1.1, HTTP/2 and HTTP/3 are three boxes, and one of the first two stays
+// ticked. Taking one of the two away waits for the browser's confirmation. A
+// form of an earlier release's page, which lists neither, keeps what is saved.
+func TestWebServerPageSavesTheHTTPVersions(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	defaults := system.Defaults().Web
+	f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
+	body := f.request("GET", "/admin/web", session, nil).Body.String()
+	for _, want := range []string{
+		"<legend>HTTP Versions</legend>",
+		`<input type="checkbox" name="http1" checked> HTTP/1.1 <small>For clients and proxies without HTTP/2.</small>`,
+		`<input type="checkbox" name="http2" checked> HTTP/2</label>`,
+		`<input type="checkbox" name="http3"> HTTP/3 <small>Listens on UDP port 443.</small>`,
+		`<input type="hidden" name="versions" value="1">`,
+		"<dt>HTTP versions</dt><dd>HTTP/1.1, HTTP/2</dd>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	versions := func(ticked ...string) url.Values {
+		form := webForm(url.Values{"versions": {"1"}})
+		for _, name := range ticked {
+			form.Set(name, "on")
+		}
+		return form
+	}
+	saved := func() [3]bool {
+		w := f.system.Request().Web
+		return [3]bool{!w.NoHTTP1, !w.NoHTTP2, w.HTTP3}
+	}
+
+	// A preview says which clients the settings refuse, and saves nothing.
+	preview := versions("http2", "http3")
+	preview.Set("preview", "1")
+	w := f.request("POST", "/admin/web", session, preview)
+	for _, want := range []string{
+		"<dt>HTTP versions</dt><dd>HTTP/2, HTTP/3</dd>", `<dt>Refuses</dt><dd class="lines"><span>clients without HTTP/2</span></dd>`,
+		`name="http1"> HTTP/1.1`, `name="http2" checked> HTTP/2`, `name="http3" checked> HTTP/3`,
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the preview without HTTP/1.1 lacks %q", want)
+		}
+	}
+	if saved() != [3]bool{true, true, false} {
+		t.Errorf("the preview saved HTTP/1.1, HTTP/2 and HTTP/3 as %v", saved())
+	}
+	// HTTP/3 is reached only after one of the other two.
+	serial := f.system.Request().Serial
+	w = f.request("POST", "/admin/web", session, versions("http3"))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "HTTP/1.1 or HTTP/2 must be enabled.") || f.system.Request().Serial != serial ||
+		!strings.Contains(w.Body.String(), `name="http1"> HTTP/1.1`) || !strings.Contains(w.Body.String(), `name="http3" checked> HTTP/3`) {
+		t.Errorf("HTTP/3 alone: status %d, want 400, the reason, the form as it was sent and nothing saved", w.Code)
+	}
+	for _, c := range []struct {
+		what string
+		form url.Values
+		want [3]bool
+		lost string
+	}{
+		{"HTTP/2 and HTTP/3", versions("http2", "http3"), [3]bool{false, true, true}, "No longer accepted: clients without HTTP/2."},
+		// The page of an earlier release has the box of HTTP/3 alone.
+		{"a form that lists neither version", webForm(nil), [3]bool{false, true, false}, "No longer accepted: clients without HTTP/2."},
+		{"a form that lists neither, with HTTP/3", webForm(url.Values{"http3": {"on"}}), [3]bool{false, true, true}, "No longer accepted: clients without HTTP/2."},
+		{"HTTP/1.1 alone", versions("http1"), [3]bool{true, false, false}, "No longer accepted: clients without HTTP/1.1."},
+		{"all three", versions("http1", "http2", "http3"), [3]bool{true, true, true}, ""},
+		{"HTTP/2 alone", versions("http2"), [3]bool{false, true, false}, "No longer accepted: clients without HTTP/2."},
+		{"the defaults restored", url.Values{"defaults": {"1"}}, [3]bool{true, true, false}, ""},
+	} {
+		w := f.request("POST", "/admin/web", session, c.form)
+		if w.Code != http.StatusOK || saved() != c.want {
+			t.Errorf("%s: status %d, and HTTP/1.1, HTTP/2 and HTTP/3 saved as %v; want 200 and %v", c.what, w.Code, saved(), c.want)
+		}
+		if c.lost != "" && !strings.Contains(w.Body.String(), c.lost) || c.lost == "" && strings.Contains(w.Body.String(), "No longer accepted") {
+			t.Errorf("%s: the notice about what is no longer accepted is not %q", c.what, c.lost)
+		}
+	}
+}
+
 // The Verification card asks the root job for a proof or for another look
 // at the web server's program, and shows what is known of the program and
 // when, and what the proof made. The Overview, the first of the tabs, lists

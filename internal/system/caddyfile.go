@@ -73,16 +73,36 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 	# A restart ends the connections still open after this time. Without a
 	# limit an idle HTTP/3 connection alone would hold it up for half a minute.
 	grace_period 3s`)
-	if binds := w.Binds(); binds != nil {
+	binds := w.Binds()
+	if binds != nil {
 		b.WriteString("\n\t# A choice: the addresses listened on, for every port. The loopback\n\t# address is always among them: the container's own checks of the web\n\t# server connect there.\n\tdefault_bind " + strings.Join(binds, " "))
 	}
-	b.WriteString(`
-	servers {
-		# A choice: HTTP/3 as well, which opens UDP port 443.
-		protocols h1 h2`)
-	if w.HTTP3 {
-		b.WriteString(" h3")
+	if w.NoHTTP1 && w.HTTP != HTTPOff {
+		// Without HTTP/1.1 among its versions Caddy opens no listener for a
+		// server without TLS. Of the blocks that name one of a server's
+		// addresses or none, the first is the server's only one.
+		port := ":80"
+		if binds != nil {
+			port = binds[0] + port
+		}
+		b.WriteString("\n\t# Port 80 keeps HTTP/1.1, which a choice below takes from port 443: the\n\t# validation of a certificate and a request to redirect arrive over it.\n\tservers " + port + " {\n\t\tprotocols h1" + w.timeouts() + "\n\t}")
 	}
+	b.WriteString("\n\tservers {\n\t\t# A choice: HTTP/3 as well, which opens UDP port 443.")
+	var versions string
+	switch {
+	case w.NoHTTP1:
+		b.WriteString("\n\t\t# A choice: no HTTP/1.1. A client that offers it alone connects and is\n\t\t# not answered.")
+		versions = " h2"
+	case w.NoHTTP2:
+		b.WriteString("\n\t\t# A choice: no HTTP/2. A client that offers it alone cannot connect.")
+		versions = " h1"
+	default:
+		versions = " h1 h2"
+	}
+	if w.HTTP3 {
+		versions += " h3"
+	}
+	b.WriteString("\n\t\tprotocols" + versions)
 	if w.StrictSNI {
 		b.WriteString("\n\t\t# A choice: a request whose Host header is not the server name of its\n\t\t# TLS connection is refused.\n\t\tstrict_sni_host on")
 	}
@@ -90,17 +110,8 @@ func (w Web) CaddyfileWith(certificate, key string) string {
 		b.WriteString("\n\t\t# A choice: the proxies whose X-Forwarded-For header names the client.\n\t\t# It is read from the right, and the first address that is no listed\n\t\t# proxy is the client's. From any other peer the header counts for\n\t\t# nothing.\n\t\ttrusted_proxies static " +
 			strings.Join(ranges(w.Proxies), " ") + "\n\t\ttrusted_proxies_strict\n\t\tclient_ip_headers X-Forwarded-For")
 	}
-	if w.HeaderTimeout != 0 || w.IdleTimeout != 0 {
-		// Neither limits a body or a response, which uploads, the export
-		// and a backup's download need to be long.
-		b.WriteString("\n\t\t# A choice: how long to wait for a request's headers, and how long\n\t\t# an idle connection stays open.\n\t\ttimeouts {\n")
-		if w.HeaderTimeout != 0 {
-			b.WriteString("\t\t\tread_header " + strconv.Itoa(w.HeaderTimeout) + "s\n")
-		}
-		if w.IdleTimeout != 0 {
-			b.WriteString("\t\t\tidle " + strconv.Itoa(w.IdleTimeout) + "s\n")
-		}
-		b.WriteString("\t\t}")
+	if limits := w.timeouts(); limits != "" {
+		b.WriteString("\n\t\t# A choice: how long to wait for a request's headers, and how long\n\t\t# an idle connection stays open." + limits)
 	}
 	b.WriteString(`
 	}
@@ -173,6 +184,23 @@ http:// {
 	}
 	b.WriteString("}\n")
 	return b.String()
+}
+
+// timeouts returns the limits of a servers block, or "" without any. Neither
+// limits a body or a response, which uploads, the export and a backup's
+// download need to be long.
+func (w Web) timeouts() string {
+	if w.HeaderTimeout == 0 && w.IdleTimeout == 0 {
+		return ""
+	}
+	limits := "\n\t\ttimeouts {\n"
+	if w.HeaderTimeout != 0 {
+		limits += "\t\t\tread_header " + strconv.Itoa(w.HeaderTimeout) + "s\n"
+	}
+	if w.IdleTimeout != 0 {
+		limits += "\t\t\tidle " + strconv.Itoa(w.IdleTimeout) + "s\n"
+	}
+	return limits + "\t\t}"
 }
 
 // secured returns the TLS block of a site: the certificate, the choices of
