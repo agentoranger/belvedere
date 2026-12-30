@@ -739,6 +739,16 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 			const line = parseFloat(getComputedStyle(el).lineHeight);
 			if (shown(el) && el.getBoundingClientRect().height > 1.6 * line) say('the explanation is longer than one line:', el);
 		}
+		// A notice that asks for an answer: its button stands clear of its
+		// text, at the middle of the text's lines.
+		for (const box of document.querySelectorAll('form.notice')) {
+			const words = document.createRange();
+			words.selectNode([...box.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
+			const [text, button] = [words, box.querySelector('button')].map((part) => part.getBoundingClientRect());
+			if (button.top >= text.bottom) continue;
+			if (button.left < text.right + 8) say('the button of the notice is less than 8 pixels after its text:', box);
+			if (Math.abs(text.top + text.bottom - button.top - button.bottom) > 2) say('the button of the notice is not at the middle of its text:', box);
+		}
 		for (const el of document.querySelectorAll('main dd > [data-copy]')) {
 			if (el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom) say('the Copy button is under its value:', el.previousElementSibling);
 		}

@@ -713,6 +713,18 @@ label.choice:has(> input:disabled) {
   overflow-wrap: anywhere;
 }
 
+/* A notice that asks for an answer holds its button after its text, at the
+   middle of the text's lines, and the button's height stands in for part of
+   the padding. A text that the line does not hold breaks beside the button. */
+form.notice {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content;
+  gap: var(--gap-items) 1rem;
+  place-items: center start;
+  justify-content: start;
+  padding-block: .5rem;
+}
+
 /* A change that waits for its confirmation stays in view at any scroll, above
    the page and under the floating notice, and a focused field scrolls to
    below it, also where a narrow window breaks its text into more lines. Not
@@ -725,7 +737,7 @@ label.choice:has(> input:disabled) {
   }
 
   :root:has(form.notice) {
-    scroll-padding-block-start: 11.5rem;
+    scroll-padding-block-start: 13.5rem;
   }
 }
 
@@ -1848,6 +1860,11 @@ button.on {
 
 @media (width < 30rem) {
   dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The button of a notice stands under its text. */
+  form.notice {
     grid-template-columns: minmax(0, 1fr);
   }
 
