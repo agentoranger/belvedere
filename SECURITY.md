@@ -56,7 +56,7 @@ Assessments reflect the standard Belvedere deployment configuration as of the sc
 
 Scan date: December 30, 2026 (UTC)
 
-Package inventory: December 29, 2026 (1 day before the scan)
+Package inventory: December 30, 2026 (0 days before the scan)
 
 Not covered: golang.org/fips140 v1.26.0-cd900eea, the validated cryptographic module of Caddy. The scanner assesses Go's cryptography by the Go version, so a vulnerability that Go has corrected since the validation and that remains in the module is not reported.
 
