@@ -307,7 +307,10 @@ main,
     margin-block-end: var(--gap-cards);
   }
 
-  & > .card:last-child {
+  /* The last card that shows ends the flow: while its form's choice hides
+     the last card, that is the one before it. */
+  & > .card:last-child,
+  form:not(:has(option[value="smtp"]:checked)) & > .card:has(+ .smtp:last-child) {
     margin-block-end: 0;
   }
 }

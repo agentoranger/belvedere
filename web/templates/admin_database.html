@@ -40,11 +40,12 @@
 <form method="post" action="/admin/database" class="cards" data-guard>
 <section class="card">
 <h2>Performance Tuning</h2>
+<div class="columns">
 <fieldset>
   <legend>Synchronous</legend>
-  <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every transaction is written to disk before it is confirmed; committed transactions survive a power loss.</small></label>
-  <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the directory is also synced. Slightly slower. For file systems that do not guarantee durability of directory entries.</small></label>
-  <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. The most recent transactions can be lost on power loss. The database is not corrupted.</small></label>
+  <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Committed transactions survive a power loss.</small></label>
+  <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the directory is also synced. Slightly slower.</small></label>
+  <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. Recent transactions can be lost on power loss.</small></label>
 </fieldset>
 <fieldset>
   <legend>Connections</legend>
@@ -56,8 +57,12 @@
       <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{count . "page" "pages"}}</option>{{end}}</select></label>
   </div>
 </fieldset>
+</div>
 <dl>
   <dt>Defaults</dt><dd>FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages.</dd>
+  <dt>FULL</dt><dd>Every transaction is written to disk before it is confirmed.</dd>
+  <dt>EXTRA</dt><dd>For file systems that do not guarantee durability of directory entries.</dd>
+  <dt>NORMAL</dt><dd>A power loss does not corrupt the database.</dd>
   <dt>Busy timeout</dt><dd>How long a statement waits for a lock before it fails, 1 to 60 seconds.</dd>
   <dt>WAL autocheckpoint</dt><dd>The log size at which it is written into the database file.</dd>
 </dl>
