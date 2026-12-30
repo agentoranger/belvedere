@@ -243,9 +243,9 @@ func (w Web) Uncovered(leaf *x509.Certificate) []string {
 // SplitOrdered is why separate hostnames and certificates from Let's Encrypt
 // cannot both be saved: an order here names one hostname. Each of the two
 // pages names the other.
-const SplitOrdered = web.Problem("Separate administration and kiosk hostnames require one certificate that covers every listed hostname, and a certificate from Let's Encrypt is ordered here for one hostname. " +
+const SplitOrdered = web.Problem("Separate Administration and Kiosk hostnames require one certificate that covers every listed hostname, and a certificate from Let's Encrypt is ordered here for one hostname. " +
 	"To separate the hostnames, first disable Let's Encrypt on the TLS Certificate page, then import a certificate for all of them or create a signing request there. " +
-	"To use Let's Encrypt, first clear Separate administration and kiosk hostnames on the Web Server page.")
+	"To use Let's Encrypt, first clear Separate Administration and Kiosk hostnames on the Web Server page.")
 
 // clientAuth returns the lines of a site's TLS block that have the web
 // server verify client certificates, or nothing. The pool is always written,

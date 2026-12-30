@@ -313,7 +313,7 @@ func (k *acmeKept) entered(data *os.Root, code string) ([]byte, string) {
 func (k *acmeKept) ready(p Paths, request system.Request) string {
 	a := request.ACME
 	if request.Web.Split {
-		return "The Web Server page separates the administration and kiosk hostnames, which one certificate must cover. A certificate is ordered here for one hostname."
+		return "The Web Server page separates the Administration and Kiosk hostnames, which one certificate must cover. A certificate is ordered here for one hostname."
 	}
 	if a.Method == system.MethodHTTP && request.Web.HTTP == system.HTTPOff {
 		return "Port 80 is disabled on the Web Server page. HTTP-01 validation requires it."

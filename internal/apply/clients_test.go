@@ -353,7 +353,7 @@ func TestRootJobRefusesSeparateHostnamesBesideLetsEncrypt(t *testing.T) {
 	request.ACME = system.ACME{Name: acmeName, Method: system.MethodHTTP, Test: request.Serial}
 	b.write(filepath.Join(b.paths.Data, system.Folder, system.RequestFile), marshal(t, request))
 	if ran, status := b.run(noon.Add(2*time.Minute)), b.desk.Status(); strings.Contains(ran, startedRun) || status.Problem != "" || !status.Web.Active.Split ||
-		status.ACME.Ready != "The Web Server page separates the administration and kiosk hostnames, which one certificate must cover. A certificate is ordered here for one hostname." {
+		status.ACME.Ready != "The Web Server page separates the Administration and Kiosk hostnames, which one certificate must cover. A certificate is ordered here for one hostname." {
 		t.Errorf("an order beside separate hostnames ran %q, is ready %q, with the problem %q", ran, status.ACME.Ready, status.Problem)
 	}
 

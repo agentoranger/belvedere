@@ -369,7 +369,7 @@ func TestHostnameAndClientCertificateChangesThatNarrow(t *testing.T) {
 		return separate(func(w *Web) { w.AdminClients, w.KioskClients, w.Authorities = staff, guests, trust })
 	}
 	const (
-		moved     = "requests to the staff pages under a kiosk hostname, and to the kiosk under an administration hostname"
+		moved     = "requests to the staff pages under a Kiosk hostname, and to the kiosk under an Administration hostname"
 		staffNeed = "connections to the staff pages without a certificate from a trusted CA"
 		kioskNeed = "connections to the kiosk without a certificate from a trusted CA"
 		staffHeld = "connections to the staff pages that present a certificate from no trusted CA"
