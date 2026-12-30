@@ -26,10 +26,7 @@
 
 <div class="columns">
 <section class="card">
-<header>
-  <h2>Overview</h2>
-  <p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a></p>
-</header>
+<h2>Overview</h2>
 {{if .Rows}}
 <div class="scroll">
 <table>
@@ -48,10 +45,13 @@
 </table>
 </div>
 {{with .Cut}}<p class="note">{{.}}</p>{{end}}
-<p class="actions"><a class="button" href="/admin/visits" aria-label="View all visits">{{icon "visitor-log"}}<span>View all</span></a></p>
 {{else}}
 <p class="note">No visits or expected guests.</p>
 {{end}}
+<p class="actions">
+  <a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a>
+  {{if .Rows}}<a class="button" href="/admin/visits" aria-label="View all visits">{{icon "visitor-log"}}<span>View all</span></a>{{end}}
+</p>
 </section>
 {{if gt (len .Sites) 1}}
 <section class="card">

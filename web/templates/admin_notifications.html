@@ -2,10 +2,10 @@
 <p class="lead">Configure email and Microsoft Teams notifications. A host is notified when a guest is registered and when the guest checks in.</p>
 
 <form method="post" action="/admin/notifications" class="cards" data-guard>
+  <div class="flow">
   <section class="card">
-  {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. No notifications are sent until this page is saved.</p>{{end}}
-  <fieldset>
-    <legend>Email</legend>
+    <h2>Email</h2>
+    {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. No notifications are sent until this page is saved.</p>{{end}}
     {{if and (eq .Way "graph") (not .Registered)}}<p class="notice">No email is sent. Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page.</p>{{end}}
     {{with .Refused}}<p class="notice">Addresses refused in the last seven days: {{.}}. Correct an address in the directory, or on the <a href="/admin/users">Users</a> page, the <a href="/admin/sites">Sites</a> page, or this page. A test email reports the reason. Saving this page clears the list.</p>{{end}}
     <div class="stack switched">
@@ -20,19 +20,29 @@
       <label>Alert email address (optional) <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false" aria-describedby="alerts-hint"></label>
       <p class="note" id="alerts-hint">Receives an email when an alert is raised or cleared.</p>
     </div>
-    <div class="about">
-      <p class="note graph">A tenant mailbox. A shared mailbox requires no license.</p>
-      <p class="note graph">Requires the Exchange Online role <code>Application Mail.Send</code>.</p>
-      <p class="note graph">Scope the role to this mailbox only.</p>
-      <p class="note graph">Do not grant the Microsoft Graph permission <code>Mail.Send</code>.</p>
-      <p class="note">A host is notified at the address synchronized from the directory.</p>
-      <p class="note">With no single match, the site's <a href="/admin/sites">front desk</a> is notified.</p>
-      <p class="note">A notification not sent within one hour is discarded.</p>
-      <p class="note">Guests receive no notifications.</p>
-    </div>
-  </fieldset>
-  <fieldset class="smtp">
-    <legend>SMTP Server</legend>
+    <p class="note graph">A tenant mailbox. A shared mailbox requires no license.</p>
+    <p class="note graph">Requires the Exchange Online role <code>Application Mail.Send</code>.</p>
+    <p class="note graph">Scope the role to this mailbox only.</p>
+    <p class="note graph">Do not grant the Microsoft Graph permission <code>Mail.Send</code>.</p>
+    <p class="note">A host is notified at the address synchronized from the directory.</p>
+    <p class="note">With no single match, the site's <a href="/admin/sites">front desk</a> is notified.</p>
+    <p class="note">A notification not sent within one hour is discarded.</p>
+    <p class="note">Guests receive no notifications.</p>
+  </section>
+
+  <section class="card">
+    <h2>Teams</h2>
+    {{if and .Teams (not .HasTeams)}}<p class="notice">No Teams notifications are sent. {{if .Registered}}Enter the Teams endpoint{{else}}Configure the app registration{{end}} on the <a href="/admin/m365">Microsoft 365</a> page.</p>{{end}}
+    {{if .Missed}}<p class="notice">Rejected by Teams in the last seven days: {{count .Missed "user" "users"}}. The Teams app is not installed for them, or they were not found.</p>{{end}}
+    <label class="choice"><input type="checkbox" name="teams"{{if .Teams}} checked{{end}}> Enable Teams notifications</label>
+    <p class="note">Notifications appear in the Teams activity feed, with a banner.</p>
+    <p class="note">Delivered only to users with the <a href="/admin/m365">Teams app</a> installed.</p>
+    <p class="note">Email, if enabled, is sent to a host with or without the app.</p>
+    <p class="note">The front desk and alert addresses receive email only.</p>
+  </section>
+
+  <section class="card smtp">
+    <h2>SMTP Server</h2>
     {{if and (eq .Way "smtp") (eq .Security "plain")}}<p class="problem">Not encrypted. Messages, including guest names, are sent in plain text.</p>{{end}}
     <div class="stack">
       <label>Hostname <input name="smtp_host" value="{{.Host}}" maxlength="253" placeholder="mail.example.com" autocomplete="off" spellcheck="false" aria-describedby="smtp_host-hint"></label>
@@ -51,59 +61,51 @@
       <p class="note" id="smtp_ca-hint">Required only for a certificate issued by a private CA.</p>
       {{template "trusted" .}}
     </div>
-    <p class="note about">With STARTTLS, nothing is sent to a server that does not support it.</p>
-  </fieldset>
-  <fieldset class="smtp">
-    <legend>SMTP Credentials</legend>
-    <div class="stack">
-      <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false" aria-describedby="smtp_user-hint"></label>
-      <p class="note" id="smtp_user-hint">Leave blank for a relay that authenticates by IP address.</p>
-      <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} placeholder="************" aria-describedby="smtp_password-hint"{{end}}></label>
-      {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it.</p>
-      <p class="note">Required again when the hostname changes.</p>{{end}}
-    </div>
-    <p class="note about">Credentials are sent only over an encrypted connection.</p>
-  </fieldset>
-  <fieldset>
-    <legend>Teams</legend>
-    {{if and .Teams (not .HasTeams)}}<p class="notice">No Teams notifications are sent. {{if .Registered}}Enter the Teams endpoint{{else}}Configure the app registration{{end}} on the <a href="/admin/m365">Microsoft 365</a> page.</p>{{end}}
-    {{if .Missed}}<p class="notice">Rejected by Teams in the last seven days: {{count .Missed "user" "users"}}. The Teams app is not installed for them, or they were not found.</p>{{end}}
-    <label class="choice"><input type="checkbox" name="teams"{{if .Teams}} checked{{end}}> Enable Teams notifications</label>
-    <div class="about">
-      <p class="note">Notifications appear in the Teams activity feed, with a banner.</p>
-      <p class="note">Delivered only to users with the <a href="/admin/m365">Teams app</a> installed.</p>
-      <p class="note">Email, if enabled, is sent to a host with or without the app.</p>
-      <p class="note">The front desk and alert addresses receive email only.</p>
-    </div>
-  </fieldset>
+    <p class="note">With STARTTLS, nothing is sent to a server that does not support it.</p>
+    <fieldset>
+      <legend>Credentials</legend>
+      <div class="stack">
+        <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false" aria-describedby="smtp_user-hint"></label>
+        <p class="note" id="smtp_user-hint">Leave blank for a relay that authenticates by IP address.</p>
+        <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} placeholder="************" aria-describedby="smtp_password-hint"{{end}}></label>
+        {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it.</p>
+        <p class="note">Required again when the hostname changes.</p>{{end}}
+      </div>
+      <p class="note">Credentials are sent only over an encrypted connection.</p>
+    </fieldset>
   </section>
+  </div>
 
   <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
 
+<div class="columns">
 <section class="card">
-  <fieldset>
-    <legend>Test Email</legend>
-    {{if .Ready}}
-    <form method="post" action="/admin/notifications/test" class="filters">
-      <label class="grow">Recipient <input type="email" name="to" value="{{.To}}" required maxlength="254" placeholder="you@example.com" autocomplete="off" spellcheck="false"></label>
-      <button>{{icon "email"}}<span>Send test email</span></button>
-    </form>
-    <p class="note about">Uses the saved settings and the layout of a notification email. Save any changes first.</p>
-    {{else}}
-    <p class="note full">Email is disabled. Select a delivery method and save to send a test email.</p>
-    {{end}}
-  </fieldset>
-  <fieldset>
-    <legend>Test Teams Notification</legend>
-    {{if .InTeams}}
-    <form method="post" action="/admin/notifications/teams" class="actions">
-      <button>{{icon "email"}}<span>Send test notification</span></button>
-    </form>
-    <p class="note about">Sent to the signed-in account in Teams. Confirms that the Teams app is installed for it.</p>
-    {{else}}
-    <p class="note full">Teams notifications are disabled or not configured.</p>
-    {{end}}
-  </fieldset>
+<h2>Test Email</h2>
+{{if .Ready}}
+<form method="post" action="/admin/notifications/test" class="filters">
+  <label class="grow">Recipient <input type="email" name="to" value="{{.To}}" required maxlength="254" placeholder="you@example.com" autocomplete="off" spellcheck="false"></label>
+  <button>{{icon "email"}}<span>Send test email</span></button>
+</form>
+<p class="note">Uses the saved settings and the layout of a notification email.</p>
+<p class="note">Save any changes first.</p>
+{{else}}
+<p class="note">Email is disabled.</p>
+<p class="note">Select a delivery method and save to send a test email.</p>
+{{end}}
 </section>
+
+<section class="card">
+<h2>Test Teams Notification</h2>
+{{if .InTeams}}
+<form method="post" action="/admin/notifications/teams" class="actions">
+  <button>{{icon "email"}}<span>Send test notification</span></button>
+</form>
+<p class="note">Sent to the signed-in account in Teams.</p>
+<p class="note">Confirms that the Teams app is installed for it.</p>
+{{else}}
+<p class="note">Teams notifications are disabled or not configured.</p>
+{{end}}
+</section>
+</div>
 {{end}}

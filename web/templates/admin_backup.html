@@ -31,11 +31,14 @@
 <p class="note">A backup is a database snapshot in a file named for the weekday. Seven are retained, on the server and at the destination.</p>
 <p class="note">A snapshot excludes the Authentication, Backups, Integrations, and System settings, log retention, and uploaded logos and backgrounds.</p>
 <p class="note">After the setup script rebuilds a server, restore a snapshot and configure these settings again.</p>
+<div class="columns">
 <fieldset>
   <legend>Schedule</legend>
-  <label class="choice"><input type="radio" name="schedule" value="off"{{if eq .Settings.Schedule "off"}} checked{{end}}> Disabled</label>
-  <label class="choice"><input type="radio" name="schedule" value="daily"{{if eq .Settings.Schedule "daily"}} checked{{end}}> Daily</label>
-  <label class="daily">Time ({{.Zone}}) <input type="time" name="time" required value="{{.Settings.Time}}"></label>
+  <div class="stack">
+    <label class="choice"><input type="radio" name="schedule" value="off"{{if eq .Settings.Schedule "off"}} checked{{end}}> Disabled</label>
+    <label class="choice"><input type="radio" name="schedule" value="daily"{{if eq .Settings.Schedule "daily"}} checked{{end}}> Daily</label>
+    <label class="daily">Time ({{.Zone}}) <input type="time" name="time" required value="{{.Settings.Time}}"></label>
+  </div>
 </fieldset>
 <fieldset>
   <legend>Destination</legend>
@@ -43,9 +46,9 @@
   <label class="choice"><input type="radio" name="destination" value="ssh"{{if eq .Settings.Destination "ssh"}} checked{{end}}> SSH</label>
   <label class="choice"><input type="radio" name="destination" value="smb"{{if eq .Settings.Destination "smb"}} checked{{end}}> SMB</label>
 </fieldset>
+</div>
 <fieldset class="ssh">
   <legend>SSH</legend>
-  <div class="stack">
   <div class="fields">
     <label>Hostname <input name="ssh_host" maxlength="253" spellcheck="false" autocomplete="off" value="{{.Settings.SSHHost}}"></label>
     <label>Port (optional) <input name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="{{.Settings.SSHPort}}" aria-describedby="ssh_port-hint"></label>
@@ -53,31 +56,25 @@
     <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SSHUser}}"></label>
   </div>
   <p class="note" id="ssh_port-hint">Default port: 22.</p>
-    {{if .HostKeys}}
+  <p class="note">Authentication uses a key, not a password.</p>
+  {{if .PublicKey}}
+  <p class="note">Add this public key to the user's authorized keys on the target:</p>
+  <p><code id="key">{{.PublicKey}}</code> {{template "copy" "key"}}</p>
+  {{else}}
+  <p class="note">The public key is displayed after SSH is saved as the destination.</p>
+  {{end}}
+  {{if .HostKeys}}
+  <p class="note">The host key is recorded at the first connection.</p>
+  <p class="note">Compare it with the target's host key. Backups fail if it changes.</p>
+  <ul>
+    {{range .HostKeys}}<li><code>{{.}}</code></li>
+    {{end}}
+  </ul>
   <label class="choice"><input type="checkbox" name="forget" value="1"> Clear recorded host key <small>Select only if the target was rebuilt. The new host key is recorded at the next connection.</small></label>
-    {{end}}
-  </div>
-  <div class="about">
-    <p class="note">Authentication uses a key, not a password.</p>
-    {{if .PublicKey}}
-    <p class="note">Add this public key to the user's authorized keys on the target:</p>
-    <p><code id="key">{{.PublicKey}}</code> {{template "copy" "key"}}</p>
-    {{else}}
-    <p class="note">The public key is displayed after SSH is saved as the destination.</p>
-    {{end}}
-    {{if .HostKeys}}
-    <p class="note">The host key is recorded at the first connection.</p>
-    <p class="note">Compare it with the target's host key. Backups fail if it changes.</p>
-    <ul>
-      {{range .HostKeys}}<li><code>{{.}}</code></li>
-      {{end}}
-    </ul>
-    {{end}}
-  </div>
+  {{end}}
 </fieldset>
 <fieldset class="smb">
   <legend>SMB</legend>
-  <div class="stack">
   <div class="fields">
     <label>Server <input name="smb_server" maxlength="253" spellcheck="false" autocomplete="off" value="{{.Settings.SMBServer}}"></label>
     <label>Share <input name="smb_share" maxlength="255" spellcheck="false" autocomplete="off" value="{{.Settings.SMBShare}}"></label>
@@ -88,11 +85,8 @@
   </div>
   {{if .HasPassword}}<p class="note" id="smb_password-hint">A password is saved. Leave blank to keep it.</p>
   <p class="note">Required again when the server changes.</p>{{end}}
-  </div>
-  <div class="about">
-    <p class="note">The password is write-only and is not displayed after it is saved.</p>
-    <p class="note">Connections require SMB 3 or later and are encrypted.</p>
-  </div>
+  <p class="note">The password is write-only and is not displayed after it is saved.</p>
+  <p class="note">Connections require SMB 3 or later and are encrypted.</p>
 </fieldset>
 <p class="note remote">Allowed: letters, digits, periods, hyphens, and underscores. Folders also allow forward slashes.</p>
 </section>

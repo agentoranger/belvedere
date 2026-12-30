@@ -280,13 +280,36 @@ main,
   max-inline-size: 112rem;
 }
 
-/* Cards side by side, or the halves of a wide form, in as many equal columns
-   as fit. */
+/* Cards side by side in as many equal columns as fit. */
 .columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
   gap: var(--gap-cards);
   align-items: start;
+}
+
+/* In a card, the groups of its settings or the halves of its form, in two
+   columns where each holds a line of help: no edge separates them, and a
+   third column would be too narrow for that line in most windows. */
+.card .columns {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(28rem, 50% - 1.3rem)), 1fr));
+  column-gap: 2.5rem;
+}
+
+/* A form's cards flow into two balanced columns where there is room, so a
+   short card leaves no gap beside a tall one; Save is below them all. */
+.flow {
+  columns: 2 28rem;
+  column-gap: var(--gap-cards);
+
+  & > .card {
+    break-inside: avoid;
+    margin-block-end: var(--gap-cards);
+  }
+
+  & > .card:last-child {
+    margin-block-end: 0;
+  }
 }
 
 /* The Web Server page: the Verification card, then the tabs that select a
@@ -437,70 +460,25 @@ dd.under {
   margin-block-start: -.3rem;
 }
 
-/* A group of settings is a row, as a network appliance lists them: a rule
-   above it, its name, its fields, and what to know about it. In a narrow
-   card the three stand under one another. A group that begins its box needs
-   no rule. */
+/* A group of settings in a card: its name, underlined as the title of a
+   group of facts is, then its fields, then what to know about them. */
 fieldset {
   display: grid;
+  /* No wider than the card, whatever the group contains. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap-fields);
   min-inline-size: 0;
-  padding: 1rem 0 0;
+  padding: .3rem 0 0;
   border: 0;
-  border-block-start: 1px solid var(--line);
-
-  &:first-child {
-    padding-block-start: 0;
-    border-block-start: 0;
-  }
 }
 
 /* A legend that floats is a box of the fieldset's grid like the others;
-   otherwise the browser draws it on the rule. */
+   otherwise the browser draws it on the fieldset's edge. */
 legend {
   float: inline-start;
-  align-self: start;
-  padding: 0;
+  padding: 0 0 .35rem;
+  border-block-end: 1px solid var(--line);
   font-weight: var(--weight-bold);
-}
-
-/* What to know about a group of settings, a sentence to a line. */
-div.about {
-  display: grid;
-  gap: var(--gap-fields);
-  align-content: start;
-}
-
-/* A group arranges itself by the width of its card, or of its half of a
-   wide form. From a tablet's width, the name stands at the left of the
-   fields, at one place in every row, and the fields keep a width that suits
-   what they hold; what to know about the group, a notice about it, and what
-   needs the row's width, reach to the card's edge. In a card wide enough for
-   the longest explanation on one line beside the fields, it stands there. */
-.card,
-.columns > * {
-  container-type: inline-size;
-}
-
-@container (width >= 40rem) {
-  fieldset {
-    grid-template-columns: 18rem minmax(0, 32rem) minmax(0, 1fr);
-    column-gap: 1.5rem;
-
-    & > :not(legend) {
-      grid-column: 2;
-    }
-
-    & > :is(.about, .full, .notice, .problem) {
-      grid-column: 2 / -1;
-    }
-  }
-}
-
-@container (width >= 100rem) {
-  fieldset > .about {
-    grid-column: 3;
-  }
 }
 
 /* A SHA-256 fingerprint in four lines of eight bytes, so that its Copy
@@ -524,8 +502,8 @@ div.about {
    that mode is selected, the DNS provider and its variables while DNS-01
    is, the form of the chosen way to replace the certificate, the fields of
    the chosen schedule, destination, delivery method and cloud, and all of a
-   card or a group of fields (switched) after its first group or field, whose
-   box or list turns the feature off. Hidden fields stay in the form, so
+   card or a group of fields (switched) after its first field, whose box or
+   list turns the feature off. Hidden fields stay in the form, so
    their values are still saved and come back with the choice. The values of
    a DNS provider's variables are the exception: they are taken only with
    DNS-01. */
@@ -562,10 +540,7 @@ form:has(input[name="destination"][value="local"]:checked) .remote,
 form:not(:has(option[value="graph"]:checked)) .graph,
 form:not(:has(option[value="smtp"]:checked)) .smtp,
 form:not(:has(option[value="other"]:checked)) .other,
-.switched:has(
-  > label:first-of-type :is([type="checkbox"]:not(:checked), option[value=""]:checked),
-  > fieldset:first-of-type > label:first-of-type :is([type="checkbox"]:not(:checked), option[value=""]:checked)
-) > :not(h2, legend, :is(label, fieldset):first-of-type, .problem, .notice, button) {
+.switched:has(> label:first-of-type :is([type="checkbox"]:not(:checked), option[value=""]:checked)) > :not(h2, label:first-of-type, .problem, .notice, button) {
   display: none;
 }
 
@@ -1012,8 +987,10 @@ textarea.pem {
     white-space: nowrap;
   }
 
+  /* A field that takes the rest of its line is no longer than a long value. */
   & label.grow {
     flex: 1 1 16rem;
+    max-inline-size: 46rem;
   }
 
   /* A drop-down list in a row is never narrower than its longest option. */
@@ -1653,11 +1630,12 @@ code.key {
     inline-size: 100%;
     border-radius: calc(var(--corner-small) - 2px);
   }
+}
 
-  & .on {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent);
-  }
+/* The chosen one of a set of buttons: a preset theme, a mode. */
+button.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 /* A sample of one palette in a box, independent of the page's own palette. */
@@ -1898,7 +1876,7 @@ code.key {
 
 @media (forced-colors: active) {
   .tabs > label:has(> input:checked),
-  .presets .on {
+  button.on {
     forced-color-adjust: none;
     border-color: Highlight;
     color: HighlightText;

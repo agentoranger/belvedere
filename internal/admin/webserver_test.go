@@ -176,7 +176,7 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`<input type="checkbox" name="strict_sni"> Require matching TLS server name (SNI)`,
-		"A required TLS server name is recommended when every listed hostname is a DNS name.", "It refuses clients that connect by IP address.",
+		"Require the server name when every hostname is a DNS name.", "It refuses clients that connect by IP address.",
 		"<dt>TLS server name</dt><dd>Not required</dd>", "<dt>Hostnames</dt><dd class=\"lines\">Any</dd>",
 		"Every setting of this page returns to its default.", "Any hostname is answered, from any network.", "No client certificate is asked for.",
 	} {
@@ -340,33 +340,33 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 	}
 }
 
-// A section of the settings is a card of rows: a group's name, its fields in
-// one box, and what to know about the group in another, which nothing folds
-// away.
-func TestWebServerPageListsSettingsInRows(t *testing.T) {
+// A section of the settings is a card of groups in columns: a group's name,
+// its fields in one box, and what to know about the group after them, which
+// nothing folds away.
+func TestWebServerPageListsSettingsInGroups(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	body := f.request("GET", "/admin/web", f.signIn(), nil).Body.String()
 	for _, want := range []string{
 		`<section class="card panel hosts">`, `<section class="card panel clients">`, `<section class="card panel networks">`,
 		`<section class="card panel http">`, `<section class="card panel tls">`,
-		"<legend>Separate Hostnames</legend>\n    <div class=\"stack\">",
-		"<div class=\"about\">\n      <p class=\"note\">Requires one certificate that covers every hostname.</p>",
+		"<h2>Hostnames</h2>\n  <div class=\"columns\">\n  <fieldset>", "<legend>Separate Hostnames</legend>\n    <div class=\"stack\">",
+		"</div>\n    <p class=\"note\">Requires one certificate that covers every hostname.</p>",
 		"A hostname has one policy, whatever the path.", "Up to 8 CA certificates. Trust two during a rotation.",
 		"A request from another network receives 403.", "ACME validation on port 80 is not restricted.",
 		"No network is trusted unless it is listed, private ones included.", "127.0.0.1 always listens, for this server's own checks.",
-		"The verification does not show that UDP port 443 is reachable from the network.", "A redirect keeps the host, the path, and the query.",
-		"While the hostnames are restricted, only a listed hostname is redirected.", "TLS 1.2 is for clients that cannot use TLS 1.3.",
+		"UDP port 443 is not verified from the network.", "A redirect keeps the host, the path, and the query.",
+		"With restricted hostnames, only a listed hostname is redirected.", "TLS 1.2 is for clients that cannot use TLS 1.3.",
 		"Client certificates require TLS 1.3 only.", "The mode covers the web server alone.",
-		"Required refuses clients without a hybrid group, such as older browsers.", "A hybrid group combines a classical curve with ML-KEM.",
+		"Required refuses older browsers, which offer no hybrid group.", "A hybrid group combines a classical curve with ML-KEM.",
 		"A classical group serves clients that offer no hybrid group.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	// A group's fields are in one box: what to know about the group would
-	// otherwise stand beside the last of them, not beside the first.
+	// A group's fields are in one box, which keeps them no wider than suits
+	// what they hold in a column that is.
 	if groups, boxes := strings.Count(body, "<legend>")-1, strings.Count(body, "</legend>\n    <div class=\"stack"); groups != boxes || boxes == 0 {
 		t.Errorf("the page has %d groups of settings and %d with their fields in a box, want one box in each", groups, boxes)
 	}

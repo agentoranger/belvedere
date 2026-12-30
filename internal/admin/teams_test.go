@@ -30,7 +30,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// Teams rejected the user, whom the page counts only while Teams is on.
 	f.missed[store.ByTeams] = []string{me.ID}
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
-	for _, want := range []string{"<legend>Teams</legend>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<legend>Test Teams Notification</legend>", `<p class="note full">Teams notifications are disabled or not configured.</p>`} {
+	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<h2>Test Teams Notification</h2>", `<p class="note">Teams notifications are disabled or not configured.</p>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Notifications page does not contain %q", want)
 		}

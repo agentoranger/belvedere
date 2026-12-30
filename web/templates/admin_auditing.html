@@ -2,10 +2,10 @@
 <p class="lead">Configure syslog forwarding and the SharePoint visitor log. Both keep audit records where {{application}} cannot modify them.</p>
 
 <form method="post" action="/admin/auditing" class="cards" data-guard>
+  <div class="flow">
   <section class="card">
-  {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
-  <fieldset>
-    <legend>Syslog Forwarding</legend>
+    <h2>Syslog Forwarding</h2>
+    {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
     {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">Not encrypted. The server's identity is not verified.</p>{{end}}
     <div class="stack switched">
       <label>Protocol
@@ -25,38 +25,35 @@
       <p class="note" id="syslog_ca-hint">Required only for a certificate issued by a private CA.</p>
       {{template "trusted" .}}
     </div>
-    <div class="about">
-      <p class="note">Sends every line of the service log as RFC 5424 (facility local0).</p>
-      <p class="note">Sign-ins, staff actions, alerts, and chain heads. No guest names.</p>
-      <p class="note">Unsent lines are queued in the service log.</p>
-      <p class="note">An alert is raised after five minutes without a connection.</p>
-    </div>
-  </fieldset>
-  <fieldset>
-    <legend>SharePoint Visitor Log</legend>
+    <p class="note">Sends every line of the service log as RFC 5424 (facility local0).</p>
+    <p class="note">Sign-ins, staff actions, alerts, and chain heads. No guest names.</p>
+    <p class="note">Unsent lines are queued in the service log.</p>
+    <p class="note">An alert is raised after five minutes without a connection.</p>
+  </section>
+
+  <section class="card">
+    <h2>SharePoint Visitor Log</h2>
     {{if and .Listing.On .Held}}<p class="problem">No visits written since {{.Held}}. Last error: {{.Listing.Fault}}. Later visits are pending and are written in order.</p>{{end}}
     <div class="stack switched">
       <label class="choice"><input type="checkbox" name="sharepoint"{{if .SharePoint.On}} checked{{end}}> Enable SharePoint visitor log</label>
       <label>Site URL <input name="sharepoint_site" value="{{.SharePoint.Site}}" maxlength="400" placeholder="https://example.sharepoint.com/sites/frontdesk" autocomplete="off" spellcheck="false"></label>
       <label>List name <input name="sharepoint_list" value="{{.SharePoint.List}}" maxlength="255" placeholder="Visitor Log" autocomplete="off"></label>
     </div>
-    <div class="about">
-      {{if and .Listing.On (not .Held)}}<p class="note">Status: No errors. Changes are written within one minute.</p>{{end}}
-      <p class="note">Requires <code>Sites.Selected</code> and a write grant on this site.</p>
-      <p class="note">Required list columns: internal name, type, and content.</p>
-      <div class="tree">
-        <b>{{if .SharePoint.List}}{{.SharePoint.List}}{{else}}Visitor Log{{end}}</b>
-        <ul>
-          {{range .Columns}}<li><code>{{.Name}}</code><span>{{.Kind}}</span><span>{{.Holds}}</span></li>
-          {{end}}
-        </ul>
-      </div>
-      <p class="note">One item per visit, created at check-in and updated at its end.</p>
-      <p class="note">Items are never deleted. A purged visit is flagged, not cleared.</p>
-      <p class="note">Visits from before the log was enabled are not written.</p>
+    {{if and .Listing.On (not .Held)}}<p class="note">Status: No errors. Changes are written within one minute.</p>{{end}}
+    <p class="note">Requires <code>Sites.Selected</code> and a write grant on this site.</p>
+    <p class="note">Required list columns: internal name, type, and content.</p>
+    <div class="tree">
+      <b>{{if .SharePoint.List}}{{.SharePoint.List}}{{else}}Visitor Log{{end}}</b>
+      <ul>
+        {{range .Columns}}<li><code>{{.Name}}</code><span>{{.Kind}}</span><span>{{.Holds}}</span></li>
+        {{end}}
+      </ul>
     </div>
-  </fieldset>
+    <p class="note">One item per visit, created at check-in and updated at its end.</p>
+    <p class="note">Items are never deleted. A purged visit is flagged, not cleared.</p>
+    <p class="note">Visits from before the log was enabled are not written.</p>
   </section>
+  </div>
 
   <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>

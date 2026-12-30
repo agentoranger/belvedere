@@ -3,47 +3,35 @@
 {{with .Fault}}<p class="problem">{{.}}</p>{{end}}
 
 <form method="post" action="/admin/sources" class="cards" data-guard>
+  <div class="flow">
   <section class="card">
-  <fieldset>
-    <legend>Two-Factor Authentication</legend>
-    <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require two-factor authentication <small>Applies to local and Active Directory accounts.</small></label>
-    <dl class="about">
-      <dt>Disabled</dt><dd>Optional, set on the Account page.</dd>
-      <dt>Enabled</dt><dd>Required, except on the Account page.</dd>
-      <dt>Entra ID accounts</dt><dd>Require it in Conditional Access.</dd>
-    </dl>
-  </fieldset>
+  <h2>Two-Factor Authentication</h2>
+  <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require two-factor authentication <small>Applies to local and Active Directory accounts.</small></label>
+  <dl>
+    <dt>Disabled</dt><dd>Optional, set on the Account page.</dd>
+    <dt>Enabled</dt><dd>Required, except on the Account page.</dd>
+    <dt>Entra ID accounts</dt><dd>Require it in Conditional Access.</dd>
+  </dl>
   </section>
 
   <section class="card switched">
   <h2>Microsoft Entra ID</h2>
-  <fieldset>
-    <legend>Sign-In</legend>
-    {{if not .Registered}}<p class="notice">Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.</p>
-    {{else if not .Returns}}<p class="notice">Configure the public address on the <a href="/admin/settings">Settings</a> page first.</p>{{end}}
-    <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Enable Sign in with Microsoft</label>
-  </fieldset>
-  <fieldset>
-    <legend>Groups</legend>
-    <div class="stack">
-      <label>Administrators group object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-      <label>Hosts group object ID (optional) <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-      {{range .Suggest}}<label>Suggestion group object ID for {{.Site}} (optional) <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
-      {{end}}
-    </div>
-    <div class="about">
-      <p class="note">Members are suggested as hosts at the site's kiosk.</p>
-      <p class="note">A person in both directories is suggested once.</p>
-    </div>
-  </fieldset>
+  {{if not .Registered}}<p class="notice">Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.</p>
+  {{else if not .Returns}}<p class="notice">Configure the public address on the <a href="/admin/settings">Settings</a> page first.</p>{{end}}
+  <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Enable Sign in with Microsoft</label>
+  <div class="stack">
+    <label>Administrators group object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+    <label>Hosts group object ID (optional) <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+    {{range .Suggest}}<label>Suggestion group object ID for {{.Site}} (optional) <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
+    {{end}}
+  </div>
+  <p class="note">Members are suggested as hosts at the site's kiosk.</p>
+  <p class="note">A person in both directories is suggested once.</p>
   </section>
 
   <section class="card switched">
   <h2>Active Directory</h2>
-  <fieldset>
-    <legend>Sign-In</legend>
-    <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Enable Active Directory sign-in</label>
-  </fieldset>
+  <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Enable Active Directory sign-in</label>
   <fieldset>
     <legend>Servers</legend>
     {{if .LDAP.Plain}}<p class="problem">Not encrypted. Passwords are sent in plain text.</p>{{end}}
@@ -61,14 +49,16 @@
       <label>Port (optional) <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="ldap_port-hint"></label>
       <p class="note" id="ldap_port-hint">Default: 636 for LDAPS, 389 for LDAP.</p>
     </div>
-    <p class="note about">Port, security, and CA certificate apply to both servers.</p>
+    <p class="note">Port, security, and CA certificate apply to both servers.</p>
   </fieldset>
   <fieldset>
     <legend>CA Certificate</legend>
-    <label>CA certificate (PEM)
-      <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="ldap_ca-hint">{{.LDAP.CA}}</textarea></label>
-    <p class="note" id="ldap_ca-hint">Required for LDAPS. One or more PEM-encoded certificates.</p>
-    {{template "trusted" .}}
+    <div class="stack">
+      <label>CA certificate (PEM)
+        <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="ldap_ca-hint">{{.LDAP.CA}}</textarea></label>
+      <p class="note" id="ldap_ca-hint">Required for LDAPS. One or more PEM-encoded certificates.</p>
+      {{template "trusted" .}}
+    </div>
   </fieldset>
   <fieldset>
     <legend>Bind Account</legend>
@@ -78,7 +68,7 @@
       {{if .HasPassword}}<p class="note" id="ldap_password-hint">A password is saved. Leave blank to keep it.</p>
       <p class="note">Required again when the hostname changes.</p>{{end}}
     </div>
-    <p class="note about">The bind account requires read access only.</p>
+    <p class="note">The bind account requires read access only.</p>
   </fieldset>
   <fieldset>
     <legend>Directory</legend>
@@ -89,23 +79,20 @@
       {{range .Suggest}}<label>Suggestion group DN for {{.Site}} (optional) <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
       {{end}}
     </div>
-    <div class="about">
-      <p class="note">The kiosk suggests these members and the site's Hosts as hosts.</p>
-      <p class="note">Any other name can be entered. Membership grants no sign-in.</p>
-    </div>
+    <p class="note">The kiosk suggests these members and the site's Hosts as hosts.</p>
+    <p class="note">Any other name can be entered. Membership grants no sign-in.</p>
   </fieldset>
   </section>
 
   <section class="card">
-  <fieldset>
-    <legend>Directory Groups</legend>
-    <p class="note">Nested group members are included.</p>
-    <p class="note">A member of both groups is an Administrator.</p>
-    <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
-    <p class="note">Groups of more than 1,000 members are not synchronized.</p>
-    <p class="note">Synchronized daily and when this page is saved.</p>
-  </fieldset>
+  <h2>Directory Groups</h2>
+  <p class="note">Nested group members are included.</p>
+  <p class="note">A member of both groups is an Administrator.</p>
+  <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
+  <p class="note">Groups of more than 1,000 members are not synchronized.</p>
+  <p class="note">Synchronized daily and when this page is saved.</p>
   </section>
+  </div>
 
   <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button>
   {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>{{end}}</p>

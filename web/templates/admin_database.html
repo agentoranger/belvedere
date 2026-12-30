@@ -42,13 +42,13 @@
 <h2>Performance Tuning</h2>
 <fieldset>
   <legend>Synchronous</legend>
-  <label class="choice full"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. A confirmed transaction is on disk and survives a power loss.</small></label>
-  <label class="choice full"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and syncs the directory. For file systems that can lose directory entries.</small></label>
-  <label class="choice full"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. A power loss can lose recent transactions but does not corrupt the database.</small></label>
+  <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every transaction is written to disk before it is confirmed; committed transactions survive a power loss.</small></label>
+  <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the directory is also synced. Slightly slower. For file systems that do not guarantee durability of directory entries.</small></label>
+  <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. The most recent transactions can be lost on power loss. The database is not corrupted.</small></label>
 </fieldset>
 <fieldset>
   <legend>Connections</legend>
-  <div class="fields full">
+  <div class="fields">
     <label>Cache size per connection
       <select name="cache">{{range .Caches}}<option value="{{.}}"{{if eq . $.Next.CacheMB}} selected{{end}}>{{.}} MB</option>{{end}}</select></label>
     <label>Busy timeout (seconds) <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" autocomplete="off"></label>

@@ -5,9 +5,9 @@
   <div class="columns">
   <div class="cards">
   <section class="card">
+  <h2>App Registration</h2>
   {{if .Unread}}<p class="problem">Failed to load the saved settings: {{.Unread}}. Microsoft 365 is not used until this page is saved.</p>{{end}}
-  <fieldset>
-    <legend>App Registration</legend>
+  <div class="stack">
     <label>Cloud
       <select name="cloud">
         <option value="commercial"{{if eq .Cloud "commercial"}} selected{{end}}>Commercial and GCC</option>
@@ -17,12 +17,14 @@
     </label>
     <label>Directory (tenant) ID <input name="tenant" value="{{.Tenant}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
     <label>Application (client) ID <input name="client" value="{{.ClientID}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-  </fieldset>
+  </div>
   <fieldset class="other">
     <legend>Custom Endpoints</legend>
-    <label>Sign-in endpoint <input name="login" value="{{.Login}}" maxlength="255" placeholder="https://login.example.com" autocomplete="off" spellcheck="false"></label>
-    <label>Microsoft Graph endpoint <input name="graph" value="{{.Graph}}" maxlength="255" placeholder="https://graph.example.com" autocomplete="off" spellcheck="false"></label>
-    <label>Teams endpoint (optional) <input name="teams" value="{{.Teams}}" maxlength="255" placeholder="https://teams.example.com" autocomplete="off" spellcheck="false"></label>
+    <div class="stack">
+      <label>Sign-in endpoint <input name="login" value="{{.Login}}" maxlength="255" placeholder="https://login.example.com" autocomplete="off" spellcheck="false"></label>
+      <label>Microsoft Graph endpoint <input name="graph" value="{{.Graph}}" maxlength="255" placeholder="https://graph.example.com" autocomplete="off" spellcheck="false"></label>
+      <label>Teams endpoint (optional) <input name="teams" value="{{.Teams}}" maxlength="255" placeholder="https://teams.example.com" autocomplete="off" spellcheck="false"></label>
+    </div>
   </fieldset>
   </section>
 

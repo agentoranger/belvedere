@@ -58,7 +58,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	}
 
 	page := f.request("GET", "/admin/auditing", session, nil).Body.String()
-	for _, want := range []string{"<h1>Auditing</h1>", `href="/admin/auditing"`, `<option value="">Disabled</option>`, `<option value="tls">TLS (port 6514, recommended)</option>`, "<legend>Syslog Forwarding</legend>"} {
+	for _, want := range []string{"<h1>Auditing</h1>", `href="/admin/auditing"`, `<option value="">Disabled</option>`, `<option value="tls">TLS (port 6514, recommended)</option>`, "<h2>Syslog Forwarding</h2>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Auditing page does not contain %q", want)
 		}
@@ -339,7 +339,7 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	const address = "https://example.sharepoint.com/sites/desk"
 
 	page := f.request("GET", "/admin/auditing", session, nil).Body.String()
-	for _, want := range []string{"<legend>SharePoint Visitor Log</legend>", `<input type="checkbox" name="sharepoint">`, "<li><code>Title</code><span>Single line of text</span><span>Visit ID</span></li>", "<li><code>CheckedIn</code><span>Date and time</span><span>Check-in time</span></li>",
+	for _, want := range []string{"<h2>SharePoint Visitor Log</h2>", `<input type="checkbox" name="sharepoint">`, "<li><code>Title</code><span>Single line of text</span><span>Visit ID</span></li>", "<li><code>CheckedIn</code><span>Date and time</span><span>Check-in time</span></li>",
 		"<li><code>USPerson</code><span>Yes/No</span><span>U.S. person</span></li>", "<li><code>NDAVersion</code><span>Number</span><span>NDA version</span></li>", "<code>Sites.Selected</code>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Auditing page does not contain %q", want)

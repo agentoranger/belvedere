@@ -47,31 +47,27 @@ or undone: no run starts before that. */ -}}
 <form method="post" action="/admin/updates" class="cards" data-guard>
 <section class="card switched">
 <h2>Update Schedule</h2>
-<fieldset>
-  <legend>Automatic Updates</legend>
-  <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Enable automatic updates <small>Recommended.</small></label>
-  <p class="note about">When disabled, updates are installed only by Update now, security updates included.</p>
-</fieldset>
+<label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Enable automatic updates <small>Recommended. When disabled, updates are installed only by Update now, security updates included.</small></label>
+<div class="columns">
 <fieldset>
   <legend>Time</legend>
-  <div class="stack">
+  <div class="fields">
     <label>Start time ({{.Zone}})
       <select name="hour">{{range .Hours}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <label>Random delay
       <select name="delay">{{range .Delays}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
   </div>
-  <div class="about">
-    <p class="note">The random delay spreads the load on package mirrors.</p>
-    <p class="note">Default: 2:00 AM daily, random delay up to 30 minutes.</p>
-  </div>
+  <p class="note">The random delay spreads the load on package mirrors.</p>
+  <p class="note">Default: 2:00 AM daily, random delay up to 30 minutes.</p>
 </fieldset>
 <fieldset>
   <legend>Days</legend>
-  <div class="fields short full">
+  <div class="fields short">
   {{range .Days}}<label class="choice"><input type="checkbox" name="day" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
   {{end}}
   </div>
 </fieldset>
+</div>
 <p class="note">A new release restarts the service once. Kiosk requests wait and complete after the restart.</p>
 <p class="note">A new web server interrupts connections for up to three seconds.</p>
 </section>

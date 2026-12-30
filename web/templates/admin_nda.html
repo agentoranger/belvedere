@@ -22,18 +22,13 @@
 {{end}}
 
 <section class="card">
-<fieldset>
-  <legend>Kiosk Heading</legend>
-  <form method="post" action="/admin/nda/heading" class="filters" data-guard>
-    <label class="grow">Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off" aria-describedby="heading-hint"></label>
-    <button class="primary">{{icon "save"}}<span>Save heading</span></button>
-  </form>
-  <p class="note" id="heading-hint">Displayed above the Agreement on the kiosk.</p>
-  <div class="about">
-    <p class="note">Default: Our confidentiality agreement.</p>
-    <p class="note">Not part of the Agreement version.</p>
-  </div>
-</fieldset>
+<h2>Agreement Heading</h2>
+<form method="post" action="/admin/nda/heading" class="filters" data-guard>
+  <label class="grow">Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off" aria-describedby="heading-hint"></label>
+  <button class="primary">{{icon "save"}}<span>Save heading</span></button>
+</form>
+<p class="note" id="heading-hint">Displayed above the Agreement on the kiosk. Default: Our confidentiality agreement.</p>
+<p class="note">Not part of the Agreement version.</p>
 </section>
 
 <section class="card">

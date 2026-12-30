@@ -78,11 +78,12 @@ alone. The form's cards are laid out with them. */ -}}
   </div>
   </section>
 
-  {{/* A group of settings is one row: its name, its fields, and what to know
-  about it, which stands beside the fields in a wide window. */ -}}
+  {{/* A section's groups stand side by side in as many columns as fit: each
+  its name, its fields, and what to know about it. */ -}}
   <form method="post" action="/admin/web" id="settings" data-guard="/admin/web/">
   <section class="card panel hosts">
   <h2>Hostnames</h2>
+  <div class="columns">
   <fieldset>
     <legend>Accepted Hostnames</legend>
     <div class="stack">
@@ -96,10 +97,8 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="notice lockout">Save from a hostname included in the list.</p>
       <label class="choice"><input type="checkbox" name="strict_sni"{{if .Web.StrictSNI}} checked{{end}}> Require matching TLS server name (SNI) <small>A Host header that differs is refused (421).</small></label>
     </div>
-    <div class="about">
-      <p class="note">A required TLS server name is recommended when every listed hostname is a DNS name.</p>
-      <p class="note">It refuses clients that connect by IP address.</p>
-    </div>
+    <p class="note">Require the server name when every hostname is a DNS name.</p>
+    <p class="note">It refuses clients that connect by IP address.</p>
   </fieldset>
   <fieldset>
     <legend>Separate Hostnames</legend>
@@ -116,15 +115,15 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note need strict separate">{{template "need"}}Requires a matching TLS server name.</p>
       <p class="notice separate">Save from an Administration hostname.</p>
     </div>
-    <div class="about">
-      <p class="note">Requires one certificate that covers every hostname.</p>
-      <p class="note">Let's Encrypt is disabled first: it covers one hostname.</p>
-    </div>
+    <p class="note">Requires one certificate that covers every hostname.</p>
+    <p class="note">Let's Encrypt is disabled first: it covers one hostname.</p>
   </fieldset>
+  </div>
   </section>
 
   <section class="card panel clients">
   <h2>Client Certificates</h2>
+  <div class="columns">
   <fieldset>
     <legend>Client Authentication</legend>
     <div class="stack">
@@ -138,10 +137,8 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note need modern asks">{{template "need"}}Requires TLS 1.3 only.</p>
       <p class="note need direct asks">{{template "need"}}Requires no trusted proxies.</p>
     </div>
-    <div class="about">
-      <p class="note">A hostname has one policy, whatever the path.</p>
-      <p class="note">A certificate adds to sign-in and enrollment and replaces neither.</p>
-    </div>
+    <p class="note">A hostname has one policy, whatever the path.</p>
+    <p class="note">A certificate adds to sign-in and enrollment and replaces neither.</p>
   </fieldset>
   {{range .Authorities}}<fieldset>
     <legend>Trusted CA Certificate</legend>
@@ -169,16 +166,16 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="choice separate"><input type="checkbox" name="ca_admin" value="new"{{if .New.Admin}} checked{{end}}> Trust for Administration hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_kiosk" value="new"{{if .New.Kiosk}} checked{{end}}> Trust for Guest kiosk hostnames</label>
     </div>
-    <div class="about">
-      <p class="note">Up to 8 CA certificates. Trust two during a rotation.</p>
-      <p class="note">No revocation list is checked. Remove a CA to end its trust.</p>
-      <p class="note">A CA certificate that expires verifies no client.</p>
-    </div>
+    <p class="note">Up to 8 CA certificates. Trust two during a rotation.</p>
+    <p class="note">No revocation list is checked. Remove a CA to end its trust.</p>
+    <p class="note">A CA certificate that expires verifies no client.</p>
   </fieldset>
+  </div>
   </section>
 
   <section class="card panel networks">
   <h2>Networks</h2>
+  <div class="columns">
   <fieldset>
     <legend>Administration Access</legend>
     <div class="stack">
@@ -192,10 +189,8 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note" id="admin-networks-hint">Every staff page, for Hosts and Administrators.</p>
       <p class="notice admin-listed">Save from an address included in the list.</p>
     </div>
-    <div class="about">
-      <p class="note">A request from another network receives 403.</p>
-      <p class="note">Style sheets, scripts, logos and <code>/healthz</code> stay open to all networks.</p>
-    </div>
+    <p class="note">A request from another network receives 403.</p>
+    <p class="note">Style sheets, scripts, logos and <code>/healthz</code> stay open to all networks.</p>
   </fieldset>
   <fieldset>
     <legend>Guest Kiosk Access</legend>
@@ -206,9 +201,7 @@ alone. The form's cards are laid out with them. */ -}}
         <textarea name="kiosk_networks" aria-describedby="kiosk-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="198.51.100.0/24">{{.KioskNetworks}}</textarea></label>
       <p class="note" id="kiosk-networks-hint">The tablet's page, its enrollment and check-in.</p>
     </div>
-    <div class="about">
-      <p class="note">ACME validation on port 80 is not restricted.</p>
-    </div>
+    <p class="note">ACME validation on port 80 is not restricted.</p>
   </fieldset>
   <fieldset>
     <legend>Reverse Proxy</legend>
@@ -218,12 +211,10 @@ alone. The form's cards are laid out with them. */ -}}
         <textarea name="proxies" aria-describedby="proxies-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.10">{{.Proxies}}</textarea></label>
       <p class="note proxied" id="proxies-hint">List only proxies that set or append to X-Forwarded-For.</p>
     </div>
-    <div class="about">
-      <p class="note">The X-Forwarded-For header is read from the right, past listed proxies only.</p>
-      <p class="note">No network is trusted unless it is listed, private ones included.</p>
-      <p class="note">A proxy that terminates TLS presents its own connection here.</p>
-      <p class="note">Server name and client certificate checks then see the proxy.</p>
-    </div>
+    <p class="note">X-Forwarded-For is read from the right, past listed proxies only.</p>
+    <p class="note">No network is trusted unless it is listed, private ones included.</p>
+    <p class="note">A proxy that terminates TLS presents its own connection here.</p>
+    <p class="note">Server name and client certificate checks then see the proxy.</p>
   </fieldset>
   <fieldset>
     <legend>Listening Addresses</legend>
@@ -238,23 +229,21 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="selected">Selected addresses <small>One address of this server per line, up to 16.</small>
         <textarea name="addresses" rows="3" maxlength="1024" spellcheck="false" autocomplete="off" placeholder="192.0.2.5">{{.Addresses}}</textarea></label>
     </div>
-    <div class="about">
-      <p class="note">Listening addresses apply to TCP ports 443 and 80, and to UDP port 443.</p>
-      <p class="note">127.0.0.1 always listens, for this server's own checks.</p>
-    </div>
+    <p class="note">Applies to TCP ports 443 and 80 and to UDP port 443.</p>
+    <p class="note">127.0.0.1 always listens, for this server's own checks.</p>
   </fieldset>
+  </div>
   </section>
 
   <section class="card panel http">
   <h2>HTTP</h2>
+  <div class="columns">
   <fieldset>
     <legend>HTTP/3</legend>
     <div class="stack">
       <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Listens on UDP port 443.</small></label>
     </div>
-    <div class="about">
-      <p class="note">The verification does not show that UDP port 443 is reachable from the network.</p>
-    </div>
+    <p class="note">UDP port 443 is not verified from the network.</p>
   </fieldset>
   <fieldset>
     <legend>Port 80</legend>
@@ -263,10 +252,8 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="choice"><input type="radio" name="http" value="acme"{{if eq .Web.HTTP "acme"}} checked{{end}}> ACME challenges only <small>Every other request receives 404.</small></label>
       <label class="choice"><input type="radio" name="http" value="off"{{if eq .Web.HTTP "off"}} checked{{end}}> Disabled <small>HTTP-01 validation requires port 80.</small></label>
     </div>
-    <div class="about">
-      <p class="note">A redirect keeps the host, the path, and the query.</p>
-      <p class="note">While the hostnames are restricted, only a listed hostname is redirected.</p>
-    </div>
+    <p class="note">A redirect keeps the host, the path, and the query.</p>
+    <p class="note">With restricted hostnames, only a listed hostname is redirected.</p>
   </fieldset>
   <fieldset>
     <legend>HTTP Strict Transport Security</legend>
@@ -276,12 +263,10 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note" id="hsts-hint">A browser keeps the policy for this time.</p>
       <label class="choice"><input type="checkbox" name="hsts_subdomains"{{if .Subdomains}} checked{{end}}> Include subdomains <small>Applies to every subdomain of this hostname.</small></label>
     </div>
-    <div class="about">
-      <p class="note">Disabling HSTS sends <code>max-age=0</code>, which clears the policy.</p>
-      <p class="note">Restoring settings does not clear an HSTS policy in a browser.</p>
-      <p class="note">A parent domain's HSTS policy for subdomains still applies.</p>
-      <p class="note">Browsers ignore the HSTS header after a certificate warning.</p>
-    </div>
+    <p class="note">Disabling HSTS sends <code>max-age=0</code>, which clears the policy.</p>
+    <p class="note">Restoring settings does not clear an HSTS policy in a browser.</p>
+    <p class="note">A parent domain's HSTS policy for subdomains still applies.</p>
+    <p class="note">Browsers ignore the HSTS header after a certificate warning.</p>
   </fieldset>
   <fieldset>
     <legend>Compression</legend>
@@ -298,20 +283,20 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note" id="timeouts-hint">Uploads and downloads have separate limits.</p>
     </div>
   </fieldset>
+  </div>
   </section>
 
   <section class="card panel tls">
   <h2>TLS</h2>
+  <div class="columns">
   <fieldset>
     <legend>Versions</legend>
     <div class="stack">
       <label class="choice"><input type="radio" name="tls" value="1.3"{{if not .Web.TLS12}} checked{{end}}> TLS 1.3 only (recommended)</label>
       <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}{{template "refused-by" "require"}}> TLS 1.3 and TLS 1.2 <small>{{template "pqc" "require"}}</small></label>
     </div>
-    <div class="about">
-      <p class="note">TLS 1.2 is for clients that cannot use TLS 1.3.</p>
-      <p class="note">Client certificates require TLS 1.3 only.</p>
-    </div>
+    <p class="note">TLS 1.2 is for clients that cannot use TLS 1.3.</p>
+    <p class="note">Client certificates require TLS 1.3 only.</p>
   </fieldset>
   <fieldset>
     <legend>FIPS 140-3 Mode</legend>
@@ -321,9 +306,7 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note">{{with .Unavailable}}Unavailable: {{.}}{{else}}Available. Approved mode is verified at each restart.{{end}}</p>
       {{if and .Caps.Caddy (not .Caps.Build)}}<p class="note">An update builds Caddy with a validated module.</p>{{end}}
     </div>
-    <div class="about">
-      <p class="note">The mode covers the web server alone.</p>
-    </div>
+    <p class="note">The mode covers the web server alone.</p>
   </fieldset>
   <fieldset>
     <legend>Post-Quantum Key Exchange</legend>
@@ -331,18 +314,14 @@ alone. The form's cards are laid out with them. */ -}}
       {{range .Modes}}<label class="choice"><input type="radio" name="pqc" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
       {{end}}
     </div>
-    <div class="about">
-      <p class="note">Required refuses clients without a hybrid group, such as older browsers.</p>
-    </div>
+    <p class="note">Required refuses older browsers, which offer no hybrid group.</p>
   </fieldset>
   <fieldset class="groups">
     <legend>Hybrid Key Exchange</legend>
     <div class="stack">
       {{range .Groups}}{{if hybrid .Value}}{{template "group" .}}{{end}}{{end}}
     </div>
-    <div class="about">
-      <p class="note">A hybrid group combines a classical curve with ML-KEM.</p>
-    </div>
+    <p class="note">A hybrid group combines a classical curve with ML-KEM.</p>
   </fieldset>
   <fieldset class="groups">
     <legend>Classical Key Exchange</legend>
@@ -350,9 +329,7 @@ alone. The form's cards are laid out with them. */ -}}
       {{range .Groups}}{{if not (hybrid .Value)}}{{template "group" .}}{{end}}{{end}}
       <p class="note">Select at least one group, hybrid or classical.</p>
     </div>
-    <div class="about">
-      <p class="note">A classical group serves clients that offer no hybrid group.</p>
-    </div>
+    <p class="note">A classical group serves clients that offer no hybrid group.</p>
   </fieldset>
   <fieldset class="suites">
     <legend>Cipher Suites</legend>
@@ -366,6 +343,7 @@ alone. The form's cards are laid out with them. */ -}}
       {{end}}
     </div>
   </fieldset>
+  </div>
   </section>
   </form>
 

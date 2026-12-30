@@ -382,7 +382,8 @@ func staffPages(t *testing.T, b *browsertest.Browser) {
 		t.Errorf("the two samples of the custom theme have the color schemes %q, want \"light dark\"", schemes)
 	}
 	b.Do(typed("input[name=color]", "#123456"))
-	b.Do(`(() => { window.kept = true; scrollTo(0, 300); window.place = scrollY; ` + dark + `.focus(); })()`)
+	// The page is scrolled, with the button still in the window.
+	b.Do(`(() => { window.kept = true; scrollTo(0, 100); window.place = scrollY; ` + dark + `.focus(); })()`)
 	b.Click(`button[name=mode][value=dark]`)
 	b.Wait("the dark mode applied in place, with the notice Successfully saved the mode.", dark+`.classList.contains('on') && document.querySelector('body > .ok').textContent.startsWith('Successfully saved the mode.') &&
 		getComputedStyle(document.documentElement).colorScheme === 'dark' && document.querySelectorAll('link[rel=stylesheet]').length === 1`, patience)
@@ -699,8 +700,8 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	defects := `(() => {
 		for (const folded of document.querySelectorAll('details')) folded.open = true;
 		// A card whose first field disables its feature is measured enabled.
-		for (const box of document.querySelectorAll('.switched > :is(label, fieldset):first-of-type input[type=checkbox]')) box.checked = true;
-		for (const list of document.querySelectorAll('.switched > :is(label, fieldset):first-of-type select')) list.selectedIndex ||= 1;
+		for (const box of document.querySelectorAll('.switched > label:first-of-type input[type=checkbox]')) box.checked = true;
+		for (const list of document.querySelectorAll('.switched > label:first-of-type select')) list.selectedIndex ||= 1;
 		const found = [];
 		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
 		const shown = (el) => el.getClientRects().length > 0;
@@ -869,10 +870,10 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 // wide window. A page opens on the Overview, which lists the settings in
 // force in as many columns as fit, with nothing reaching out of the card,
 // and has no Save bar. A tab shows its section alone, in the same place. A
-// section lists its groups in rows: each name on one line at the left of
-// its fields, and what to know about the group at the right of them in a
-// wide window and under them in a narrower one; a phone has all three under
-// one another. No width scrolls sideways, and no tab wraps its name. What
+// section has its groups side by side in two columns, and under one another
+// in a window too narrow for two: each name on one line above its fields,
+// and what to know about the group under them. No width scrolls sideways,
+// and no tab wraps its name. What
 // client certificates require of other sections reads as met or not by the
 // form's choices. TLS 1.2's suites, the lockout warning, the networks, the
 // proxies and the selected addresses show only while chosen, and what is
@@ -950,36 +951,32 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			const columns = (n) => new Set([...document.querySelectorAll('.overview .sheet > div')].map((group) => Math.round(place(group).left))).size === n;
 			const inside = () => all('.overview .sheet *', (el) => place(el).left >= at.overview.left && place(el).right < at.overview.right);
 
-			// A section's rows: what to know about a group stands beside its
-			// fields or under them, or all of a row is stacked.
-			const rows = (how) => all('.panel > fieldset', (row) => {
-				const [name, fields, about] = ['legend', '.stack', '.about'].map((part) => row.querySelector(':scope > ' + part)).map((part) => part && place(part));
-				const left = place(row).left;
-				if (!near(name.left, left)) return false;
-				if (how === 'stacked') return near(fields.left, left) && fields.top >= name.bottom && (!about || near(about.left, left) && about.top >= fields.bottom);
-				if (fields.left < name.right || !near(fields.top, name.top)) return false;
-				if (!about) return true;
-				return how === 'beside' ? about.left >= fields.right && near(about.top, name.top) : near(about.left, fields.left) && about.top >= fields.bottom;
-			});
+			// A section's groups: in so many columns, each with its name above
+			// its fields and what to know about it under them.
+			const groups = (n) => new Set([...document.querySelectorAll('.panel fieldset')].filter(shown).map((group) => Math.round(place(group).left))).size === n &&
+				all('.panel fieldset', (group) => {
+					const [name, fields, ...notes] = [...group.children].filter(shown).map(place);
+					return [name, fields, ...notes].every((part) => near(part.left, place(group).left)) && fields.top >= name.bottom && notes.every((note) => note.top >= fields.bottom);
+				});
 			return [` + strings.Join(checks, ", ") + `].filter(([, held]) => !held).map(([condition]) => condition).join('; ');
 		})()`)
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
 		wants := []string{"fits()", "whole()", "only('overview')", "under('tabs', 'verified')", "under('overview', 'tabs')", "inside()", "!saves()"}
-		// The explanations are written for a window of 1,366 pixels, and a
-		// phone has each of a row's parts under the one before.
-		rows, plain := "rows('under')", width >= 1366
+		// The explanations are written for a window of 1,366 pixels, in which
+		// a section has two columns of groups.
+		groups, plain := "groups(2)", width >= 1366
 		switch {
 		case width >= 1920:
-			wants, rows = append(wants, "headed()", "strip(1)", "columns(3)"), "rows('beside')"
+			wants = append(wants, "headed()", "strip(1)", "columns(3)")
 		case width >= 1366:
 			wants = append(wants, "headed()", "strip(2)", "columns(2)")
 		case width >= 1280:
 			wants = append(wants, "headed()", "brief()", "columns(2)")
 		case width >= 768:
-			wants = append(wants, "headed()", "brief()", "columns(1)")
+			wants, groups = append(wants, "headed()", "brief()", "columns(1)"), "groups(1)"
 		default:
-			wants, rows = append(wants, "columns(1)"), "rows('stacked')"
+			wants, groups = append(wants, "columns(1)"), "groups(1)"
 		}
 		if plain {
 			wants = append(wants, "plain()")
@@ -990,7 +987,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		}
 		for _, section := range []string{"hosts", "clients", "networks", "http", "tls"} {
 			view(section)
-			wants := []string{"fits()", "whole()", "only('" + section + "')", "under('" + section + "', 'tabs')", "saves()", rows}
+			wants := []string{"fits()", "whole()", "only('" + section + "')", "under('" + section + "', 'tabs')", "saves()", groups}
 			if plain {
 				wants = append(wants, "plain()")
 			}

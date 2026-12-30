@@ -36,7 +36,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// Off until configured: two methods offered, no test email.
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
-		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Requires the Exchange Online role <code>Application Mail.Send</code>."} {
+		`name="smtp_port" value=""`, "<p class=\"note\">Email is disabled.</p>\n<p class=\"note\">Select a delivery method and save to send a test email.</p>", "Requires the Exchange Online role <code>Application Mail.Send</code>."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Notifications page of a new installation does not contain %q", want)
 		}
