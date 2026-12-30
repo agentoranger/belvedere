@@ -375,15 +375,17 @@ alone. The form's cards are laid out with them. */ -}}
 the selected policy refuses says why while that policy is selected. */}}
 {{define "group"}}{{$mode := "require"}}{{if hybrid .Value}}{{$mode = "off"}}{{end -}}
       <label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{else}}{{template "refused-by" $mode}}{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
-      {{- if .Off}}{{template "unsupported" .}}{{else}}{{.Note}}{{template "pqc" $mode}}
-      {{- if not (fips .Value)}}{{template "not-fips"}}{{end}}{{end}}</small></label>
+      {{- if .Off}}{{template "unsupported" .}}{{else}}{{.Note}}{{if fips .Value}}{{template "pqc" $mode}}{{else}}{{template "pqc-fips" $mode}}{{end}}{{end}}</small></label>
       {{end}}
 {{define "unsupported"}}{{if .Open}}Not determined yet. Select Refresh capabilities.{{else}}Unsupported by the installed web server.{{end}}{{end}}
 {{/* The post-quantum mode that refuses a choice disables it, by the script, and
-says so while selected. */}}
+says so while selected. A choice that FIPS 140-3 mode refuses says so while
+the mode is selected, and one that both refuse says it in one line: the style
+sheet shows the one of the three that the form's choices make true. */}}
 {{define "refused-by"}} data-off="[name=pqc][value={{.}}]"{{end}}
 {{define "pqc"}}<span class="pqc-{{.}}">Unsupported by the post-quantum configuration.</span>{{end}}
-{{define "not-fips"}}<span class="refused fips">Not allowed in FIPS 140-3 mode.</span>{{end}}
+{{define "not-fips"}}<span class="fips">Unsupported by the FIPS configuration.</span>{{end}}
+{{define "pqc-fips"}}<span class="pqc-{{.}} no-fips">Unsupported by the post-quantum configuration.</span><span class="fips no-pqc-{{.}}">Unsupported by the FIPS configuration.</span><span class="pqc-{{.}} fips">Unsupported by the post-quantum and FIPS configuration.</span>{{end}}
 {{/* A requirement that another section meets or not: the style sheet shows the
 one of the two words that the form's choices make true. */}}
 {{define "need"}}<span class="pass">{{icon "complete"}}Met</span><span class="fail">{{icon "deny"}}Not met</span>{{end}}

@@ -893,7 +893,8 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	f := setup(t)
 	web := system.Defaults().Web
 	f.rootStatus(system.Status{At: f.now, Web: system.WebState{Active: &web,
-		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
+		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Build: "v2.11.9-go1.27.4+v4_7b9623a3", Module: "v1.26.0-cd900eea",
+			Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
 			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}},
 		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
 			Fingerprint: strings.Repeat("C5", 32), Checks: 14, Requests: 5},
@@ -1149,6 +1150,32 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if refused() != "false,false,false" || b.Do(ticks) != "true,true" || !shown(".suites label.tls12") {
 		t.Errorf("back under Prefer post-quantum, an option stays refused (%s), or X25519 and TLS 1.2 lost their ticks (%v), or the suites are hidden", refused(), b.Do(ticks))
 	}
+	// Why the selected modes refuse an option is one line under it, in the
+	// color of a note: it names the post-quantum mode, FIPS 140-3 mode, or
+	// both while both refuse the option.
+	reasons := func() string {
+		return fmt.Sprint(b.Do(`['x25519', 'x25519mlkem768', 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256', '1.2'].map((value) => {
+			const note = getComputedStyle(document.querySelector('.panel.tls p.note')).color;
+			return [...document.querySelectorAll('.panel.tls label:has(input[value="' + value + '"]) small > span')]
+				.filter((line) => line.getClientRects().length > 0)
+				.map((line) => line.textContent + (getComputedStyle(line).color === note ? '' : ' (in another color)')).join(' and ');
+		}).join(' | ')`))
+	}
+	const byPQC, byFIPS, byBoth = "Unsupported by the post-quantum configuration.", "Unsupported by the FIPS configuration.", "Unsupported by the post-quantum and FIPS configuration."
+	for _, c := range []struct{ when, click, want string }{
+		{"under Prefer post-quantum without FIPS 140-3 mode", `input[name="pqc"][value="prefer"]`, " |  |  | "},
+		{"with FIPS 140-3 mode required", `input[name="fips"][value="required"]`, byFIPS + " |  | " + byFIPS + " | "},
+		// TLS 1.2 is refused with its suites, which are then out of view.
+		{"with FIPS 140-3 mode and Require post-quantum", `input[name="pqc"][value="require"]`, byBoth + " |  |  | " + byPQC},
+		{"under Require post-quantum without FIPS 140-3 mode", `input[name="fips"][value=""]`, byPQC + " |  |  | " + byPQC},
+		{"under post-quantum off", `input[name="pqc"][value="off"]`, " | " + byPQC + " |  | "},
+	} {
+		b.Click(c.click)
+		if got := reasons(); got != c.want {
+			t.Errorf("%s, the reasons under X25519, the hybrid group, a ChaCha20-Poly1305 suite and TLS 1.2 read %q, want %q", c.when, got, c.want)
+		}
+	}
+	b.Click(`input[name="pqc"][value="prefer"]`)
 	// A refused selection does not stop a submission, and the page that
 	// answers it refuses the same options and shows the same section.
 	b.Click(`input[name="restrict"]`)

@@ -500,7 +500,8 @@ legend {
    the proxies while they are trusted, the addresses while they are selected,
    TLS 1.2's cipher suites while TLS 1.2 is on (a refused TLS 1.2 keeps its
    tick but is off), why a post-quantum or FIPS mode refuses an option while
-   that mode is selected, the DNS provider and its variables while DNS-01
+   that mode is selected (one line, which names both modes while both refuse
+   it), the DNS provider and its variables while DNS-01
    is, the form of the chosen way to replace the certificate, the fields of
    the chosen schedule, destination, delivery method and cloud, and all of a
    card or a group of fields (switched) after its first field, whose box or
@@ -529,6 +530,9 @@ form:has(input[name="tls"][value="1.2"]:checked:enabled) .tls13,
 form:not(:has(input[name="pqc"][value="off"]:checked)) .pqc-off,
 form:not(:has(input[name="pqc"][value="require"]:checked)) .pqc-require,
 form:not(:has(input[name="fips"][value="required"]:checked)) .fips,
+form:has(input[name="pqc"][value="off"]:checked) .no-pqc-off,
+form:has(input[name="pqc"][value="require"]:checked) .no-pqc-require,
+form:has(input[name="fips"][value="required"]:checked) .no-fips,
 form:not(:has(input[name="method"][value=""]:checked)) .provider,
 .replace:not(:has(input[name="source"][value="acme"]:checked)) > .acme,
 .replace:not(:has(input[name="source"][value="import"]:checked)) > .import,
@@ -569,13 +573,11 @@ form:not(:has(input[name="trust_proxies"]:checked)) .direct > .pass {
   display: inline;
 }
 
-/* Why a mode refuses an option, on a line of its own. The script disables
-   what post-quantum refuses, so its reason reads as a fact, like an option the
-   web server lacks; FIPS mode's is a warning, since Save and Preview are
-   refused while it shows beside a selected option. */
-.refused,
+/* Why a mode refuses an option, on a line of its own, which reads as a fact,
+   like an option the web server lacks. */
 .pqc-off,
-.pqc-require {
+.pqc-require,
+.fips {
   display: block;
 }
 
@@ -590,8 +592,7 @@ form:not(:has(input[name="trust_proxies"]:checked)) .direct > .pass {
   color: var(--warn);
 }
 
-.fail,
-.refused {
+.fail {
   color: var(--danger);
 }
 
