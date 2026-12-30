@@ -1528,11 +1528,11 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
 			[]string{support, "The active settings are reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
 		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Disabled</dd>", "Available. Approved mode is verified at each restart.", "> Enforced <small>Approved algorithms only.</small>"}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Disabled</dd>", "Available. Approved mode is verified at each restart.", "> Required <small>Approved algorithms only.</small>"}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
 		{"the mode is on and verified", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Enforced</dd>", verified}, []string{unverified}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Required</dd>", verified}, []string{unverified}},
 		{"the mode is on and its verification failed", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now, Problem: "Approved mode was not verified."}},
-			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Enforced</dd>", unverified}, []string{verified}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Required</dd>", unverified}, []string{verified}},
 		{"the mode is on and not verified yet", system.WebState{Capabilities: caps, Active: &required}, []string{unverified}, []string{verified}},
 	} {
 		f.rootStatus(system.Status{Web: c.web})

@@ -93,7 +93,7 @@ Where the Web Server page restricts the web server to hostnames, it does not ans
 | The tablet's page, the sign-in page and `/healthz` answer, but check-ins, sign-ins and the pages of signed-in staff fail, and the service log has no line from that time | The disk is full (`df -h /`), which the alert `disk_low` announces beforehand. Free space on it, or enlarge it on the Proxmox host with `pct resize <id> rootfs +2G`. Everything works again without a restart. The database is not damaged: do not replace it. |
 | The service log ends with `the service stopped` and an error about the database | "Recover from a database that cannot be opened" |
 | The service or the web server has not answered since an update run switched to a new build | The manual rollback under "Recover from a failed release" |
-| The web server is stopped, and the status file says `No earlier build to restore.` | FIPS 140-3 mode is enforced, and no build of the web server served in it. Resolve the cause that the status file names, or disable the mode as under "Recover from a web server lockout" and wait a minute. Then run `/etc/periodic/daily/visitor-update --now`, which builds the web server again. |
+| The web server is stopped, and the status file says `No earlier build to restore.` | FIPS 140-3 mode is required, and no build of the web server served in it. Resolve the cause that the status file names, or disable the mode as under "Recover from a web server lockout" and wait a minute. Then run `/etc/periodic/daily/visitor-update --now`, which builds the web server again. |
 | The status file says `A system package is the likely cause.` | Neither the new release nor the previous one passed the health check after the package upgrade, so the run stopped. Repair the package, or wait for its fix, then run `/etc/periodic/daily/visitor-update --now`. |
 | Both are started, and the web server answers the container but not the network | "Recover from a web server lockout" |
 | The web server does not stay started, and its log says `cannot assign requested address` | A selected listening address is no longer one of the container's: "Recover from a web server lockout" |
@@ -139,7 +139,7 @@ If every update run stops at `Fetching the repository` with an error about the c
 
 ### Go back to Alpine's web server
 
-Possible whenever no build of the web server works. Alpine's Caddy has no validated cryptographic module: if FIPS 140-3 mode is enforced, disable it first, on the Web Server page or as under "Recover from a web server lockout". The container needs the Alpine package mirrors. As root:
+Possible whenever no build of the web server works. Alpine's Caddy has no validated cryptographic module: if FIPS 140-3 mode is required, disable it first, on the Web Server page or as under "Recover from a web server lockout". The container needs the Alpine package mirrors. As root:
 
 ```sh
 apk add caddy && apk fix --reinstall caddy caddy-openrc
