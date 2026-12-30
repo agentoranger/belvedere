@@ -73,14 +73,20 @@ in_kiosk 'rm -rf /root/visitor-seed'
 
 # Ask as the person's browser will: from here, by host name, trusting the
 # lab CA, or this computer's own roots once a public CA's certificate was
-# installed on the TLS Certificate page.
+# installed on the TLS Certificate page. The builder asks last, the same
+# two ways: its curl offers the post-quantum key exchange, which Git's curl
+# on Windows lacks and a kiosk set to accept nothing else requires.
 lab_ssh "$builder" 'cat /srv/show/pki/ca.pem' >"$LAB_STATE/show-ca.pem"
+# shellcheck disable=SC2016
+through_builder='curl --silent --max-time 10 --cacert /srv/show/pki/ca.pem "https://$(cat /srv/show/name)/healthz" ||
+  curl --silent --max-time 10 "https://$(cat /srv/show/name)/healthz"'
 tries=0
 answer=
 while [ "$tries" -lt 30 ]; do
   # The lab CA has no revocation list, which Git's curl on Windows checks.
   if answer=$(curl --silent --max-time 10 --ssl-no-revoke --cacert "$LAB_STATE/show-ca.pem" "https://$name/healthz") ||
-    answer=$(curl --silent --max-time 10 --ssl-no-revoke "https://$name/healthz"); then
+    answer=$(curl --silent --max-time 10 --ssl-no-revoke "https://$name/healthz") ||
+    answer=$(lab_ssh "$builder" "$through_builder"); then
     case $answer in
     *"\"version\":\"$tag-"*) break ;;
     esac
