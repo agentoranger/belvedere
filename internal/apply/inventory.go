@@ -100,7 +100,7 @@ func survey(ctx context.Context, p Paths, tools toolset, program string, now tim
 		return caps, err
 	}
 	if caps.Unsure = append(caps.Unsure, open...); len(caps.Unsure) > 0 {
-		caps.Problem = "The web server gave no definite answer about " + strings.Join(caps.Unsure, ", ") + ". It is asked again within one minute."
+		caps.Problem = "The web server gave no definite answer about " + strings.Join(caps.Unsure, ", ") + ". It is asked again within two minutes."
 	} else {
 		caps.At = now.Round(0)
 	}

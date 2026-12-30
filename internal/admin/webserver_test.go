@@ -72,7 +72,7 @@ func TestWebServerPageSavesTheHSTSChoices(t *testing.T) {
 		"no duration":                   webForm(url.Values{"hsts_age": {""}}),
 	} {
 		w := f.request("POST", "/admin/web", session, form)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Maximum age must be one of the listed durations.") || f.system.Request().Serial != serial {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Max age must be one of the listed durations.") || f.system.Request().Serial != serial {
 			t.Errorf("%s: status %d, want 400, the reason and nothing saved", what, w.Code)
 		}
 	}
@@ -202,7 +202,7 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 		"<dt>TLS server name</dt><dd>Must match the Host header</dd>", `<dt>Hostnames</dt><dd class="lines"><code>visitor.example.com</code></dd>`,
 		`<dt>Refuses</dt><dd class="lines"><span>requests for a hostname or address that is not listed</span>` +
 			`<span>requests whose Host header is not the TLS server name, and clients that connect by IP address</span></dd>`,
-		"Saving these settings requires confirmation within 3 minutes.",
+		"Saving these settings requires confirmation within " + counted(int(system.ConfirmWithin/time.Minute), "minute") + ".",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the preview lacks %q", want)
@@ -214,8 +214,8 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 	}
 	w = f.request("POST", "/admin/web", session, strict)
 	if w.Code != http.StatusOK || !f.system.Request().Web.StrictSNI || !strings.Contains(w.Body.String(), `name="strict_sni" checked`) ||
-		!strings.Contains(w.Body.String(), "These settings refuse requests whose Host header is not the TLS server name, and clients that connect by IP address, "+
-			"which the current settings accept. After the restart, select Confirm on this page within 3 minutes, or the previous settings are restored.") {
+		!strings.Contains(w.Body.String(), "No longer accepted: requests whose Host header is not the TLS server name, and clients that connect by IP address.") ||
+		!strings.Contains(w.Body.String(), "After the restart, select Confirm on this page within 3 minutes, or the previous settings are restored.") {
 		t.Errorf("a server name required: status %d and %+v saved, want it saved with the notice of the confirmation", w.Code, f.system.Request().Web)
 	}
 }
@@ -235,7 +235,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		`<form method="post" action="/admin/web/check" class="actions">`, `id="settings" data-guard="/admin/web/">`, `<section class="card verified" id="verified">`,
 		`<button form="settings" class="primary">`, `<button form="settings" name="preview" value="1">`, `<button form="settings" name="defaults" value="1">`,
 		"<dt>Capabilities</dt><dd>Unknown &middot; Caddy 2.11 assumed</dd>", "<summary>View configuration</summary>", "<dt>Last verified</dt><dd>Never</dd>",
-		`<section class="card panel overview" id="active">`, "<h2>Active Configuration</h2>", "The settings in force are reported within one minute.",
+		`<section class="card panel overview" id="active">`, "<h2>Active Configuration</h2>", "The active settings are reported within one minute.",
 		"<summary>Recovery instructions</summary>",
 		// The Overview is the selected tab.
 		`<fieldset class="tabs">`, `<label><input type="radio" name="view" value="overview" checked> Overview</label>`,
@@ -267,7 +267,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		before := f.system.Request()
 		w := f.request("POST", "/admin/web/check", session, url.Values{"do": {do}})
 		after := f.system.Request()
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), c.said+" The result appears under Verification within one minute, or after a running update.") ||
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), c.said+" The result is displayed under Verification within one minute, or after a running update.") ||
 			after.Serial != before.Serial+1 || c.serial(after) != after.Serial || !strings.Contains(f.logs.String(), c.logged) ||
 			!strings.Contains(w.Body.String(), `id="answer" data-live="2">`) || !strings.Contains(w.Body.String(), `id="verified" data-live="2"`) ||
 			!strings.Contains(w.Body.String(), `id="active" data-live="2"`) {
@@ -315,12 +315,12 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		}
 	}
 	proof.QUIC = system.QUICUntested
-	caps.Unsure, caps.Problem = []string{"secp256r1mlkem768"}, "The web server gave no definite answer about secp256r1mlkem768. It is asked again within one minute."
+	caps.Unsure, caps.Problem = []string{"secp256r1mlkem768"}, "The web server gave no definite answer about secp256r1mlkem768. It is asked again within two minutes."
 	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: caps, Active: &choices, Verified: proof}})
 	body = f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`<dt>Capabilities</dt><dd><span class="due">Stale</span> &middot; `, "<dt>HTTP/3</dt><dd>Advertised &middot; Connectivity not tested</dd>",
-		`<p class="notice">The web server gave no definite answer about secp256r1mlkem768. It is asked again within one minute.</p>`,
+		`<p class="notice">The web server gave no definite answer about secp256r1mlkem768. It is asked again within two minutes.</p>`,
 		`name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Not determined yet. Select Refresh capabilities.</small>`,
 		`name="group" value="secp384r1mlkem1024" disabled> NIST P-384 &#43; ML-KEM-1024 <small>Unsupported by the installed web server.</small>`,
 	} {

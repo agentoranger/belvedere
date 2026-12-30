@@ -230,10 +230,10 @@ func TestListeningAddresses(t *testing.T) {
 	if want := []string{"192.0.2.5", "2001:db8::5", "192.0.2.6", "127.0.0.1", "::1"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("listening = %q, %v; want %q", got, err, want)
 	}
-	form := "Enter one IPv4 or IPv6 address of this server per line, without a port, a prefix length or an interface name."
+	form := "Enter one IPv4 or IPv6 address of this server per line, without a port, a prefix length, or an interface name."
 	for entry, why := range map[string]string{
-		"0.0.0.0":           "It stands for every address. Select All addresses, IPv4 only or IPv6 only instead.",
-		"::":                "It stands for every address. Select All addresses, IPv4 only or IPv6 only instead.",
+		"0.0.0.0":           "It stands for every address. Select All addresses, IPv4 only, or IPv6 only instead.",
+		"::":                "It stands for every address. Select All addresses, IPv4 only, or IPv6 only instead.",
 		"fe80::1":           "A link-local address is valid on one interface only and cannot be selected.",
 		"169.254.1.1":       "A link-local address is valid on one interface only and cannot be selected.",
 		"fe80::1%eth0":      form,
@@ -321,7 +321,7 @@ func TestNetworkChoicesAreChecked(t *testing.T) {
 		"selected addresses without one": {with(func(w *Web) { w.Listen = ListenSelected }),
 			"At least one address is required to listen on selected addresses."},
 		"a wildcard as a selected address": {with(func(w *Web) { w.Addresses = []string{"0.0.0.0"} }),
-			`Invalid listening address: "0.0.0.0". It stands for every address. Select All addresses, IPv4 only or IPv6 only instead.`},
+			`Invalid listening address: "0.0.0.0". It stands for every address. Select All addresses, IPv4 only, or IPv6 only instead.`},
 	} {
 		if _, err := c.web.Clean(); err == nil || err.Error() != c.problem {
 			t.Errorf("%s: %v, want the problem %q", what, err, c.problem)

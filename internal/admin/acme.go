@@ -356,7 +356,7 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 			why = "the ACME client is not ready. " + reported.Ready
 		}
 		if why != "" {
-			h.reject(w, r, user, sent(), "Failed to renew the certificate: "+why)
+			h.reject(w, r, user, sent(), "Failed to check the renewal: "+why)
 			return
 		}
 	case "pause", "resume":
@@ -382,10 +382,10 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		"test": "Successfully saved the settings. A test order is placed with the staging environment. " +
 			"The test certificate is not installed.",
 		"on":     "Successfully enabled Let's Encrypt. A certificate is ordered, and installed after it passes its checks.",
-		"renew":  "Successfully requested a renewal check. The certificate is renewed within ten minutes if it is due.",
+		"renew":  "Successfully requested a renewal check. It runs within ten minutes and renews the certificate if it is due.",
 		"pause":  "Successfully paused automatic renewal. The certificate expires unless it is renewed or replaced.",
 		"resume": "Successfully resumed automatic renewal.",
-		"off":    "Successfully disabled Let's Encrypt. The active certificate remains until it is replaced.",
+		"off":    "Successfully disabled Let's Encrypt. The active certificate remains until it expires or is replaced.",
 	}[do]
 	switch {
 	case repeated && do == "on":

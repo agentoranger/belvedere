@@ -524,7 +524,7 @@ func reached(ctx context.Context, tools toolset, e expect) (state, problem strin
 	// -servername, behind the user, as its own -s.
 	out, err := tools.Run(limited, "su", append([]string{"-s", "/bin/sh", "-c",
 		`exec openssl s_client -quic -alpn h3 -connect "$@" </dev/null`, "--", "nobody", "sh", e.Address}, named...)...)
-	const failed = "HTTP/3 is on and advertised, but a QUIC connection to the web server on this server failed: "
+	const failed = "HTTP/3 is enabled and advertised, but a QUIC connection to the web server on this server failed: "
 	switch block, _ := pem.Decode([]byte(out[max(strings.Index(out, "-----BEGIN CERTIFICATE-----"), 0):])); {
 	case limited.Err() != nil:
 		return "", failed + "no answer within 10 seconds."

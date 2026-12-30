@@ -15,7 +15,7 @@ shown stays too, or a tick on it would accept another one. */ -}}
   {{with .ACME}}{{if .Name}}<div class="actions">
     {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Check renewal</span></button></form>
     <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume renewal{{else}}Pause renewal{{end}}</span></button></form>{{end}}
-    <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>Disable Let's Encrypt</span></button></form>
+    <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Disable Let's Encrypt? Its settings and the saved DNS provider credentials are deleted. The active certificate remains until it expires or is replaced.">{{icon "deny"}}<span>Disable Let's Encrypt</span></button></form>
   </div>{{end}}{{end}}
 </header>
 {{if and .Served (not .Covered)}}<p class="problem">Does not cover <code>{{.Here}}</code>. Browsers display a security warning.</p>{{end}}

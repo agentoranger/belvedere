@@ -160,9 +160,9 @@ func listening(entries []string) ([]string, error) {
 		address, err := netip.ParseAddr(entry)
 		switch address = address.Unmap(); {
 		case err != nil || address.Zone() != "":
-			return refuse("Enter one IPv4 or IPv6 address of this server per line, without a port, a prefix length or an interface name.")
+			return refuse("Enter one IPv4 or IPv6 address of this server per line, without a port, a prefix length, or an interface name.")
 		case address.IsUnspecified():
-			return refuse("It stands for every address. Select All addresses, IPv4 only or IPv6 only instead.")
+			return refuse("It stands for every address. Select All addresses, IPv4 only, or IPv6 only instead.")
 		case address.IsLinkLocalUnicast():
 			return refuse("A link-local address is valid on one interface only and cannot be selected.")
 		case address.IsMulticast():

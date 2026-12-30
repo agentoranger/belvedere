@@ -341,7 +341,7 @@ func (w Web) checkModes() error {
 	case w.HSTS != "" && w.HSTS != HSTSOn && w.HSTS != HSTSOff, w.HSTS == "" && (w.HSTSAge != 0 || w.HSTSSubdomains):
 		return web.Problem("Unknown HSTS setting.")
 	case w.HSTS == HSTSOn && !listed, w.HSTS == HSTSOff && w.HSTSAge != 0 && !listed:
-		return web.Problem("Maximum age must be one of the listed durations.")
+		return web.Problem("Max age must be one of the listed durations.")
 	}
 	if !slices.Contains(HeaderTimeouts, w.HeaderTimeout) || !slices.Contains(IdleTimeouts, w.IdleTimeout) {
 		return web.Problem("Unknown timeout.")
@@ -553,9 +553,9 @@ func (e Effective) Lost(n Effective) []string {
 		gone := slices.ContainsFunc(audience.had, func(print string) bool { return !slices.Contains(audience.trusts, print) })
 		switch {
 		case audience.next == ClientsRequired && (audience.was != ClientsRequired || gone):
-			lost = append(lost, "connections to "+audience.what+" without a certificate from a trusted client CA")
+			lost = append(lost, "connections to "+audience.what+" without a certificate from a trusted CA")
 		case audience.next == ClientsOptional && (audience.was == "" || gone):
-			lost = append(lost, "connections to "+audience.what+" that present a certificate from no trusted client CA")
+			lost = append(lost, "connections to "+audience.what+" that present a certificate from no trusted CA")
 		}
 	}
 	return lost

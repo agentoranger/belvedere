@@ -260,11 +260,11 @@ func TestChangeThatDoesNotServeItsPolicyIsUndone(t *testing.T) {
 	web := system.Defaults().Web
 	web.HTTP = system.HTTPOff
 	b.save(web)
-	b.wrong = "Port 80 accepts connections, but it is off."
+	b.wrong = "Port 80 accepts connections, but it is disabled."
 	ran := b.run(noon.Add(time.Minute))
 	problem := b.desk.Status().Problem
 	if strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != "" ||
-		problem != "Failed to apply the web server change: the web server did not serve what was expected. Port 80 accepts connections, but it is off. The previous settings were restored." {
+		problem != "Failed to apply the web server change: the web server did not serve what was expected. Port 80 accepts connections, but it is disabled. The previous settings were restored." {
 		t.Errorf("a change whose proof failed ran %q and reported %q; want two restarts, no generated file left and the reason", ran, problem)
 	}
 	if !slices.ContainsFunc(b.proved, func(e expect) bool {

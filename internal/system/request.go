@@ -304,7 +304,7 @@ func (w Web) Clean() (Web, error) {
 	if w.Compress, ok = pick(Encodings, w.Compress); !ok {
 		return w, web.Problem("Unknown compression method.")
 	}
-	names, err := hostnames(w.Names)
+	names, err := hostnames("Hostnames and IP addresses", w.Names)
 	if err != nil {
 		return w, err
 	}
@@ -329,8 +329,10 @@ func (w Web) Clean() (Web, error) {
 }
 
 // hostnames returns a list of hostnames and addresses in canonical form,
-// without duplicates and nil for none, or the problem with an entry.
-func hostnames(list []string) ([]string, error) {
+// without duplicates and nil for none, or the problem with an entry. what
+// names the list as the page does: two of the three are checked while their
+// fields are out of view.
+func hostnames(what string, list []string) ([]string, error) {
 	var names []string
 	for _, name := range list {
 		name = strings.ToLower(strings.TrimSpace(name))
@@ -344,7 +346,7 @@ func hostnames(list []string) ([]string, error) {
 		if address, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")); err == nil && address.Is6() && address.Zone() == "" {
 			name = address.Unmap().String()
 		} else if !certs.HostName(name) {
-			return nil, web.Problem("Invalid hostname or IP address: \"" + name + "\". Omit https://, the port and any path, for example visitor.example.com.")
+			return nil, web.Problem(what + ": invalid hostname or IP address \"" + name + "\". Omit https://, the port, and any path, for example visitor.example.com.")
 		}
 		if slices.Contains(names, name) {
 			continue
@@ -353,7 +355,7 @@ func hostnames(list []string) ([]string, error) {
 		// The limit is checked inside the loop, so a list of any length
 		// costs no more work than this.
 		if len(names) > maxNames {
-			return nil, web.Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", maxNames))
+			return nil, web.Problem(fmt.Sprintf("%s: a maximum of %d hostnames and addresses is allowed.", what, maxNames))
 		}
 	}
 	return names, nil

@@ -27,7 +27,7 @@ func TestInventoryKeepsWhatTheProgramDidNotAnswer(t *testing.T) {
 	b.run(noon)
 	caps := b.desk.Status().Web.Capabilities
 	if slices.Contains(caps.Groups, open) || slices.Contains(caps.Groups, refused) || !slices.Equal(caps.Unsure, []string{open}) ||
-		caps.Problem != "The web server gave no definite answer about "+open+". It is asked again within one minute." ||
+		caps.Problem != "The web server gave no definite answer about "+open+". It is asked again within two minutes." ||
 		!caps.At.IsZero() || caps.State() != system.CapabilitiesStale || len(caps.Suites) != len(system.Suites) {
 		t.Fatalf("after a validation without an answer: %+v, want the name open, the other refused, and no time of a complete answer", caps)
 	}
@@ -432,12 +432,12 @@ func TestProofConnectsOverQUIC(t *testing.T) {
 		{"OpenSSL without a QUIC client", "", false, system.QUICUntested, ""},
 		{"a connection with HTTP/3", shown(leaf, "ALPN protocol: h3"), false, system.QUICPassed, ""},
 		{"a connection with another protocol", shown(leaf, "No ALPN negotiated"), false, "",
-			"HTTP/3 is on and advertised, but a QUIC connection to the web server on this server failed: HTTP/3 was not the protocol of the connection."},
+			"HTTP/3 is enabled and advertised, but a QUIC connection to the web server on this server failed: HTTP/3 was not the protocol of the connection."},
 		{"another certificate", shown([]byte("another certificate"), "ALPN protocol: h3"), false, "",
 			"The web server serves a certificate over QUIC other than the installed one."},
 		{"no certificate shown", "ALPN protocol: h3\n", false, "", "The web server serves a certificate over QUIC other than the installed one."},
 		{"a connection that failed", "80AB:error:0A000126:SSL routines::unexpected eof while reading\n", true, "",
-			"HTTP/3 is on and advertised, but a QUIC connection to the web server on this server failed: 80AB:error:0A000126:SSL routines::unexpected eof while reading."},
+			"HTTP/3 is enabled and advertised, but a QUIC connection to the web server on this server failed: 80AB:error:0A000126:SSL routines::unexpected eof while reading."},
 	} {
 		b.quic, b.quicFails, b.ran = c.out, c.fails, nil
 		state, problem := reached(context.Background(), b.tools(), e)

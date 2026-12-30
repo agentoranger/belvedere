@@ -413,8 +413,9 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			hostOf(r)+" to the Administration hostnames, or open this page under one of them.")
 		return
 	}
-	if problem := staffAddress(clean, h.settings.Get().Address); problem != "" {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: "+problem)
+	if address := h.settings.Get().Address; staffAddress(clean, address) != "" {
+		h.reject(w, r, user, submitted(), "Failed to save the settings: "+staffAddress(clean, address)+
+			" Add "+address.Hostname()+" to the Administration hostnames, or change the public address under Settings first.")
 		return
 	}
 	// A browser names no server for an address, so one that opened this page
@@ -428,17 +429,20 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	changed(r, "web server")
-	said := "Successfully saved the settings. The web server restarts within one minute, or after a running update. " +
+	said := "Successfully saved the settings. If they changed, the web server restarts within one minute, or after a running update. " +
 		"If it fails to start, or does not serve the settings, the previous settings are restored."
 	page := h.webData(r, h.system.Look(), clean)
 	// The root job lets every change wait that is made while an earlier one
 	// does, and undoes them together.
-	confirm := " After the restart, select Confirm on this page within " + counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the "
+	confirm := "After the restart, select Confirm on this page within " + counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the "
 	if state.Status.Web.Pending != nil {
-		said += "\nAn earlier change is not confirmed yet." + confirm + "settings from before both changes are restored."
+		said += "\nAn earlier change is not confirmed yet. " + confirm + "settings from before both changes are restored."
 	} else if page.InForce != nil && page.InForce.Narrows(next) {
-		said += "\nThese settings refuse " + strings.Join(page.InForce.Lost(next), ", ") + ", which the current settings accept." +
-			confirm + "previous settings are restored."
+		// Each has a line: what is refused holds commas of its own.
+		for _, lost := range page.InForce.Lost(next) {
+			said += "\nNo longer accepted: " + lost + "."
+		}
+		said += "\n" + confirm + "previous settings are restored."
 	}
 	for _, note := range append(universal(clean), moved(clean, page.InForce, next)...) {
 		said += "\n" + note
@@ -527,13 +531,13 @@ func (h *Handler) clientAuthorities(r *http.Request, saved []system.Authority) (
 
 // staffAddress returns why the public address cannot stay as it is with the
 // choices, or "": the sign-in with Microsoft returns to it, which is a staff
-// page, so with separate hostnames it must name one of the staff pages'.
+// page, so with separate hostnames it must name one of the staff pages'. The
+// page that asks adds what to do, which is on the other page.
 func staffAddress(w system.Web, address *url.URL) string {
 	if !w.Split || address == nil || address.Host == "" || slices.Contains(w.AdminNames, strings.ToLower(address.Hostname())) {
 		return ""
 	}
-	return "the public address, " + address.String() + ", is not an Administration hostname, and the sign-in with Microsoft returns to it. " +
-		"Add " + address.Hostname() + " to the Administration hostnames, or change the public address under Settings first."
+	return "the public address, " + address.String() + ", is not an Administration hostname, and the sign-in with Microsoft returns to it."
 }
 
 // moved returns what to say of choices that move an audience to other
@@ -553,13 +557,14 @@ func moved(clean system.Web, inForce *system.Effective, next system.Effective) [
 			"A tablet that was enrolled under another hostname than a Kiosk hostname must be enrolled again.",
 			"The redirect URI registered with Microsoft Entra ID must be the public address under Settings, which is an Administration hostname.")
 	}
-	for _, site := range clean.Sites() {
-		if site.Clients != "" {
-			notes = append(notes, "Client certificates add to the sign-in and the enrollment of "+site.Scope()+" and replace neither. No revocation list is checked: remove a CA certificate to end its trust.")
-		}
-		if site.Clients == system.ClientsRequired && site.Kiosk {
-			notes = append(notes, "Each tablet needs a client certificate installed before this is saved: it cannot open the kiosk without one.")
-		}
+	// Each is said once, for every audience it holds for, and holds before
+	// and after the save alike: a preview and a saved change both say it.
+	sites := clean.Sites()
+	if slices.ContainsFunc(sites, func(s system.Site) bool { return s.Clients != "" }) {
+		notes = append(notes, "Client certificates add to sign-in and enrollment and replace neither. No revocation list is checked: remove a CA certificate to end its trust.")
+	}
+	if slices.ContainsFunc(sites, func(s system.Site) bool { return s.Clients == system.ClientsRequired && s.Kiosk }) {
+		notes = append(notes, "A tablet without an installed client certificate cannot open the kiosk.")
 	}
 	return notes
 }
@@ -645,7 +650,7 @@ func (h *Handler) checkWeb(w http.ResponseWriter, r *http.Request, user store.Us
 		return
 	}
 	changed(r, what)
-	h.reply(w, r, user, http.StatusOK, page(), said+" The result appears under Verification within one minute, or after a running update.")
+	h.reply(w, r, user, http.StatusOK, page(), said+" The result is displayed under Verification within one minute, or after a running update.")
 }
 
 // The TLS Certificate page.

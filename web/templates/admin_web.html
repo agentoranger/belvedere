@@ -42,7 +42,7 @@ alone. The form's cards are laid out with them. */ -}}
 
   <section class="card panel overview" id="active"{{if $follows}} data-live="2"{{end}}>
   <h2>Active Configuration</h2>
-  {{if not (or .InForce .Problem)}}<p class="note">The settings in force are reported within one minute.</p>{{end}}
+  {{if not (or .InForce .Problem)}}<p class="note">The active settings are reported within one minute.</p>{{end}}
   <div class="sheet">
     <div>
       <h3>Web Server</h3>
@@ -71,6 +71,7 @@ alone. The form's cards are laid out with them. */ -}}
     <div class="stack wide">
     <p class="note">As root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
     <p class="note">Every setting of this page returns to its default.</p>
+    <p class="note">The update schedule also returns to its default, and Let's Encrypt is disabled.</p>
     <p class="note">Any hostname is answered, from any network.</p>
     <p class="note">No client certificate is asked for.</p>
     </div>
@@ -116,7 +117,7 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="notice separate">Save from an Administration hostname.</p>
     </div>
     <p class="note">Requires one certificate that covers every hostname.</p>
-    <p class="note">Let's Encrypt is disabled first: it covers one hostname.</p>
+    <p class="note">Disable Let's Encrypt first: it covers one hostname.</p>
   </fieldset>
   </div>
   </section>
@@ -190,7 +191,7 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="notice admin-listed">Save from an address included in the list.</p>
     </div>
     <p class="note">A request from another network receives 403.</p>
-    <p class="note">Style sheets, scripts, logos and <code>/healthz</code> stay open to all networks.</p>
+    <p class="note">Style sheets, scripts, media, and <code>/healthz</code> stay open to all networks.</p>
   </fieldset>
   <fieldset>
     <legend>Kiosk Access</legend>
@@ -199,7 +200,7 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="choice"><input type="radio" name="kiosk_access" value="restrict"{{if .Web.KioskRestrict}} checked{{end}}> Restrict to listed networks</label>
       <label class="kiosk-listed">Kiosk networks <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="kiosk_networks" aria-describedby="kiosk-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="198.51.100.0/24">{{.KioskNetworks}}</textarea></label>
-      <p class="note" id="kiosk-networks-hint">The tablet's page, its enrollment and check-in.</p>
+      <p class="note" id="kiosk-networks-hint">The tablet's page, its enrollment, and check-in.</p>
     </div>
     <p class="note">ACME validation on port 80 is not restricted.</p>
   </fieldset>

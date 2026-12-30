@@ -176,10 +176,10 @@ func TestWebServerPage(t *testing.T) {
 		len(request.Web.Suites) != 1 || strings.Join(request.Web.Compress, " ") != "gzip" || request.Serial != 1 {
 		t.Errorf("saving the web server settings: status %d, request for the root job %+v, want 200, TLS 1.2 and HTTP/3 on, the groups x25519mlkem768 x25519, 1 cipher suite, gzip and serial 1", w.Code, request)
 	}
-	if !strings.Contains(w.Body.String(), "The web server restarts within one minute") || !strings.Contains(w.Body.String(), waits) ||
+	if !strings.Contains(w.Body.String(), "If they changed, the web server restarts within one minute") || !strings.Contains(w.Body.String(), waits) ||
 		!strings.Contains(w.Body.String(), `<noscript><meta http-equiv="refresh" content="2; url=/admin/web"></noscript>`) ||
 		!strings.Contains(f.logs.String(), `"changed":"web server"`) {
-		t.Errorf("after saving, the response lacks \"The web server restarts within one minute\", the polling element or the noscript refresh, or the log lacks the change: %s", w.Body)
+		t.Errorf("after saving, the response lacks \"If they changed, the web server restarts within one minute\", the polling element or the noscript refresh, or the log lacks the change: %s", w.Body)
 	}
 	// The job answered: the page stops waiting and shows its refusal.
 	f.rootAnswers("", nil)
@@ -196,7 +196,7 @@ func TestWebServerPage(t *testing.T) {
 		"Unknown key exchange group":                   {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
 		"At least one key exchange":                    {"tls": {"1.3"}},
 		"At least one TLS 1.2 cipher suite":            {"tls": {"1.2"}, "group": {"x25519"}},
-		"Invalid hostname or IP address":               {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
+		"invalid hostname or IP address":               {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
 		"At least one hostname or address is required": {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
 	} {
 		if w := f.request("POST", "/admin/web", session, edit); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 1 {
@@ -717,7 +717,7 @@ func TestPagesSettleTheirAlerts(t *testing.T) {
 		f.rootStatus(system.Status{})
 		settles("with a web server in order", "GET", path, false, server...)
 		f.rootStatus(system.Status{ACME: system.ACMEState{Uninstalled: "The certificate does not match the key."},
-			Web: system.WebState{Expiring: true, Verified: &system.Verification{Problem: "Port 80 accepts connections, but it is off."}}})
+			Web: system.WebState{Expiring: true, Verified: &system.Verification{Problem: "Port 80 accepts connections, but it is disabled."}}})
 		settles("with a web server that is not in order", "GET", path, true, server...)
 	}
 	outcome := filepath.Join(f.answers, system.UpdateFile)
@@ -1518,7 +1518,7 @@ func TestWebServerPageShowsFIPSMode(t *testing.T) {
 		wants, bans []string
 	}{
 		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
-			[]string{support, "The settings in force are reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
+			[]string{support, "The active settings are reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
 		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
 			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Disabled</dd>", "Available. Approved mode is verified at each restart."}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
 		{"the mode is on and verified", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now}},
@@ -1814,7 +1814,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	} else {
 		buttons("once certificates are turned on", w.Body.String(), only, false)
 	}
-	if body := page(); !strings.Contains(body, `data-confirm="Disable Let's Encrypt? The active certificate remains until it expires or is replaced."`) ||
+	if body := page(); !strings.Contains(body, `data-confirm="Disable Let's Encrypt? Its settings and the saved DNS provider credentials are deleted. The active certificate remains until it expires or is replaced."`) ||
 		strings.Contains(body, "is removed") {
 		t.Errorf("the question before turning off does not say what stays, or says that the ACME client is removed: %s", body)
 	}
@@ -1943,7 +1943,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			}
 		}
 		w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}})
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to renew the certificate: "+tt.want) || f.system.Request().Serial != serial {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to check the renewal: "+tt.want) || f.system.Request().Serial != serial {
 			t.Errorf("renewing when %s: %d, want 400, the reason %q and nothing requested: %s", name, w.Code, tt.want, w.Body)
 		}
 	}
@@ -2397,7 +2397,7 @@ func TestWebServerNetworkChoices(t *testing.T) {
 		saved.KioskRestrict || saved.Listen != system.ListenIPv4 {
 		t.Fatalf("saving a restriction: status %d and %+v, want 200 and the list in its stored form: %s", w.Code, saved, w.Body)
 	}
-	for _, want := range []string{"requests to the staff pages from networks that are not listed, connections to addresses of this server that are not selected,",
+	for _, want := range []string{"No longer accepted: requests to the staff pages from networks that are not listed.", "No longer accepted: connections to addresses of this server that are not selected.",
 		"select Confirm on this page within 3 minutes", `<textarea name="admin_networks" aria-describedby="admin-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.0/24">192.0.2.0/24
 2001:db8::/32</textarea>`, `name="admin_access" value="restrict" checked`, `name="listen" value="ipv4" checked`} {
 		if !strings.Contains(w.Body.String(), want) {

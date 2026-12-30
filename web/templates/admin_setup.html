@@ -1,6 +1,6 @@
 {{define "content"}}
 <p class="lead">Set the password of the local account admin.</p>
-<p class="note">Two-factor authentication for the account is disabled.</p>
+<p class="note">Setting the password disables its two-factor authentication.</p>
 <p class="note">Run <code>visitor system setup</code> as root on the server.</p>
 <form method="post" action="/admin/setup" class="stack">
   <input type="hidden" name="username" value="admin" autocomplete="username">

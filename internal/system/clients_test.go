@@ -79,8 +79,8 @@ func TestSeparateHostnamesAreAssignedToOneAudience(t *testing.T) {
 		{"a hostname for both", separate(func(w *Web) { w.KioskNames = []string{"kiosk.example.com", "ADMIN.example.com"} }), "admin.example.com is assigned to both"},
 		{"a listed hostname for neither", separate(func(w *Web) { w.Names = append(w.Names, "other.example.com") }), "other.example.com is listed, but assigned to neither"},
 		{"an assigned hostname that is not listed", separate(func(w *Web) { w.KioskNames = append(w.KioskNames, "lobby.example.com") }), "lobby.example.com is assigned, but it is not in the list"},
-		{"a hostname that is none", separate(func(w *Web) { w.KioskNames = []string{"kiosk example"} }), "Invalid hostname"},
-		{"an administration hostname that is none", separate(func(w *Web) { w.AdminNames = []string{"admin.example.com {"} }), "Invalid hostname"},
+		{"a hostname that is none", separate(func(w *Web) { w.KioskNames = []string{"kiosk example"} }), "Kiosk hostnames: invalid hostname"},
+		{"an administration hostname that is none", separate(func(w *Web) { w.AdminNames = []string{"admin.example.com {"} }), "Administration hostnames: invalid hostname"},
 		{"an address", separate(func(w *Web) {
 			w.Names, w.KioskNames = []string{"admin.example.com", "192.0.2.5"}, []string{"192.0.2.5"}
 		}), "a client sends no server name for an address"},
@@ -174,8 +174,8 @@ func TestClientCertificateChoicesAreChecked(t *testing.T) {
 		{"the same authority twice", required(func(w *Web) { w.Authorities = append(w.Authorities, one) }), "Example Client CA 1 is listed already"},
 		{"an authority that is a client's certificate", required(func(w *Web) { w.Authorities = append(w.Authorities, leaf) }), "is not a CA certificate"},
 		{"an authority that is no certificate", required(func(w *Web) { w.Authorities = append(w.Authorities, Authority{Certificate: "AAAA"}) }), "cannot be read"},
-		{"an authority that is no base64", required(func(w *Web) { w.Authorities = append(w.Authorities, Authority{Certificate: "{ trust_der"}) }), "is not a certificate"},
-		{"more authorities than the limit", with(func(w *Web) { w.Authorities = many }), "A maximum of 8 client CA certificates"},
+		{"an authority that is no base64", required(func(w *Web) { w.Authorities = append(w.Authorities, Authority{Certificate: "{ trust_der"}) }), "A trusted CA certificate cannot be read."},
+		{"more authorities than the limit", with(func(w *Web) { w.Authorities = many }), "A maximum of 8 CA certificates"},
 		{"as many authorities as the limit", with(func(w *Web) { w.Authorities = many[:maxAuthorities] }), ""},
 	} {
 		clean, err := c.web.Clean()
@@ -370,10 +370,10 @@ func TestHostnameAndClientCertificateChangesThatNarrow(t *testing.T) {
 	}
 	const (
 		moved     = "requests to the staff pages under a kiosk hostname, and to the kiosk under an administration hostname"
-		staffNeed = "connections to the staff pages without a certificate from a trusted client CA"
-		kioskNeed = "connections to the kiosk without a certificate from a trusted client CA"
-		staffHeld = "connections to the staff pages that present a certificate from no trusted client CA"
-		kioskHeld = "connections to the kiosk that present a certificate from no trusted client CA"
+		staffNeed = "connections to the staff pages without a certificate from a trusted CA"
+		kioskNeed = "connections to the kiosk without a certificate from a trusted CA"
+		staffHeld = "connections to the staff pages that present a certificate from no trusted CA"
+		kioskHeld = "connections to the kiosk that present a certificate from no trusted CA"
 	)
 	for _, c := range []struct {
 		what      string

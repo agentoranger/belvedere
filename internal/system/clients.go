@@ -61,7 +61,7 @@ func Trust(cert *x509.Certificate) Authority {
 func (a Authority) Parsed() (*x509.Certificate, error) {
 	der, err := base64.StdEncoding.Strict().DecodeString(a.Certificate)
 	if err != nil {
-		return nil, web.Problem("A trusted client CA is not a certificate.")
+		return nil, web.Problem("A trusted CA certificate cannot be read.")
 	}
 	return certs.Anchor(der)
 }
@@ -139,10 +139,10 @@ func (w Web) Guarded() bool {
 // form and kept, so that turning a choice off and on again loses nothing.
 func (w Web) cleanHosts() (Web, error) {
 	var err error
-	if w.AdminNames, err = hostnames(w.AdminNames); err != nil {
+	if w.AdminNames, err = hostnames("Administration hostnames", w.AdminNames); err != nil {
 		return w, err
 	}
-	if w.KioskNames, err = hostnames(w.KioskNames); err != nil {
+	if w.KioskNames, err = hostnames("Kiosk hostnames", w.KioskNames); err != nil {
 		return w, err
 	}
 	for _, mode := range []string{w.Clients, w.AdminClients, w.KioskClients} {
@@ -151,7 +151,7 @@ func (w Web) cleanHosts() (Web, error) {
 		}
 	}
 	if len(w.Authorities) > maxAuthorities {
-		return w, web.Problem(fmt.Sprintf("A maximum of %d client CA certificates is allowed. Remove one first.", maxAuthorities))
+		return w, web.Problem(fmt.Sprintf("A maximum of %d CA certificates is allowed. Remove one first.", maxAuthorities))
 	}
 	// Only the text that this code writes for a parsed certificate is kept,
 	// and with it reaches the web server's configuration.
@@ -163,7 +163,7 @@ func (w Web) cleanHosts() (Web, error) {
 		}
 		a.Certificate = Trust(cert).Certificate
 		if slices.ContainsFunc(kept, func(k Authority) bool { return k.Certificate == a.Certificate }) {
-			return w, web.Problem("The client CA certificate " + certs.Describe(cert, nil).Subject + " is listed already.")
+			return w, web.Problem("The CA certificate " + certs.Describe(cert, nil).Subject + " is listed already.")
 		}
 		kept = append(kept, a)
 	}

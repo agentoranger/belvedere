@@ -146,10 +146,10 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		shown, `name="ca_admin" value="new" checked`, `name="ca_kiosk" value="new">`,
 		`<span><code>visitor.example.com</code> Administration</span><span><code>kiosk.example.com</code> Kiosk</span>`,
 		`<span>Administration: Required &middot; 1 trusted CA</span><span>Kiosk: Disabled</span>`,
-		"<span>connections to the staff pages without a certificate from a trusted client CA</span>",
+		"<span>connections to the staff pages without a certificate from a trusted CA</span>",
 		"Staff sign in again under an Administration hostname", "A tablet that was enrolled under another hostname than a Kiosk hostname must be enrolled again.",
 		"The redirect URI registered with Microsoft Entra ID must be the public address under Settings",
-		"Client certificates add to the sign-in and the enrollment of the Administration hostnames and replace neither. No revocation list is checked",
+		"Client certificates add to sign-in and enrollment and replace neither. No revocation list is checked",
 		"Saving these settings requires confirmation within 3 minutes.",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
@@ -157,22 +157,22 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		}
 	}
 	if w.Code != http.StatusOK || f.system.Request().Serial != 0 || strings.Contains(w.Body.String(), "<legend>Trusted CA Certificate</legend>") ||
-		strings.Contains(w.Body.String(), "Each tablet needs a client certificate") {
+		strings.Contains(w.Body.String(), "A tablet without an installed client certificate") {
 		t.Errorf("a preview with a pasted certificate: status %d and serial %d, want 200, nothing saved, no saved CA certificate shown and nothing said of the tablets", w.Code, f.system.Request().Serial)
 	}
 	// Hostnames that stay shared move nobody, and a certificate that a tablet
 	// may present shuts none out.
 	w = f.request("POST", "/admin/web", session, with("preview", "1"))
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Staff sign in again") {
-		t.Errorf("a preview of shared hostnames: status %d, want 200 and nothing about signing in again", w.Code)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Staff sign in again") || strings.Contains(w.Body.String(), "Client certificates add to sign-in") {
+		t.Errorf("a preview of shared hostnames without client certificates: status %d, want 200 and nothing about signing in again or about client certificates", w.Code)
 	}
 	w = f.request("POST", "/admin/web", session, split("preview", "1", "kiosk_clients", "optional", "ca_new", first, "ca_kiosk", "new"))
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Each tablet needs a client certificate") {
-		t.Errorf("a preview of optional client certificates for the kiosk: status %d, want 200 and nothing about a certificate that each tablet needs", w.Code)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "A tablet without an installed client certificate") {
+		t.Errorf("a preview of optional client certificates for the kiosk: status %d, want 200 and nothing about a tablet without a certificate", w.Code)
 	}
 	w = f.request("POST", "/admin/web", session, split("preview", "1", "kiosk_clients", "required", "ca_new", first, "ca_kiosk", "new"))
-	if !strings.Contains(w.Body.String(), "Each tablet needs a client certificate installed before this is saved: it cannot open the kiosk without one.") {
-		t.Error("a preview that requires client certificates of the kiosk does not say that each tablet needs one")
+	if !strings.Contains(w.Body.String(), "A tablet without an installed client certificate cannot open the kiosk.") {
+		t.Error("a preview that requires client certificates of the kiosk does not say that a tablet without one cannot open the kiosk")
 	}
 
 	// Saved, the certificate is trusted where the ticks say and shown by what
@@ -187,7 +187,7 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		"<legend>Trusted CA Certificate</legend>", "<dt>Subject</dt><dd>Example Root</dd>", "<dt>Issuer</dt><dd>Self-signed</dd>", "<dt>Validity Period</dt>",
 		`<dt>Fingerprint</dt><dd><code class="print">`, `name="ca_admin" value="` + print + `" checked`, `name="ca_kiosk" value="` + print + `">`,
 		`name="ca_remove" value="` + print + `">`, `name="split" checked`, ">visitor.example.com</textarea>", ">kiosk.example.com</textarea>",
-		"These settings refuse ", "select Confirm on this page within 3 minutes",
+		"No longer accepted: ", "select Confirm on this page within 3 minutes",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the page after saving lacks %q", want)
@@ -203,7 +203,7 @@ func TestWebServerSeparateHostnamesAndClientCertificates(t *testing.T) {
 		return split(append([]string{"admin_clients", "required", "ca_admin", print}, changes...)...)
 	}
 	if w := f.request("POST", "/admin/web", session, held("ca_new", first, "ca_admin", "new")); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), "The client CA certificate Example Root is listed already.") || len(f.system.Request().Web.Authorities) != 1 {
+		!strings.Contains(w.Body.String(), "The CA certificate Example Root is listed already.") || len(f.system.Request().Web.Authorities) != 1 {
 		t.Errorf("adding a CA certificate that is trusted already: status %d, want 400 and one authority", w.Code)
 	}
 	if w := f.request("POST", "/admin/web", session, held("ca_new", second, "ca_admin", "new", "ca_kiosk", "new")); w.Code != http.StatusOK {

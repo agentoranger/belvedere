@@ -126,7 +126,7 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 		"At least one TLS 1.2 cipher suite":            func(w *Web) { w.TLS12, w.Suites = true, nil },
 		"Unknown compression method":                   func(w *Web) { w.Compress = []string{"br"} },
 		"At least one hostname or address is required": func(w *Web) { w.Restrict = true },
-		"A maximum of 16 hostnames and addresses": func(w *Web) {
+		"a maximum of 16 hostnames and addresses": func(w *Web) {
 			for i := range maxNames + 1 {
 				w.Names = append(w.Names, string(rune('a'+i))+".example")
 			}
@@ -158,8 +158,8 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "fe80::1%eth0", "[2001:db8::5]:443", "2001:db8::5/64", "[a.example]", "a_b.example", "{$HOME}", "a.example;"} {
 		w := base
 		w.Names = []string{name}
-		if _, err := w.Clean(); !strings.Contains(problem(err), "Invalid hostname or IP address") {
-			t.Errorf("Web.Clean with the name %q: error %v, want the problem \"Invalid hostname or IP address\"", name, err)
+		if _, err := w.Clean(); !strings.Contains(problem(err), "invalid hostname or IP address") {
+			t.Errorf("Web.Clean with the name %q: error %v, want the problem \"invalid hostname or IP address\"", name, err)
 		}
 	}
 }

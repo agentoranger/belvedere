@@ -72,11 +72,11 @@ func TestHSTSHeaderOfTheChoices(t *testing.T) {
 		"an unknown setting":                 {with(func(w *Web) { w.HSTS = "yes" }), "Unknown HSTS setting."},
 		"a duration without the setting":     {with(func(w *Web) { w.HSTS = "" }), "Unknown HSTS setting."},
 		"subdomains without the setting":     {with(func(w *Web) { w.HSTS, w.HSTSAge, w.HSTSSubdomains = "", 0, true }), "Unknown HSTS setting."},
-		"enabled with no duration":           {with(func(w *Web) { w.HSTSAge = 0 }), "Maximum age must be one of the listed durations."},
-		"a duration that is not listed":      {with(func(w *Web) { w.HSTSAge = 31536001 }), "Maximum age must be one of the listed durations."},
-		"a negative duration":                {with(func(w *Web) { w.HSTSAge = -3600 }), "Maximum age must be one of the listed durations."},
-		"a duration longer than every one":   {with(func(w *Web) { w.HSTSAge = 1 << 40 }), "Maximum age must be one of the listed durations."},
-		"disabled with an unlisted duration": {with(func(w *Web) { w.HSTS, w.HSTSAge = HSTSOff, 5 }), "Maximum age must be one of the listed durations."},
+		"enabled with no duration":           {with(func(w *Web) { w.HSTSAge = 0 }), "Max age must be one of the listed durations."},
+		"a duration that is not listed":      {with(func(w *Web) { w.HSTSAge = 31536001 }), "Max age must be one of the listed durations."},
+		"a negative duration":                {with(func(w *Web) { w.HSTSAge = -3600 }), "Max age must be one of the listed durations."},
+		"a duration longer than every one":   {with(func(w *Web) { w.HSTSAge = 1 << 40 }), "Max age must be one of the listed durations."},
+		"disabled with an unlisted duration": {with(func(w *Web) { w.HSTS, w.HSTSAge = HSTSOff, 5 }), "Max age must be one of the listed durations."},
 	} {
 		if _, err := c.web.Clean(); problem(err) != c.problem {
 			t.Errorf("%s: %v, want the problem %q", what, err, c.problem)
@@ -367,7 +367,7 @@ func TestDeskAsksForAVerificationOnce(t *testing.T) {
 func TestCapabilitiesAreUnknownStaleOrConfirmed(t *testing.T) {
 	t.Parallel()
 	partly := stock
-	partly.Unsure, partly.Problem = []string{"secp256r1mlkem768"}, "The web server gave no definite answer about secp256r1mlkem768. It is asked again within one minute."
+	partly.Unsure, partly.Problem = []string{"secp256r1mlkem768"}, "The web server gave no definite answer about secp256r1mlkem768. It is asked again within two minutes."
 	for what, c := range map[string]struct {
 		caps  Capabilities
 		state string

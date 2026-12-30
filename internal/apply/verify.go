@@ -423,7 +423,7 @@ func (p *prober) healthy(over string, code int, header http.Header) string {
 		return "The Strict-Transport-Security header over " + over + " is " + strconv.Quote(strings.Join(sent, ", ")) + ", not " + strconv.Quote(p.e.Effective.HSTS) + "."
 	}
 	if h3 := strings.Contains(header.Get("Alt-Svc"), "h3="); h3 != p.e.HTTP3 {
-		return map[bool]string{true: "HTTP/3 is advertised, but it is off.", false: "HTTP/3 is on, but not advertised."}[h3]
+		return map[bool]string{true: "HTTP/3 is advertised, but it is disabled.", false: "HTTP/3 is enabled, but not advertised."}[h3]
 	}
 	return ""
 }
@@ -640,7 +640,7 @@ func (p *prober) port80() string {
 	code, header, err := p.plain(host, "/healthz?probe=1")
 	if e.HTTP == system.HTTPOff {
 		if err == nil {
-			return "Port 80 accepts connections, but it is off."
+			return "Port 80 accepts connections, but it is disabled."
 		}
 		return ""
 	}

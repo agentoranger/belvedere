@@ -15,7 +15,8 @@
   <h2>Public Address</h2>
   <div class="stack">
     <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="https://visitor.example.com" spellcheck="false" autocomplete="off" aria-describedby="address-hint"></label>
-    <p class="note" id="address-hint">The HTTPS address for staff and kiosks, without a path.</p>
+    <p class="note" id="address-hint">The HTTPS address of the staff pages, without a path.</p>
+    <p class="note">Kiosks use it too, unless they have separate hostnames.</p>
     <dl>
       <dt>Current address</dt><dd><code>{{.Here}}</code></dd>
       {{with .Callback}}<dt>Redirect URI</dt><dd><code>{{.}}</code></dd>

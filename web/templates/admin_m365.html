@@ -40,7 +40,7 @@
   </header>
   {{with .Active}}
   <dl>
-    <dt>Validity Period</dt><dd>Until {{.Until}} &middot; {{if lt .Days 0}}<span class="fail">Expired</span>{{else}}{{count .Days "day" "days"}}{{end}}</dd>
+    <dt>Validity Period</dt><dd>Until {{.Until}} &middot; {{if lt .Days 0}}<span class="fail">Expired</span>{{else}}{{count .Days "day" "days"}} remaining{{end}}</dd>
     <dt>Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
   </dl>
   {{else}}

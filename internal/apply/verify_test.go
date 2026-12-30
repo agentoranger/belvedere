@@ -339,7 +339,7 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 		{"HTTP/3 on and advertised", h3,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, h3: true}, nil, ""},
 		{"HTTP/3 on but not advertised", h3,
-			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "HTTP/3 is on, but not advertised."},
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "HTTP/3 is enabled, but not advertised."},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
