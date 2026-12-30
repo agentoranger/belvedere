@@ -40,8 +40,9 @@ func TestWebServerPageSavesTheHSTSChoices(t *testing.T) {
 		`<input type="checkbox" name="hsts" checked> Enable HSTS`, `<option value="31536000" selected>1 year</option>`,
 		`<input type="checkbox" name="hsts_subdomains"> Include subdomains`, `<option value="3600">1 hour</option><option value="86400">1 day</option><option value="604800">7 days</option>`,
 		`<option value="2592000">30 days</option><option value="15552000">6 months</option>`, `<option value="63072000">2 years</option>`,
-		"Disabled sends <code>max-age=0</code>, which clears the policy.", "Restoring settings does not clear a policy in a browser.",
-		"A parent domain's policy for subdomains still applies.", "Browsers ignore the header after a certificate warning.", "<h2>HTTP Strict Transport Security</h2>",
+		"Disabling HSTS sends <code>max-age=0</code>, which clears the policy.", "Restoring settings does not clear an HSTS policy in a browser.",
+		"A parent domain's HSTS policy for subdomains still applies.", "Browsers ignore the HSTS header after a certificate warning.",
+		`<fieldset class="switched">` + "\n      <legend>HTTP Strict Transport Security</legend>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page of a new installation lacks %q", want)
@@ -174,9 +175,10 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
-		`<input type="checkbox" name="strict_sni"> Require matching TLS server name (SNI)`, "Recommended when every listed hostname is a DNS name.",
-		"Clients that connect by IP address are refused.", "<dt>TLS server name</dt><dd>Not required</dd>", "<dt>Hostnames</dt><dd class=\"lines\">Any</dd>",
-		"Every setting of this page returns to its default.", "Any hostname is answered, and no server name is required.",
+		`<input type="checkbox" name="strict_sni"> Require matching TLS server name (SNI)`,
+		"A required TLS server name is recommended when every listed hostname is a DNS name.", "It refuses clients that connect by IP address.",
+		"<dt>TLS server name</dt><dd>Not required</dd>", "<dt>Hostnames</dt><dd class=\"lines\">Any</dd>",
+		"Every setting of this page returns to its default.", "Any hostname is answered, from any network.", "No client certificate is asked for.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -232,10 +234,18 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		`<form method="post" action="/admin/web/check" class="actions">`, `id="settings" data-guard="/admin/web/">`, `<section class="card verified" id="verified">`,
 		`<button form="settings" class="primary">`, `<button form="settings" name="preview" value="1">`, `<button form="settings" name="defaults" value="1">`,
 		"<dt>Capabilities</dt><dd>Unknown &middot; Caddy 2.11 assumed</dd>", "<summary>View configuration</summary>", "<dt>Last verified</dt><dd>Never</dd>",
+		"<summary>Active configuration</summary>", "The settings in force are reported within one minute.", "<summary>Recovery instructions</summary>",
+		// The sections' buttons say nothing yet, and the first is selected.
+		`<fieldset class="sections" id="sections">`, `<label><input type="radio" name="view" value="hosts" checked> <span>Hostnames</span></label>`,
+		`<label><input type="radio" name="view" value="tls"> <span>TLS</span></label>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page before the root job's first answer lacks %q", want)
 		}
+	}
+	// Inside the settings' form, a selected section would be unsaved input.
+	if before, _, _ := strings.Cut(body, `<fieldset class="sections"`); strings.Count(before, "<form") != strings.Count(before, "</form>") {
+		t.Error("the sections' buttons are inside a form")
 	}
 	if strings.Contains(body, `id="configuration"`) {
 		t.Error("the page shows a configuration before the root job copied one")
@@ -253,8 +263,9 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		after := f.system.Request()
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), c.said+" The result appears under Verification within one minute, or after a running update.") ||
 			after.Serial != before.Serial+1 || c.serial(after) != after.Serial || !strings.Contains(f.logs.String(), c.logged) ||
-			!strings.Contains(w.Body.String(), `id="answer" data-live="2">`) || !strings.Contains(w.Body.String(), `id="verified" data-live="2"`) {
-			t.Errorf("%s: status %d, request %+v, want 200, the notice, the request at the next serial and the card following it", do, w.Code, after)
+			!strings.Contains(w.Body.String(), `id="answer" data-live="2">`) || !strings.Contains(w.Body.String(), `id="verified" data-live="2"`) ||
+			!strings.Contains(w.Body.String(), `id="sections" data-live="2"`) {
+			t.Errorf("%s: status %d, request %+v, want 200, the notice, the request at the next serial, and the card and the sections' buttons following it", do, w.Code, after)
 		}
 		// Asked again before the answer, it is the same request.
 		if w := f.request("POST", "/admin/web/check", session, url.Values{"do": {do}}); w.Code != http.StatusOK || f.system.Request().Serial != after.Serial {
@@ -288,6 +299,8 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		"<dt>Capabilities</dt><dd>Confirmed &middot; ", "Passed</span> &middot; 14 handshakes &middot; 5 HTTP requests</dd>",
 		"<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>",
 		`<div class="output file"><pre id="configuration">https:// {` + "\n\t# &lt;the site&gt;\n}\n</pre></div>", `data-copy="configuration"`,
+		"<span>Hostnames</span><small>Any hostname</small></label>", "<span>Client Certificates</span><small>Disabled</small></label>",
+		"<span>Networks</span><small>All networks</small></label>", "<span>HTTP</span><small>Port 80: Redirect</small></label>", "<span>TLS</span><small>TLS 1.3</small></label>",
 		`name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -317,5 +330,35 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, `<span class="due">Stale</span> &middot; never confirmed</dd>`) ||
 		strings.Contains(body, "<dt>HTTP/3</dt>") {
 		t.Error("the page of a program that never answered everything lacks \"never confirmed\", or shows a QUIC result without a proof")
+	}
+}
+
+// A section's button says what is in force there in one line, or in a line
+// for each audience where the two differ, and nothing before the root job
+// has reported it.
+func TestWebServerSectionsSayWhatIsInForce(t *testing.T) {
+	t.Parallel()
+	names, networks := []string{"visitor.example.com", "kiosk.example.com", "tablet.example.com"}, []string{"192.0.2.0/24"}
+	for want, in := range map[string]*system.Effective{
+		"Hostnames: | Client Certificates: | Networks: | HTTP: | TLS:":                                                              nil,
+		"Hostnames: Any hostname | Client Certificates: Disabled | Networks: All networks | HTTP: Port 80: Redirect | TLS: TLS 1.3": {Names: names[:1]},
+		"Hostnames: 1 hostname | Client Certificates: Required | Networks: Listed networks | HTTP: Port 80: ACME only | TLS: TLS 1.3, TLS 1.2": {
+			Restrict: true, Names: names[:1], StaffClients: system.ClientsRequired, KioskClients: system.ClientsRequired, Staff: networks, Guests: networks,
+			HTTP: system.HTTPChallenges, TLS12: true},
+		"Hostnames: 3 separate hostnames | Client Certificates: Administration: Required; Guest kiosk: Optional | " +
+			"Networks: Administration: Listed; Guest kiosk: All | HTTP: Port 80: Disabled | TLS: TLS 1.3, FIPS": {
+			Restrict: true, Names: names, Split: true, StaffNames: names[:1], KioskNames: names[1:], StaffClients: system.ClientsRequired,
+			KioskClients: system.ClientsOptional, Staff: networks, HTTP: system.HTTPOff, FIPS: true},
+		"Hostnames: 2 hostnames | Client Certificates: Administration: Disabled; Guest kiosk: Required | " +
+			"Networks: Administration: All; Guest kiosk: Listed | HTTP: Port 80: Redirect | TLS: TLS 1.3, TLS 1.2, FIPS": {
+			Restrict: true, Names: names[:2], KioskClients: system.ClientsRequired, Guests: networks, TLS12: true, FIPS: true},
+	} {
+		var said []string
+		for _, section := range sections(in) {
+			said = append(said, strings.TrimSpace(section.Name+": "+strings.Join(section.Now, "; ")))
+		}
+		if got := strings.Join(said, " | "); got != want {
+			t.Errorf("the sections of %+v say %q, want %q", in, got, want)
+		}
 	}
 }

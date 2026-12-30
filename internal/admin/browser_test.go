@@ -629,12 +629,16 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		t.Fatal(err)
 	}
 	// The Web Server page as on a kiosk with the stock Caddy: what it reads
-	// from Caddy, the longest FIPS reason, a proof, and a CA certificate for
-	// client certificates.
+	// from Caddy, the longest FIPS reason, a proof, a CA certificate for
+	// client certificates, and a configuration with a line longer than a card.
 	web := system.Defaults().Web
 	authority, _ := newAuthority(t, f.now)
 	web.Authorities = []system.Authority{system.Trust(authority)}
 	if err := f.system.SaveWeb(web); err != nil {
+		t.Fatal(err)
+	}
+	matcher := "\t@staff expression `" + strings.Repeat("{http.request.host} == 'visitor.example.com' || ", 8) + "false`\n"
+	if err := os.WriteFile(filepath.Join(f.answers, system.ConfigFile), []byte("https:// {\n"+matcher+"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{Active: &web,
@@ -819,7 +823,11 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 			t.Errorf("/admin/updates at %d pixels wide: the list of components is wider than its card, or a cell than its column: %v", width, cut)
 		}
 	}
-	fits("/admin/web", `input[name="split"]`)
+	// The Web Server page shows one section at a time: each is measured, the
+	// client certificates with what they require of other sections, and the
+	// hostnames and the client certificates again while they are separate.
+	fits("/admin/web", `input[name="view"][value="clients"]`, "clients=required", `input[name="view"][value="networks"]`, `input[name="view"][value="http"]`,
+		`input[name="view"][value="tls"]`, `input[name="view"][value="hosts"]`, `input[name="split"]`, `input[name="view"][value="clients"]`)
 	// The list of pages, open at the entry of a page near its end, is then
 	// free to be scrolled.
 	b.Resize(1366, 768)
@@ -853,12 +861,15 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	}
 }
 
-// The Web Server page's cards take three columns in a wide window and two in
-// a laptop's, the status cards side by side at one height and each column
-// below stacked without a gap; one column in a narrow window, in reading
-// order. No width scrolls sideways. TLS 1.2's suites, the lockout warning,
-// the networks, the proxies and the selected addresses show only while
-// chosen, and what is hidden keeps its value in the form.
+// The Web Server page shows the Verification card, the buttons of its
+// sections and the selected section's card, one under the other: the card's
+// facts stand one, two or three to a line, each whole, with what the card
+// folds away. No width scrolls sideways, and a button's lines stay whole. A
+// button shows its section alone, in the same place. What client
+// certificates require of other sections reads as met or not by the form's
+// choices. TLS 1.2's suites, the lockout warning, the networks, the proxies
+// and the selected addresses show only while chosen, and what is hidden,
+// with its section or by a choice, keeps its value in the form.
 func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -867,69 +878,135 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
 			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}},
 		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
-			Fingerprint: strings.Repeat("C5", 32), Checks: 14},
+			Fingerprint: strings.Repeat("C5", 32), Checks: 14, Requests: 5},
 	}})
 	session := f.signIn()
 	server := httptest.NewTLSServer(f.handler)
 	t.Cleanup(server.Close)
 	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	open := func(width int) {
+		t.Helper()
+		b.Resize(width, 900)
+		b.Open(server.URL + "/admin/web")
+		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
+	}
+	view := func(section string) {
+		t.Helper()
+		b.Click(`input[name="view"][value="` + section + `"]`)
+	}
 	// failing returns the conditions that do not hold, each a call of the
-	// helpers below on cards named by their last class.
-	failing := func(conditions []string) any {
+	// helpers below on the Verification card, the buttons and the sections'
+	// cards, named by their last class.
+	failing := func(conditions ...string) any {
 		checks := make([]string, len(conditions))
 		for i, condition := range conditions {
 			checks[i] = fmt.Sprintf("[%q, %s]", condition, condition)
 		}
 		return b.Do(`(() => {
 			const at = {};
-			for (const card of document.querySelectorAll('.board .card')) at[card.classList[card.classList.length - 1]] = card.getBoundingClientRect();
+			const named = (box) => box.classList[box.classList.length - 1];
+			const shown = (box) => box.getClientRects().length > 0;
+			for (const box of document.querySelectorAll('.board :is(.card, .sections)')) at[named(box)] = box.getBoundingClientRect();
 			const gap = parseFloat(getComputedStyle(document.querySelector('.board')).rowGap);
 			const near = (a, b) => Math.abs(a - b) <= 1;
-			const under = (card, above) => near(at[card].top, at[above].bottom + gap) && near(at[card].left, at[above].left);
-			const beside = (...cards) => cards.every((card, i) => near(at[card].top, at[cards[0]].top) && (i === 0 || at[card].left > at[cards[i - 1]].right));
-			const level = (...cards) => cards.every((card) => near(at[card].bottom, at[cards[0]].bottom));
-			const columns = (n) => new Set(Object.values(at).map((box) => Math.round(box.left))).size === n;
+			const under = (box, above) => near(at[box].top, at[above].bottom + gap) && near(at[box].left, at[above].left);
+
+			const only = (section) => [...document.querySelectorAll('.panel')].filter(shown).map(named).join() === section;
+			const facts = (n) => getComputedStyle(document.querySelector('.verified dl')).gridTemplateColumns.split(' ').length === 2 * n;
+			const single = (line) => !shown(line) || line.getBoundingClientRect().height < 1.6 * parseFloat(getComputedStyle(line).lineHeight);
+			const whole = () => [...document.querySelectorAll('.sections label > :not(input)')].every(single);
+			// The Verification card with all that it folds away.
+			const plain = () => {
+				for (const folded of document.querySelectorAll('.verified details')) folded.open = true;
+				return [...document.querySelectorAll('.verified :is(dd:not(:has(code)), p.note)')].every(single);
+			};
 			const fits = () => document.documentElement.scrollWidth <= document.documentElement.clientWidth;
 			return [` + strings.Join(checks, ", ") + `].filter(([, held]) => !held).map(([condition]) => condition).join('; ');
 		})()`)
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
-		// The three groups of settings, each a column of cards.
-		first, second := []string{"under('clients', 'hosts')", "under('http', 'clients')"}, []string{"under('proxy', 'access')", "under('listen', 'proxy')"}
-		third := []string{"under('groups', 'tls')", "under('suites', 'groups')", "under('hsts', 'suites')"}
-		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('hosts', 'verified')", "under('access', 'http')",
-			"under('tls', 'listen')"}
+		wants := []string{"fits()", "whole()", "only('hosts')", "under('sections', 'verified')", "under('hosts', 'sections')"}
 		switch {
 		case width >= 1920:
-			wants = []string{"fits()", "columns(3)", "beside('active', 'verified', 'tls')", "level('active', 'verified')",
-				"under('hosts', 'active')", "under('access', 'verified')"}
-		case width >= 1280:
-			wants = []string{"fits()", "columns(2)", "beside('active', 'verified')", "level('active', 'verified')",
-				"under('hosts', 'active')", "under('access', 'http')", "under('tls', 'verified')"}
+			wants = append(wants, "facts(3)", "plain()")
+		case width >= 1366:
+			wants = append(wants, "facts(2)", "plain()")
+		case width >= 768:
+			wants = append(wants, "facts(1)", "plain()")
+			// A phone has each value under its term, on as many lines as it takes.
 		}
-		wants = slices.Concat(wants, first, second, third)
-		b.Resize(width, 900)
-		b.Open(server.URL + "/admin/web")
-		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
-		if found := failing(wants); found != "" {
+		open(width)
+		if found := failing(wants...); found != "" {
 			t.Errorf("at %d pixels wide: %v", width, found)
+		}
+		for _, section := range []string{"clients", "networks", "http", "tls", "hosts"} {
+			view(section)
+			if found := failing("fits()", "only('"+section+"')", "under('"+section+"', 'sections')"); found != "" {
+				t.Errorf("at %d pixels wide, with the section %s selected: %v", width, section, found)
+			}
 		}
 	}
 
+	open(1366)
 	shown := func(selector string) bool {
 		return b.Do(`document.querySelector('`+selector+`').getClientRects().length > 0`) == true
 	}
+	// Selecting a section is no unsaved input, and sends nothing.
+	view("clients")
+	if b.Do(asksFirst) != false || b.Do(`new FormData(document.querySelector('form[action="/admin/web"]')).has('view')`) != false {
+		t.Error("selecting a section counts as unsaved input, or the form sends the selection")
+	}
+	// What client certificates require shows while a hostname asks for one:
+	// listed hostnames only, a matching server name, TLS 1.3 only, and no
+	// trusted proxies, each with the one word that the form's choices make true.
+	met := func(among string) string {
+		return fmt.Sprint(b.Do(`['listed', 'strict', 'modern', 'direct'].map((need) => ['pass', 'fail']
+			.filter((word) => document.querySelector('` + among + `.' + need + ' > .' + word)?.getClientRects().length > 0).join('+') || 'none').join()`))
+	}
+	if got := met(".asks"); got != "none,none,none,none" {
+		t.Errorf("while no hostname asks for a client certificate, the requirements read %s, want none", got)
+	}
+	b.Do(typed(`select[name="clients"]`, "required"))
+	if got := met(".asks"); got != "fail,fail,pass,pass" {
+		t.Errorf("with client certificates required and the form's defaults, the requirements read %s, want fail,fail,pass,pass", got)
+	}
+	b.Click(`input[name="restrict"]`)
+	if got := met(".asks"); got != "pass,fail,pass,pass" {
+		t.Errorf("with listed hostnames only, the requirements read %s, want pass,fail,pass,pass", got)
+	}
+	for _, choice := range []string{`input[name="restrict"]`, `input[name="strict_sni"]`, `input[name="tls"][value="1.2"]`, `input[name="trust_proxies"]`} {
+		b.Click(choice)
+	}
+	if got := met(".asks"); got != "fail,pass,fail,fail" {
+		t.Errorf("with any hostname, a matching server name, TLS 1.2 and trusted proxies, the requirements read %s, want fail,pass,fail,fail", got)
+	}
+	// Separate hostnames ask by audience, and require the same of the hostnames.
+	b.Click(`input[name="split"]`)
+	if got := met(".asks"); got != "none,none,none,none" {
+		t.Errorf("with separate hostnames of which none asks for a client certificate, the requirements read %s, want none", got)
+	}
+	b.Do(typed(`select[name="kiosk_clients"]`, "optional"))
+	if got := met(".asks"); got != "fail,pass,fail,fail" {
+		t.Errorf("with the kiosk's hostnames asking for a client certificate, the requirements read %s, want fail,pass,fail,fail", got)
+	}
+	view("hosts")
+	if got := met(".separate"); got != "fail,pass,none,none" {
+		t.Errorf("the requirements of separate hostnames read %s, want fail,pass and no other", got)
+	}
+
+	open(1366)
+	view("tls")
 	suite := `input[name="suite"][value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"]`
 	sent := `new FormData(document.querySelector('form[action="/admin/web"]')).getAll('suite').length`
-	if shown(".suites fieldset") || shown(".suites .tls12") || !shown(".suites .tls13") {
+	if shown(".suites label.tls12") || shown(".suites .tls12") || !shown(".suites .tls13") {
 		t.Error("under TLS 1.3 only, the suites or Enabled show, or Disabled does not")
 	}
 	if ticked := b.Do(`document.querySelectorAll('input[name="suite"]:checked:enabled').length`); ticked == 0.0 || b.Do(sent) != ticked {
 		t.Errorf("under TLS 1.3 only, the form sends %v suites, want the %v selected", b.Do(sent), ticked)
 	}
 	b.Click(`input[name="tls"][value="1.2"]`)
-	if !shown(".suites fieldset") || !shown(".suites .tls12") || shown(".suites .tls13") {
+	if !shown(".suites label.tls12") || !shown(".suites .tls12") || shown(".suites .tls13") {
 		t.Error("selecting TLS 1.2 does not show its suites and Enabled")
 	}
 	b.Click(suite)
@@ -938,6 +1015,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if b.Do(`document.querySelector('`+suite+`').checked`) != false {
 		t.Error("a suite cleared under TLS 1.2 is selected again after TLS 1.3 only and back")
 	}
+	view("hosts")
 	if shown(".lockout") {
 		t.Error("the lockout warning shows while the hostnames are not restricted")
 	}
@@ -945,12 +1023,17 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if !shown(".lockout") {
 		t.Error("the lockout warning does not show while the hostnames are restricted")
 	}
-	// A list shows with the choice it belongs to, and the hostnames' warning
-	// is not the networks'.
+	// A list shows with the choice it belongs to, in its section, and the
+	// hostnames' warning is not the networks'.
 	for field, choice := range map[string]string{
 		"admin_networks": `input[name="admin_access"][value="restrict"]`, "kiosk_networks": `input[name="kiosk_access"][value="restrict"]`,
 		"proxies": `input[name="trust_proxies"]`, "addresses": `input[name="listen"][value="selected"]`, "admin_names": `input[name="split"]`,
 	} {
+		section := "networks"
+		if field == "admin_names" {
+			section = "hosts"
+		}
+		view(section)
 		area := `textarea[name="` + field + `"]`
 		if shown(area) || shown(".admin-listed.notice") && field == "admin_networks" {
 			t.Errorf("the field %s shows before its choice is made", field)
@@ -961,12 +1044,14 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			t.Errorf("the field %s does not show with its choice, or the form does not send what it held while hidden", field)
 		}
 	}
+	view("networks")
 	if !shown(".admin-listed.notice") {
 		t.Error("the warning to save from a listed address does not show while the staff pages are restricted")
 	}
 	// Separate hostnames show each audience's client certificates and trust
 	// in place of the shared ones, and shared hostnames the reverse.
-	each, one := []string{`textarea[name="kiosk_names"]`, `select[name="admin_clients"]`, `select[name="kiosk_clients"]`, `input[name="ca_admin"]`, `input[name="ca_kiosk"]`},
+	view("clients")
+	each, one := []string{`select[name="admin_clients"]`, `select[name="kiosk_clients"]`, `input[name="ca_admin"]`, `input[name="ca_kiosk"]`},
 		[]string{`select[name="clients"]`, `input[name="ca_shared"]`}
 	if slices.ContainsFunc(one, shown) || slices.ContainsFunc(each, func(field string) bool { return !shown(field) }) {
 		t.Error("with separate hostnames, a field of shared hostnames shows or one of each audience's does not")
@@ -980,7 +1065,8 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	// not send, and says why beside it while that mode is selected. A refused
 	// group or TLS 1.2 keeps its tick for when another mode is selected; the
 	// TLS version is then not sent, which the server reads as TLS 1.3 only.
-	hybrid, classical, legacy := `.groups label:has([value="x25519mlkem768"]) .pqc-off`, `.groups label:has([value="x25519"]) .pqc-require`, `.tls label:has([value="1.2"]) .pqc-require`
+	view("tls")
+	hybrid, classical, legacy := `.groups label:has([value="x25519mlkem768"]) .pqc-off`, `.groups label:has([value="x25519"]) .pqc-require`, `.panel.tls label:has([name="tls"][value="1.2"]) .pqc-require`
 	refused := func() string {
 		return fmt.Sprint(b.Do(`['x25519mlkem768', 'x25519', '1.2'].map((v) => document.querySelector('input[value="' + v + '"]').disabled).join()`))
 	}
@@ -996,16 +1082,16 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if shown(hybrid) || !shown(classical) || !shown(legacy) || refused() != "false,true,true" {
 		t.Errorf("under Require post-quantum, X25519 and TLS 1.2 are not the ones refused (hybrid, X25519, TLS 1.2 disabled: %s)", refused())
 	}
-	if sent := b.Do(form + `.getAll('group').join() + ' ' + ` + form + `.get('tls')`); sent != "x25519mlkem768 null" || shown(".suites fieldset") || !shown(".suites .tls13") {
+	if sent := b.Do(form + `.getAll('group').join() + ' ' + ` + form + `.get('tls')`); sent != "x25519mlkem768 null" || shown(".suites label.tls12") || !shown(".suites .tls13") {
 		t.Errorf("under Require post-quantum, the form sends the groups and TLS version %v, want x25519mlkem768 and none, with TLS 1.2 shown as disabled", sent)
 	}
 	b.Click(`input[name="pqc"][value="prefer"]`)
 	ticks := `['x25519', '1.2'].map((v) => document.querySelector('input[value="' + v + '"]').checked).join()`
-	if refused() != "false,false,false" || b.Do(ticks) != "true,true" || !shown(".suites fieldset") {
+	if refused() != "false,false,false" || b.Do(ticks) != "true,true" || !shown(".suites label.tls12") {
 		t.Errorf("back under Prefer post-quantum, an option stays refused (%s), or X25519 and TLS 1.2 lost their ticks (%v), or the suites are hidden", refused(), b.Do(ticks))
 	}
 	// A refused selection does not stop a submission, and the page that
-	// answers it refuses the same options.
+	// answers it refuses the same options and shows the same section.
 	b.Click(`input[name="restrict"]`)
 	b.Click(`input[name="pqc"][value="require"]`)
 	b.Click(`button[name="preview"]`)
@@ -1014,9 +1100,13 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if problem := b.Do(problems); problem != "" || refused() != "false,true,true" {
 		t.Errorf("previewing Require post-quantum: problem %q, hybrid, X25519, TLS 1.2 disabled %s, want no problem and false,true,true", problem, refused())
 	}
+	if found := failing("only('tls')"); found != "" {
+		t.Errorf("after the preview, the page no longer shows the section that was selected: %v", found)
+	}
 
-	// The fingerprint's Copy button copies the whole value and says so, or
-	// says it did not where the browser refuses.
+	// The fingerprint's Copy button, with the configuration in force, copies
+	// the whole value and says so, or says it did not where the browser refuses.
+	b.Do(`document.querySelector('#active').closest('details').open = true`)
 	origin := strings.TrimSuffix(server.URL, "/")
 	if err := b.Call("Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil); err != nil {
 		t.Fatal(err)
@@ -1110,7 +1200,7 @@ func TestWebServerPageShowsItsAnswerInABrowser(t *testing.T) {
 		t.Error("after a preview of what is saved, the page asks before it is left")
 	}
 
-	// Nobody confirms: the box goes, and both cards show what is restored.
+	// Nobody confirms: the box goes, and the card shows what is restored.
 	waiting("typed.example.com")
 	answered("", &system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(3 * time.Minute)})
 	web = system.Defaults().Web

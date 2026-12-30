@@ -304,72 +304,94 @@ main,
   container-type: inline-size;
 }
 
-/* The Web Server page: the two status cards share the first row at one
-   height, and the settings' cards are in three groups, each a column of its
-   own, so no card waits below a taller card of another group. With room for
-   two columns the first two groups stack beside the third, and with room for
-   three each has its column. Two columns need room for a cipher suite's
-   name, and three for three of them. */
-.board.web {
-  grid-template-areas: "active" "verified" "first" "second" "third";
+/* The Web Server page: the Verification card, then the buttons that select a
+   section of the settings, then the selected section's card. The settings'
+   form is no box of its own: its cards are laid out with the card and the
+   buttons that stay outside it. */
+.board.web > form {
+  display: contents;
+}
 
-  /* The settings' form is no box of its own: its groups are laid out with the
-     two status cards, which stay outside it. */
-  & > form {
-    display: contents;
+/* The Verification card's facts stand two to a line, and three, from the
+   page widths at which the longest of them fit. A failed result has the
+   reason after it, and a line to itself. */
+@container (width >= 68rem) {
+  .verified dl {
+    grid-template-columns: repeat(2, minmax(7rem, max-content) minmax(0, 1fr));
   }
 
-  & > form > div {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--gap-cards);
+  .verified dt:has(+ dd > .fail) {
+    grid-column: 1;
+  }
+
+  .verified dd:has(> .fail) {
+    grid-column: 2 / -1;
+  }
+}
+
+@container (width >= 100rem) {
+  .verified dl {
+    grid-template-columns: repeat(3, minmax(7rem, max-content) minmax(0, 1fr));
+  }
+}
+
+/* What a card folds away: closed, the disclosures share a line, and an open
+   one takes a line of its own at the card's width. Its content is a stack,
+   in which a box that scrolls, such as the web server's configuration, is no
+   wider than the card, however long its lines are. */
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-items) 1.8rem;
+
+  & > details[open] {
+    flex-basis: 100%;
+  }
+}
+
+/* The sections of a page's settings, chosen by a row of buttons that are
+   radio buttons, as many to a line as fit. Each says under its name what is
+   in force there, the two audiences on a line each where they differ. The
+   legend names the choice to a screen reader alone: the buttons say it. */
+.sections {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  padding: 0;
+  border: 0;
+
+  & > legend {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  & > label {
     align-content: start;
+    gap: .1rem;
+    padding: .6rem .9rem;
+    border: 1px solid var(--edge);
+    border-radius: var(--corner-small);
+    font-weight: var(--weight-normal);
+    cursor: pointer;
   }
 
-  & .active {
-    grid-area: active;
+  & > label > span {
+    color: var(--ink);
+    font-size: var(--text);
+    font-weight: var(--weight-strong);
   }
 
-  & .verified {
-    grid-area: verified;
+  & > label:has(> input:checked) {
+    border-color: var(--accent);
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
 
-  & .first {
-    grid-area: first;
-  }
-
-  & .second {
-    grid-area: second;
-  }
-
-  & .third {
-    grid-area: third;
-  }
-}
-
-@container (width >= 58rem) {
-  .board.web {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr;
-    grid-template-areas:
-      "active verified"
-      "first  third"
-      "second third";
-  }
-
-  /* Side by side, the two status cards' values start at one line. */
-  .board > :is(.active, .verified) > dl {
-    grid-template-columns: minmax(10.5rem, max-content) minmax(0, 1fr);
-  }
-}
-
-@container (width >= 86rem) {
-  .board.web {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: auto 1fr;
-    grid-template-areas:
-      "active verified third"
-      "first  second   third";
+  & > label:has(> input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
@@ -394,24 +416,32 @@ main,
   inline-size: 24.5ch;
 }
 
-/* What applies to one choice shows only while it is chosen: the lockout
+/* What applies to one choice shows only while it is chosen: a section of the
+   Web Server page while its button is selected, what client certificates
+   require of other sections while a hostname asks for one, the lockout
    warning while the hostnames are restricted, each audience's hostnames and
    client certificates while the hostnames are separate, and the shared ones
-   while they are not, the networks of an audience
-   while it is restricted, the proxies while they are trusted, the addresses
-   while they are selected, TLS 1.2's cipher suites while
-   TLS 1.2 is on (a refused TLS 1.2 keeps its tick but is off), why a
-   post-quantum or FIPS mode refuses an option while that mode is selected,
-   the DNS provider and its variables while DNS-01 is, the form of the
-   chosen way to replace the certificate, the fields of the chosen schedule,
-   destination, delivery method and cloud, and all of a card (switched)
-   whose first field, a box or a list, turns its feature off. Hidden fields stay in the form, so
-   their values are still saved and come back with the choice. The values of
-   a DNS provider's variables are the exception: they are taken only with
-   DNS-01. */
+   while they are not, the networks of an audience while it is restricted,
+   the proxies while they are trusted, the addresses while they are selected,
+   TLS 1.2's cipher suites while TLS 1.2 is on (a refused TLS 1.2 keeps its
+   tick but is off), why a post-quantum or FIPS mode refuses an option while
+   that mode is selected, the DNS provider and its variables while DNS-01
+   is, the form of the chosen way to replace the certificate, the fields of
+   the chosen schedule, destination, delivery method and cloud, and all of a
+   card or a group of fields (switched) whose first field, a box or a list,
+   turns its feature off. Hidden fields stay in the form, so their values
+   are still saved and come back with the choice. The values of a DNS
+   provider's variables are the exception: they are taken only with DNS-01. */
+.board:not(:has(input[name="view"][value="hosts"]:checked)) .panel.hosts,
+.board:not(:has(input[name="view"][value="clients"]:checked)) .panel.clients,
+.board:not(:has(input[name="view"][value="networks"]:checked)) .panel.networks,
+.board:not(:has(input[name="view"][value="http"]:checked)) .panel.http,
+.board:not(:has(input[name="view"][value="tls"]:checked)) .panel.tls,
+form:not(:has(input[name="split"]:checked)):has(select[name="clients"] > option[value=""]:checked) .asks,
+form:has(input[name="split"]:checked):has(select[name="admin_clients"] > option[value=""]:checked):has(select[name="kiosk_clients"] > option[value=""]:checked) .asks,
 form:not(:has(input[name="restrict"]:checked)) .lockout,
-form:not(:has(input[name="split"]:checked)) .split,
-form:has(input[name="split"]:checked) .unsplit,
+form:not(:has(input[name="split"]:checked)) .separate,
+form:has(input[name="split"]:checked) .shared,
 form:not(:has(input[name="admin_access"][value="restrict"]:checked)) .admin-listed,
 form:not(:has(input[name="kiosk_access"][value="restrict"]:checked)) .kiosk-listed,
 form:not(:has(input[name="trust_proxies"]:checked)) .proxied,
@@ -433,9 +463,33 @@ form:has(input[name="destination"][value="local"]:checked) .remote,
 form:not(:has(option[value="graph"]:checked)) .graph,
 form:not(:has(option[value="smtp"]:checked)) .smtp,
 form:not(:has(option[value="other"]:checked)) .other,
-.switched:has(> label:first-of-type > input:not(:checked)) > :not(h2, label:first-of-type, .problem, .notice, button),
-.switched:has(> label:first-of-type > select > option[value=""]:checked) > :not(h2, label:first-of-type, .problem, .notice, button) {
+.switched:has(> label:first-of-type > input:not(:checked)) > :not(h2, legend, label:first-of-type, .problem, .notice, button),
+.switched:has(> label:first-of-type > select > option[value=""]:checked) > :not(h2, legend, label:first-of-type, .problem, .notice, button) {
   display: none;
+}
+
+/* What a choice requires of another one says whether the form's own choices
+   meet it: listed hostnames only, a matching server name, TLS 1.3 only, no
+   trusted proxies. The word stands in a column of its own, so that the
+   requirements under one another start at one place. */
+.need {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+}
+
+.need > .pass,
+form:has(input[name="restrict"]:checked) .listed > .fail,
+form:has(input[name="strict_sni"]:checked) .strict > .fail,
+form:not(:has(input[name="tls"][value="1.2"]:checked:enabled)) .modern > .fail,
+form:not(:has(input[name="trust_proxies"]:checked)) .direct > .fail {
+  display: none;
+}
+
+form:has(input[name="restrict"]:checked) .listed > .pass,
+form:has(input[name="strict_sni"]:checked) .strict > .pass,
+form:not(:has(input[name="tls"][value="1.2"]:checked:enabled)) .modern > .pass,
+form:not(:has(input[name="trust_proxies"]:checked)) .direct > .pass {
+  display: inline;
 }
 
 /* Why a mode refuses an option, on a line of its own. The script disables
@@ -499,20 +553,17 @@ summary {
 }
 
 /* A card that opens: its title, on one line with the marker, is the control.
-   A disclosure inside a card holds a procedure needed rarely. */
+   A disclosure inside a card holds what is needed rarely, such as a
+   procedure or the background of its settings. */
 details.card {
   display: block;
 
   & h2 {
     display: inline;
   }
-
-  &[open] > summary {
-    margin-block-end: var(--gap-fields);
-  }
 }
 
-.provider > details[open] > summary {
+:is(details.card, .card > details, .more > details, .provider > details)[open] > summary {
   margin-block-end: var(--gap-fields);
 }
 
@@ -946,15 +997,15 @@ legend {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+}
 
-  /* The radio button is drawn by its label, and still reached by the
-     keyboard and a screen reader. */
-  & input {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    clip-path: inset(50%);
-  }
+/* A radio button that is one of a row of buttons is drawn by its label, and
+   still reached by the keyboard and a screen reader. */
+:is(.segmented, .sections) input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
 }
 
 .source {
@@ -1876,11 +1927,17 @@ code.key {
 
 @media (forced-colors: active) {
   .segmented > label:has(> input:checked),
+  .sections > label:has(> input:checked),
   .presets .on {
     forced-color-adjust: none;
     border-color: Highlight;
     color: HighlightText;
     background: Highlight;
+  }
+
+  /* A section's name has a color of its own, which must not stay. */
+  .sections > label:has(> input:checked) > span {
+    color: inherit;
   }
 
   select {
