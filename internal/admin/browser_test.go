@@ -666,7 +666,8 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	// gets it from two pixels behind a bar, where a browser can take it for in
 	// view.
 	covered := `(async () => {
-		const bars = [...document.querySelectorAll('.save, form.notice')];
+		// The Web Server page has no Save bar while it shows its Overview.
+		const bars = [...document.querySelectorAll('.save, form.notice')].filter((bar) => bar.getClientRects().length);
 		const controls = [...document.querySelectorAll('main :is(a[href], button, input, select, textarea, summary):not(:disabled)')]
 			.filter((el) => bars.length && el.getClientRects().length && !bars.some((bar) => bar.contains(el)));
 		const found = new Set();
@@ -823,11 +824,12 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 			t.Errorf("/admin/updates at %d pixels wide: the list of components is wider than its card, or a cell than its column: %v", width, cut)
 		}
 	}
-	// The Web Server page shows one section at a time: each is measured, the
-	// client certificates with what they require of other sections, and the
-	// hostnames and the client certificates again while they are separate.
-	fits("/admin/web", `input[name="view"][value="clients"]`, "clients=required", `input[name="view"][value="networks"]`, `input[name="view"][value="http"]`,
-		`input[name="view"][value="tls"]`, `input[name="view"][value="hosts"]`, `input[name="split"]`, `input[name="view"][value="clients"]`)
+	// The Web Server page shows one section at a time: the Overview and then
+	// each tab is measured, the client certificates with what they require of
+	// other sections, and the hostnames and the client certificates again
+	// while they are separate.
+	fits("/admin/web", `input[name="view"][value="hosts"]`, `input[name="view"][value="clients"]`, "clients=required", `input[name="view"][value="networks"]`,
+		`input[name="view"][value="http"]`, `input[name="view"][value="tls"]`, `input[name="view"][value="hosts"]`, `input[name="split"]`, `input[name="view"][value="clients"]`)
 	// The list of pages, open at the entry of a page near its end, is then
 	// free to be scrolled.
 	b.Resize(1366, 768)
@@ -861,15 +863,20 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 	}
 }
 
-// The Web Server page shows the Verification card, the buttons of its
-// sections and the selected section's card, one under the other: the card's
-// facts stand one, two or three to a line, each whole, with what the card
-// folds away. No width scrolls sideways, and a button's lines stay whole. A
-// button shows its section alone, in the same place. What client
-// certificates require of other sections reads as met or not by the form's
-// choices. TLS 1.2's suites, the lockout warning, the networks, the proxies
-// and the selected addresses show only while chosen, and what is hidden,
-// with its section or by a choice, keeps its value in the form.
+// The Web Server page shows the Verification card, the tabs and the selected
+// tab's card, one under the other. The card has its buttons at the end of
+// its title's line and its facts side by side, each whole, on one line in a
+// wide window. A page opens on the Overview, which lists the settings in
+// force in as many columns as fit, with nothing reaching out of the card,
+// and has no Save bar. A tab shows its section alone, in the same place. A
+// section lists its groups in rows: each name on one line at the left of
+// its fields, and what to know about the group at the right of them in a
+// wide window and under them in a narrower one; a phone has all three under
+// one another. No width scrolls sideways, and no tab wraps its name. What
+// client certificates require of other sections reads as met or not by the
+// form's choices. TLS 1.2's suites, the lockout warning, the networks, the
+// proxies and the selected addresses show only while chosen, and what is
+// hidden, with its section or by a choice, keeps its value in the form.
 func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -896,8 +903,8 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		b.Click(`input[name="view"][value="` + section + `"]`)
 	}
 	// failing returns the conditions that do not hold, each a call of the
-	// helpers below on the Verification card, the buttons and the sections'
-	// cards, named by their last class.
+	// helpers below on the Verification card, the tabs and the cards of the
+	// sections, named by their last class.
 	failing := func(conditions ...string) any {
 		checks := make([]string, len(conditions))
 		for i, condition := range conditions {
@@ -907,42 +914,87 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			const at = {};
 			const named = (box) => box.classList[box.classList.length - 1];
 			const shown = (box) => box.getClientRects().length > 0;
-			for (const box of document.querySelectorAll('.board :is(.card, .sections)')) at[named(box)] = box.getBoundingClientRect();
+			const place = (box) => box.getBoundingClientRect();
+			for (const box of document.querySelectorAll('.board :is(.card, .tabs)')) at[named(box)] = place(box);
 			const gap = parseFloat(getComputedStyle(document.querySelector('.board')).rowGap);
 			const near = (a, b) => Math.abs(a - b) <= 1;
 			const under = (box, above) => near(at[box].top, at[above].bottom + gap) && near(at[box].left, at[above].left);
+			const all = (selector, held) => [...document.querySelectorAll(selector)].filter(shown).every(held);
+			// A tab is higher than its line by its padding.
+			const single = (line) => {
+				const style = getComputedStyle(line);
+				return place(line).height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) < 1.6 * parseFloat(style.lineHeight);
+			};
 
 			const only = (section) => [...document.querySelectorAll('.panel')].filter(shown).map(named).join() === section;
-			const facts = (n) => getComputedStyle(document.querySelector('.verified dl')).gridTemplateColumns.split(' ').length === 2 * n;
-			const single = (line) => !shown(line) || line.getBoundingClientRect().height < 1.6 * parseFloat(getComputedStyle(line).lineHeight);
-			const whole = () => [...document.querySelectorAll('.sections label > :not(input)')].every(single);
-			// The Verification card with all that it folds away.
-			const plain = () => {
-				for (const folded of document.querySelectorAll('.verified details')) folded.open = true;
-				return [...document.querySelectorAll('.verified :is(dd:not(:has(code)), p.note)')].every(single);
-			};
+			const whole = () => all('.tabs label, .rows legend', single);
+			const saves = () => shown(document.querySelector('.save'));
 			const fits = () => document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+			// Every explanation and every value that is no name, on one line,
+			// also in what a card folds away.
+			const plain = () => {
+				for (const folded of document.querySelectorAll('.board details')) folded.open = true;
+				return all('.board :is(dd:not(:has(code)), p.note)', single);
+			};
+
+			// The Verification card: its buttons beside its title, and its facts
+			// whole, on at most so many lines.
+			const headed = () => {
+				const [head, title, buttons] = ['', ' h2', ' form'].map((part) => place(document.querySelector('.verified header' + part)));
+				return buttons.top < title.bottom && near(buttons.right, head.right);
+			};
+			const brief = () => all('.glance dd', single);
+			const strip = (most) => brief() && new Set([...document.querySelectorAll('.glance > div')].map((fact) => Math.round(place(fact).top))).size <= most;
+
+			// The Overview: its groups in so many columns, all inside the card.
+			const columns = (n) => new Set([...document.querySelectorAll('.overview .sheet > div')].map((group) => Math.round(place(group).left))).size === n;
+			const inside = () => all('.overview .sheet *', (el) => place(el).left >= at.overview.left && place(el).right < at.overview.right);
+
+			// A section's rows: what to know about a group stands beside its
+			// fields or under them, or all of a row is stacked.
+			const rows = (how) => all('.rows > fieldset', (row) => {
+				const [name, fields, about] = ['legend', '.stack', '.about'].map((part) => row.querySelector(':scope > ' + part)).map((part) => part && place(part));
+				const left = place(row).left;
+				if (!near(name.left, left)) return false;
+				if (how === 'stacked') return near(fields.left, left) && fields.top >= name.bottom && (!about || near(about.left, left) && about.top >= fields.bottom);
+				if (fields.left < name.right || !near(fields.top, name.top)) return false;
+				if (!about) return true;
+				return how === 'beside' ? about.left >= fields.right && near(about.top, name.top) : near(about.left, fields.left) && about.top >= fields.bottom;
+			});
 			return [` + strings.Join(checks, ", ") + `].filter(([, held]) => !held).map(([condition]) => condition).join('; ');
 		})()`)
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
-		wants := []string{"fits()", "whole()", "only('hosts')", "under('sections', 'verified')", "under('hosts', 'sections')"}
+		wants := []string{"fits()", "whole()", "only('overview')", "under('tabs', 'verified')", "under('overview', 'tabs')", "inside()", "!saves()"}
+		// The explanations are written for a window of 1,366 pixels, and a
+		// phone has each of a row's parts under the one before.
+		rows, plain := "rows('under')", width >= 1366
 		switch {
 		case width >= 1920:
-			wants = append(wants, "facts(3)", "plain()")
+			wants, rows = append(wants, "headed()", "strip(1)", "columns(3)"), "rows('beside')"
 		case width >= 1366:
-			wants = append(wants, "facts(2)", "plain()")
+			wants = append(wants, "headed()", "strip(2)", "columns(2)")
+		case width >= 1280:
+			wants = append(wants, "headed()", "brief()", "columns(2)")
 		case width >= 768:
-			wants = append(wants, "facts(1)", "plain()")
-			// A phone has each value under its term, on as many lines as it takes.
+			wants = append(wants, "headed()", "brief()", "columns(1)")
+		default:
+			wants, rows = append(wants, "columns(1)"), "rows('stacked')"
+		}
+		if plain {
+			wants = append(wants, "plain()")
 		}
 		open(width)
 		if found := failing(wants...); found != "" {
 			t.Errorf("at %d pixels wide: %v", width, found)
 		}
-		for _, section := range []string{"clients", "networks", "http", "tls", "hosts"} {
+		for _, section := range []string{"hosts", "clients", "networks", "http", "tls"} {
 			view(section)
-			if found := failing("fits()", "only('"+section+"')", "under('"+section+"', 'sections')"); found != "" {
+			wants := []string{"fits()", "whole()", "only('" + section + "')", "under('" + section + "', 'tabs')", "saves()", rows}
+			if plain {
+				wants = append(wants, "plain()")
+			}
+			if found := failing(wants...); found != "" {
 				t.Errorf("at %d pixels wide, with the section %s selected: %v", width, section, found)
 			}
 		}
@@ -952,7 +1004,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	shown := func(selector string) bool {
 		return b.Do(`document.querySelector('`+selector+`').getClientRects().length > 0`) == true
 	}
-	// Selecting a section is no unsaved input, and sends nothing.
+	// Selecting a tab is no unsaved input, and sends nothing.
 	view("clients")
 	if b.Do(asksFirst) != false || b.Do(`new FormData(document.querySelector('form[action="/admin/web"]')).has('view')`) != false {
 		t.Error("selecting a section counts as unsaved input, or the form sends the selection")
@@ -1104,9 +1156,9 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		t.Errorf("after the preview, the page no longer shows the section that was selected: %v", found)
 	}
 
-	// The fingerprint's Copy button, with the configuration in force, copies
-	// the whole value and says so, or says it did not where the browser refuses.
-	b.Do(`document.querySelector('#active').closest('details').open = true`)
+	// The fingerprint's Copy button, on the Overview, copies the whole value
+	// and says so, or says it did not where the browser refuses.
+	view("overview")
 	origin := strings.TrimSuffix(server.URL, "/")
 	if err := b.Call("Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil); err != nil {
 		t.Fatal(err)

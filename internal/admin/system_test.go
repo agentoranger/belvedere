@@ -1561,7 +1561,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		`name="group" value="x25519" checked data-off="[name=pqc][value=require]"> X25519 (Curve25519) <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span><span class="refused fips">`,
 		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
 		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 module</dt><dd>Unavailable</dd>",
-		"<summary>Active configuration</summary>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
+		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
 		"<dt>Web server</dt><dd>Caddy v2.11.9</dd>", "<dt>Go version</dt><dd>go1.27.4</dd>",
 		"<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
 		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked> ECDHE-ECDSA with AES-128-GCM</label>`,

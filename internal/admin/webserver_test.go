@@ -42,7 +42,7 @@ func TestWebServerPageSavesTheHSTSChoices(t *testing.T) {
 		`<option value="2592000">30 days</option><option value="15552000">6 months</option>`, `<option value="63072000">2 years</option>`,
 		"Disabling HSTS sends <code>max-age=0</code>, which clears the policy.", "Restoring settings does not clear an HSTS policy in a browser.",
 		"A parent domain's HSTS policy for subdomains still applies.", "Browsers ignore the HSTS header after a certificate warning.",
-		`<fieldset class="switched">` + "\n      <legend>HTTP Strict Transport Security</legend>",
+		"<legend>HTTP Strict Transport Security</legend>\n    <div class=\"stack switched\">",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page of a new installation lacks %q", want)
@@ -221,9 +221,10 @@ func TestWebServerPageSavesTheServerNameChoice(t *testing.T) {
 }
 
 // The Verification card asks the root job for a proof or for another look
-// at the web server's program, shows what is known of the program and when,
-// the configuration in force, and what the proof made. A choice about which
-// the program gave no answer cannot be selected, and says what to do.
+// at the web server's program, and shows what is known of the program and
+// when, and what the proof made. The Overview, the first of the tabs, lists
+// the configuration in force. A choice about which the program gave no
+// answer cannot be selected, and says what to do.
 func TestWebServerPageVerificationCard(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -234,18 +235,23 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		`<form method="post" action="/admin/web/check" class="actions">`, `id="settings" data-guard="/admin/web/">`, `<section class="card verified" id="verified">`,
 		`<button form="settings" class="primary">`, `<button form="settings" name="preview" value="1">`, `<button form="settings" name="defaults" value="1">`,
 		"<dt>Capabilities</dt><dd>Unknown &middot; Caddy 2.11 assumed</dd>", "<summary>View configuration</summary>", "<dt>Last verified</dt><dd>Never</dd>",
-		"<summary>Active configuration</summary>", "The settings in force are reported within one minute.", "<summary>Recovery instructions</summary>",
-		// The sections' buttons say nothing yet, and the first is selected.
-		`<fieldset class="sections" id="sections">`, `<label><input type="radio" name="view" value="hosts" checked> <span>Hostnames</span></label>`,
-		`<label><input type="radio" name="view" value="tls"> <span>TLS</span></label>`,
+		`<section class="card panel overview" id="active">`, "<h2>Active Configuration</h2>", "The settings in force are reported within one minute.",
+		"<summary>Recovery instructions</summary>",
+		// The Overview is the selected tab.
+		`<fieldset class="tabs">`, `<label><input type="radio" name="view" value="overview" checked> Overview</label>`,
+		`<label><input type="radio" name="view" value="hosts"> Hostnames</label>`, `<label><input type="radio" name="view" value="tls"> TLS</label>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page before the root job's first answer lacks %q", want)
 		}
 	}
-	// Inside the settings' form, a selected section would be unsaved input.
-	if before, _, _ := strings.Cut(body, `<fieldset class="sections"`); strings.Count(before, "<form") != strings.Count(before, "</form>") {
-		t.Error("the sections' buttons are inside a form")
+	// Inside the settings' form, a selected tab would be unsaved input.
+	if before, _, _ := strings.Cut(body, `<fieldset class="tabs"`); strings.Count(before, "<form") != strings.Count(before, "</form>") {
+		t.Error("the tabs are inside a form")
+	}
+	// The Overview lists no settings before the root job reported them.
+	if strings.Contains(body, "<h3>Hostnames</h3>") || !strings.Contains(body, "<h3>Web Server</h3>") {
+		t.Error("before the root job's first answer, the Overview lists settings in force, or lacks the group of the web server")
 	}
 	if strings.Contains(body, `id="configuration"`) {
 		t.Error("the page shows a configuration before the root job copied one")
@@ -264,8 +270,8 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), c.said+" The result appears under Verification within one minute, or after a running update.") ||
 			after.Serial != before.Serial+1 || c.serial(after) != after.Serial || !strings.Contains(f.logs.String(), c.logged) ||
 			!strings.Contains(w.Body.String(), `id="answer" data-live="2">`) || !strings.Contains(w.Body.String(), `id="verified" data-live="2"`) ||
-			!strings.Contains(w.Body.String(), `id="sections" data-live="2"`) {
-			t.Errorf("%s: status %d, request %+v, want 200, the notice, the request at the next serial, and the card and the sections' buttons following it", do, w.Code, after)
+			!strings.Contains(w.Body.String(), `id="active" data-live="2"`) {
+			t.Errorf("%s: status %d, request %+v, want 200, the notice, the request at the next serial, and the card and the Overview following it", do, w.Code, after)
 		}
 		// Asked again before the answer, it is the same request.
 		if w := f.request("POST", "/admin/web/check", session, url.Values{"do": {do}}); w.Code != http.StatusOK || f.system.Request().Serial != after.Serial {
@@ -299,8 +305,9 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		"<dt>Capabilities</dt><dd>Confirmed &middot; ", "Passed</span> &middot; 14 handshakes &middot; 5 HTTP requests</dd>",
 		"<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>",
 		`<div class="output file"><pre id="configuration">https:// {` + "\n\t# &lt;the site&gt;\n}\n</pre></div>", `data-copy="configuration"`,
-		"<span>Hostnames</span><small>Any hostname</small></label>", "<span>Client Certificates</span><small>Disabled</small></label>",
-		"<span>Networks</span><small>All networks</small></label>", "<span>HTTP</span><small>Port 80: Redirect</small></label>", "<span>TLS</span><small>TLS 1.3</small></label>",
+		// The Overview has a group for the web server and one for each tab of the settings.
+		"<h3>Web Server</h3>", "<h3>Hostnames</h3>", "<h3>Client Certificates</h3>", "<h3>Networks</h3>", "<h3>HTTP</h3>", "<h3>TLS</h3>",
+		`<dt>Hostnames</dt><dd class="lines">Any</dd>`, "<dt>Port 80</dt><dd>Redirect to HTTPS</dd>", `<dt>TLS 1.3 cipher suites</dt><dd class="lines under"><code>`,
 		`name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -333,32 +340,33 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 	}
 }
 
-// A section's button says what is in force there in one line, or in a line
-// for each audience where the two differ, and nothing before the root job
-// has reported it.
-func TestWebServerSectionsSayWhatIsInForce(t *testing.T) {
+// A section of the settings is a card of rows: a group's name, its fields in
+// one box, and what to know about the group in another, which nothing folds
+// away.
+func TestWebServerPageListsSettingsInRows(t *testing.T) {
 	t.Parallel()
-	names, networks := []string{"visitor.example.com", "kiosk.example.com", "tablet.example.com"}, []string{"192.0.2.0/24"}
-	for want, in := range map[string]*system.Effective{
-		"Hostnames: | Client Certificates: | Networks: | HTTP: | TLS:":                                                              nil,
-		"Hostnames: Any hostname | Client Certificates: Disabled | Networks: All networks | HTTP: Port 80: Redirect | TLS: TLS 1.3": {Names: names[:1]},
-		"Hostnames: 1 hostname | Client Certificates: Required | Networks: Listed networks | HTTP: Port 80: ACME only | TLS: TLS 1.3, TLS 1.2": {
-			Restrict: true, Names: names[:1], StaffClients: system.ClientsRequired, KioskClients: system.ClientsRequired, Staff: networks, Guests: networks,
-			HTTP: system.HTTPChallenges, TLS12: true},
-		"Hostnames: 3 separate hostnames | Client Certificates: Administration: Required; Guest kiosk: Optional | " +
-			"Networks: Administration: Listed; Guest kiosk: All | HTTP: Port 80: Disabled | TLS: TLS 1.3, FIPS": {
-			Restrict: true, Names: names, Split: true, StaffNames: names[:1], KioskNames: names[1:], StaffClients: system.ClientsRequired,
-			KioskClients: system.ClientsOptional, Staff: networks, HTTP: system.HTTPOff, FIPS: true},
-		"Hostnames: 2 hostnames | Client Certificates: Administration: Disabled; Guest kiosk: Required | " +
-			"Networks: Administration: All; Guest kiosk: Listed | HTTP: Port 80: Redirect | TLS: TLS 1.3, TLS 1.2, FIPS": {
-			Restrict: true, Names: names[:2], KioskClients: system.ClientsRequired, Guests: networks, TLS12: true, FIPS: true},
+	f := setup(t)
+	body := f.request("GET", "/admin/web", f.signIn(), nil).Body.String()
+	for _, want := range []string{
+		`<section class="card rows panel hosts">`, `<section class="card rows panel clients">`, `<section class="card rows panel networks">`,
+		`<section class="card rows panel http">`, `<section class="card rows panel tls">`,
+		"<legend>Separate Hostnames</legend>\n    <div class=\"stack\">",
+		"<div class=\"about\">\n      <p class=\"note\">Requires one certificate that covers every hostname.</p>",
+		"A hostname has one policy, whatever the path.", "Up to 8 CA certificates. Trust two during a rotation.",
+		"A request from another network receives 403.", "ACME validation on port 80 is not restricted.",
+		"No network is trusted unless it is listed, private ones included.", "127.0.0.1 always listens, for this server's own checks.",
+		"The verification does not show that UDP port 443 is reachable from the network.", "A redirect keeps the host, the path, and the query.",
+		"While the hostnames are restricted, only a listed hostname is redirected.", "TLS 1.2 is for clients that cannot use TLS 1.3.",
+		"Client certificates require TLS 1.3 only.", "The mode covers the web server alone.",
+		"Required refuses clients without a hybrid group, such as older browsers.", "A hybrid group combines a classical curve with ML-KEM.",
+		"A classical group serves clients that offer no hybrid group.",
 	} {
-		var said []string
-		for _, section := range sections(in) {
-			said = append(said, strings.TrimSpace(section.Name+": "+strings.Join(section.Now, "; ")))
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
 		}
-		if got := strings.Join(said, " | "); got != want {
-			t.Errorf("the sections of %+v say %q, want %q", in, got, want)
-		}
+	}
+	// A group outside the row's two boxes would stand in no column of its row.
+	if groups, boxes := strings.Count(body, "<legend>")-1, strings.Count(body, "</legend>\n    <div class=\"stack"); groups != boxes || boxes == 0 {
+		t.Errorf("the page has %d groups of settings and %d with their fields in a box, want one box in each", groups, boxes)
 	}
 }

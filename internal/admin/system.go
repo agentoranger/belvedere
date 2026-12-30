@@ -153,15 +153,6 @@ type webPage struct {
 	// Key describes the served certificate's key, which the TLS 1.2 suites
 	// and FIPS mode depend on.
 	Key string
-	// Sections are the parts of the settings, of which the page shows one.
-	Sections []section
-}
-
-// section is one part of the Web Server page's settings, as the button that
-// selects it shows it: Now says in a line or two what is in force there.
-type section struct {
-	ID, Name string
-	Now      []string
 }
 
 // clientMode names a choice of client authentication as the page reports it.
@@ -173,57 +164,6 @@ func clientMode(mode string) string {
 		return "Optional"
 	}
 	return "Disabled"
-}
-
-// sections returns the parts of the Web Server page's settings with what is
-// in force in each, or with nothing before the root job has reported it. A
-// line is short enough for a fifth of a laptop's window, and the two
-// audiences get a line each only where they differ.
-func sections(e *system.Effective) []section {
-	list := []section{{ID: "hosts", Name: "Hostnames"}, {ID: "clients", Name: "Client Certificates"},
-		{ID: "networks", Name: "Networks"}, {ID: "http", Name: "HTTP"}, {ID: "tls", Name: "TLS"}}
-	if e == nil {
-		return list
-	}
-	each := func(staff, kiosk string) []string {
-		return []string{"Administration: " + staff, "Guest kiosk: " + kiosk}
-	}
-	list[0].Now = []string{"Any hostname"}
-	switch {
-	case e.Split:
-		list[0].Now[0] = counted(len(e.StaffNames)+len(e.KioskNames), "separate hostname")
-	case e.Restrict:
-		list[0].Now[0] = counted(len(e.Names), "hostname")
-	}
-	list[1].Now = []string{clientMode(e.StaffClients)}
-	if e.StaffClients != e.KioskClients {
-		list[1].Now = each(clientMode(e.StaffClients), clientMode(e.KioskClients))
-	}
-	allowed := func(networks []string) string {
-		if len(networks) == 0 {
-			return "All"
-		}
-		return "Listed"
-	}
-	list[2].Now = []string{allowed(e.Staff) + " networks"}
-	if allowed(e.Staff) != allowed(e.Guests) {
-		list[2].Now = each(allowed(e.Staff), allowed(e.Guests))
-	}
-	list[3].Now = []string{"Port 80: Redirect"}
-	switch e.HTTP {
-	case system.HTTPChallenges:
-		list[3].Now[0] = "Port 80: ACME only"
-	case system.HTTPOff:
-		list[3].Now[0] = "Port 80: Disabled"
-	}
-	list[4].Now = []string{"TLS 1.3"}
-	if e.TLS12 {
-		list[4].Now[0] += ", TLS 1.2"
-	}
-	if e.FIPS {
-		list[4].Now[0] += ", FIPS"
-	}
-	return list
 }
 
 // authority is a client CA certificate as the page shows it.
@@ -368,7 +308,6 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 	if v := reported.Verified; v != nil {
 		page.Verified = &verified{Verification: *v, When: h.when(r, v.At), Print: pairs(v.Fingerprint)}
 	}
-	page.Sections = sections(page.InForce)
 	return page
 }
 

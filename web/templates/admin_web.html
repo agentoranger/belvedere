@@ -7,43 +7,59 @@ force follows it until then. */ -}}
 
 {{/* What the root job reports is outside the settings' form, so it is renewed
 while the form holds unsaved input: the Verification card, which holds a form
-of its own, and the buttons of the sections. A section's button is a radio
-button of no form, so selecting one is no unsaved input, and the style sheet
-shows the selected section's card alone. The form's cards are laid out with
-them. */ -}}
+of its own, and the Overview. A tab is a radio button of no form, so selecting
+one is no unsaved input, and the style sheet shows the selected tab's card
+alone. The form's cards are laid out with them. */ -}}
 <div class="cards">
   <div class="board web">
   <section class="card verified" id="verified"{{if $follows}} data-live="2"{{end}}>
-  <h2>Verification</h2>
-  <dl>
-    {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}</dd>
-    <dt>Result</dt><dd>{{with .Problem}}<span class="fail">{{icon "deny"}}Failed</span>: {{.}}{{else}}<span class="pass">{{icon "complete"}}Passed</span> &middot; {{count $.Verified.Checks "handshake" "handshakes"}}{{with $.Verified.Requests}} &middot; {{count . "HTTP request" "HTTP requests"}}{{end}}{{end}}</dd>
-    {{if eq .QUIC "passed"}}<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>
-    {{else if eq .QUIC "untested"}}<dt>HTTP/3</dt><dd>Advertised &middot; Connectivity not tested</dd>{{end}}{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
-    {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
-    <dt>Capabilities</dt><dd>{{if eq .Caps.State "confirmed"}}Confirmed{{with .Asked}} &middot; {{.}}{{end}}{{else if eq .Caps.State "stale"}}<span class="due">Stale</span> &middot; {{with .Asked}}{{.}}{{else}}never confirmed{{end}}{{else}}Unknown &middot; Caddy 2.11 assumed{{end}}</dd>
-    {{with .InForce}}{{if .FIPS}}<dt>Approved mode</dt><dd>{{with $.Verified}}{{if .Problem}}Not verified{{else}}Verified{{end}}{{else}}Not verified{{end}}</dd>{{end}}{{end}}
-    <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
-    {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}{{end}}
+  <header>
+    <h2>Verification</h2>
+    <form method="post" action="/admin/web/check" class="actions">
+      <button name="do" value="verify">{{icon "verified"}}<span>Verify now</span></button>
+      <button name="do" value="refresh">{{icon "sync"}}<span>Refresh capabilities</span></button>
+    </form>
+  </header>
+  <dl class="glance">
+    {{with .Verified}}<div><dt>Result</dt><dd>{{with .Problem}}<span class="fail">{{icon "deny"}}Failed</span>: {{.}}{{else}}<span class="pass">{{icon "complete"}}Passed</span> &middot; {{count $.Verified.Checks "handshake" "handshakes"}}{{with $.Verified.Requests}} &middot; {{count . "HTTP request" "HTTP requests"}}{{end}}{{end}}</dd></div>
+    <div><dt>Last verified</dt><dd>{{.When}}</dd></div>{{else}}<div><dt>Last verified</dt><dd>Never</dd></div>{{end}}
+    {{with .Answer.Caddy}}<div><dt>Web server</dt><dd>Caddy {{.}}</dd></div>{{end}}
+    <div><dt>Capabilities</dt><dd>{{if eq .Caps.State "confirmed"}}Confirmed{{with .Asked}} &middot; {{.}}{{end}}{{else if eq .Caps.State "stale"}}<span class="due">Stale</span> &middot; {{with .Asked}}{{.}}{{else}}never confirmed{{end}}{{else}}Unknown &middot; Caddy 2.11 assumed{{end}}</dd></div>
+    {{with .Verified}}{{if not .Problem}}<div><dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd></div>{{end}}{{end}}
   </dl>
   {{with .Problem}}<p class="problem">{{.}}</p>{{end}}
   {{with .Caps.Problem}}<p class="notice">{{.}}</p>{{end}}
-  <form method="post" action="/admin/web/check" class="actions">
-    <button name="do" value="verify">{{icon "verified"}}<span>Verify now</span></button>
-    <button name="do" value="refresh">{{icon "sync"}}<span>Refresh capabilities</span></button>
-  </form>
-  <div class="more">
-  <details>
-    <summary>Active configuration</summary>
-    <div class="stack wide">
-    <dl id="active">{{with .InForce}}{{template "effective" .}}{{end}}
-      {{with .Caps.Go}}<dt>Go version</dt><dd>{{.}}</dd>{{end}}
-      <dt>FIPS 140-3 module</dt><dd>{{if .Unavailable}}Unavailable{{else}}{{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
-      {{with .Verified}}<dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Print}}</code> {{template "copy" "fingerprint"}}</dd>{{end}}
-    </dl>
-    {{if not (or .InForce .Problem)}}<p class="note">The settings in force are reported within one minute.</p>{{end}}
+  </section>
+
+  <fieldset class="tabs">
+    <legend>Section</legend>
+    <label><input type="radio" name="view" value="overview" checked> Overview</label>
+    <label><input type="radio" name="view" value="hosts"> Hostnames</label>
+    <label><input type="radio" name="view" value="clients"> Client Certificates</label>
+    <label><input type="radio" name="view" value="networks"> Networks</label>
+    <label><input type="radio" name="view" value="http"> HTTP</label>
+    <label><input type="radio" name="view" value="tls"> TLS</label>
+  </fieldset>
+
+  <section class="card panel overview" id="active"{{if $follows}} data-live="2"{{end}}>
+  <h2>Active Configuration</h2>
+  {{if not (or .InForce .Problem)}}<p class="note">The settings in force are reported within one minute.</p>{{end}}
+  <div class="sheet">
+    <div>
+      <h3>Web Server</h3>
+      <dl>
+        <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
+        {{with .Verified}}<dt>SHA-256 Fingerprint</dt><dd><code class="print" id="fingerprint">{{.Print}}</code> {{template "copy" "fingerprint"}}</dd>
+        {{if eq .QUIC "passed"}}<dt>HTTP/3</dt><dd>Advertised &middot; QUIC verified locally</dd>
+        {{else if eq .QUIC "untested"}}<dt>HTTP/3</dt><dd>Advertised &middot; Connectivity not tested</dd>{{end}}{{end}}
+        {{with .InForce}}{{if .FIPS}}<dt>Approved mode</dt><dd>{{with $.Verified}}{{if .Problem}}Not verified{{else}}Verified{{end}}{{else}}Not verified{{end}}</dd>{{end}}{{end}}
+        {{with .Caps.Go}}<dt>Go version</dt><dd>{{.}}</dd>{{end}}
+        <dt>FIPS 140-3 module</dt><dd>{{if .Unavailable}}Unavailable{{else}}{{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
+      </dl>
     </div>
-  </details>
+    {{with .InForce}}{{template "effective" .}}{{end}}
+  </div>
+  <div class="more">
   <details>
     <summary>View configuration</summary>
     <div class="stack wide">
@@ -63,19 +79,14 @@ them. */ -}}
   </div>
   </section>
 
-  <fieldset class="sections" id="sections"{{if $follows}} data-live="2"{{end}}>
-    <legend>Section</legend>
-    {{range $i, $s := .Sections}}<label><input type="radio" name="view" value="{{.ID}}"{{if not $i}} checked{{end}}> <span>{{.Name}}</span>{{range .Now}}<small>{{.}}</small>{{end}}</label>
-    {{end}}
-  </fieldset>
-
+  {{/* A group of settings is one row: its name, its fields, and what to know
+  about it, which stands beside the fields in a wide window. */ -}}
   <form method="post" action="/admin/web" id="settings" data-guard="/admin/web/">
-  <section class="card panel hosts">
+  <section class="card rows panel hosts">
   <h2>Hostnames</h2>
-  <div class="columns">
-    <div class="stack wide">
-    <fieldset>
-      <legend>Accepted Hostnames</legend>
+  <fieldset>
+    <legend>Accepted Hostnames</legend>
+    <div class="stack">
       <dl>
         <dt>Default</dt><dd>Any hostname or IP address.</dd>
         <dt>Current</dt><dd><code>{{.Here}}</code></dd>
@@ -85,11 +96,15 @@ them. */ -}}
       <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for other hostnames are dropped.</small></label>
       <p class="notice lockout">Save from a hostname included in the list.</p>
       <label class="choice"><input type="checkbox" name="strict_sni"{{if .Web.StrictSNI}} checked{{end}}> Require matching TLS server name (SNI) <small>A Host header that differs is refused (421).</small></label>
-    </fieldset>
     </div>
-    <div class="stack wide">
-    <fieldset>
-      <legend>Separate Hostnames</legend>
+    <div class="about">
+      <p class="note">A required TLS server name is recommended when every listed hostname is a DNS name.</p>
+      <p class="note">It refuses clients that connect by IP address.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Separate Hostnames</legend>
+    <div class="stack">
       <label class="choice"><input type="checkbox" name="split"{{if .Web.Split}} checked{{end}}> Separate administration and kiosk hostnames <small>Each hostname serves one audience.</small></label>
       <label class="separate">Administration hostnames <small>One per line.</small>
         <textarea name="admin_names" aria-describedby="admin-names-hint" rows="2" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="admin.example.com">{{.AdminNames}}</textarea></label>
@@ -100,27 +115,20 @@ them. */ -}}
       <p class="note separate">Every listed hostname belongs to exactly one of the two.</p>
       <p class="note need listed separate">{{template "need"}}Requires listed hostnames only.</p>
       <p class="note need strict separate">{{template "need"}}Requires a matching TLS server name.</p>
-      <p class="note separate">Requires one certificate that covers every hostname.</p>
-      <p class="note separate">Let's Encrypt is disabled first: it covers one hostname.</p>
       <p class="notice separate">Save from an Administration hostname.</p>
-    </fieldset>
     </div>
-  </div>
-  <details>
-    <summary>About these settings</summary>
-    <div class="stack wide">
-    <p class="note">A required TLS server name is recommended when every listed hostname is a DNS name.</p>
-    <p class="note">It refuses clients that connect by IP address.</p>
+    <div class="about">
+      <p class="note">Requires one certificate that covers every hostname.</p>
+      <p class="note">Let's Encrypt is disabled first: it covers one hostname.</p>
     </div>
-  </details>
+  </fieldset>
   </section>
 
-  <section class="card panel clients">
+  <section class="card rows panel clients">
   <h2>Client Certificates</h2>
-  <div class="columns">
-    <div class="stack wide">
-    <fieldset>
-      <legend>Client Authentication</legend>
+  <fieldset>
+    <legend>Client Authentication</legend>
+    <div class="stack">
       <label class="shared">All hostnames <select name="clients" aria-describedby="clients-hint">{{range .Clients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <label class="separate">Administration hostnames <select name="admin_clients" aria-describedby="clients-hint">{{range .AdminClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <label class="separate">Guest kiosk hostnames <select name="kiosk_clients" aria-describedby="clients-hint">{{range .KioskClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
@@ -130,11 +138,15 @@ them. */ -}}
       <p class="note need strict asks">{{template "need"}}Requires a matching TLS server name.</p>
       <p class="note need modern asks">{{template "need"}}Requires TLS 1.3 only.</p>
       <p class="note need direct asks">{{template "need"}}Requires no trusted proxies.</p>
-    </fieldset>
     </div>
-    <div class="stack wide">
-    {{range .Authorities}}<fieldset>
-      <legend>Trusted CA Certificate</legend>
+    <div class="about">
+      <p class="note">A hostname has one policy, whatever the path.</p>
+      <p class="note">A certificate adds to sign-in and enrollment and replaces neither.</p>
+    </div>
+  </fieldset>
+  {{range .Authorities}}<fieldset>
+    <legend>Trusted CA Certificate</legend>
+    <div class="stack">
       <dl>
         <dt>Subject</dt><dd>{{.Subject}}</dd>
         <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
@@ -146,36 +158,31 @@ them. */ -}}
       <label class="choice separate"><input type="checkbox" name="ca_admin" value="{{.Print}}"{{if .Admin}} checked{{end}}> Trust for Administration hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_kiosk" value="{{.Print}}"{{if .Kiosk}} checked{{end}}> Trust for Guest kiosk hostnames</label>
       <label class="choice"><input type="checkbox" name="ca_remove" value="{{.Print}}"{{if .Remove}} checked{{end}}> Remove this CA certificate</label>
-    </fieldset>
-    {{end}}<fieldset>
-      <legend>Add a CA Certificate</legend>
+    </div>
+  </fieldset>
+  {{end}}<fieldset>
+    <legend>Add a CA Certificate</legend>
+    <div class="stack">
       <label>CA certificate <small>PEM text of one certificate.</small>
         <textarea name="ca_new" aria-describedby="ca-new-hint" rows="3" maxlength="16384" spellcheck="false" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----">{{.Pasted}}</textarea></label>
       <p class="note" id="ca-new-hint">The authority's certificate, never a private key.</p>
       <label class="choice shared"><input type="checkbox" name="ca_shared" value="new"{{if .New.Shared}} checked{{end}}> Trust for all hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_admin" value="new"{{if .New.Admin}} checked{{end}}> Trust for Administration hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_kiosk" value="new"{{if .New.Kiosk}} checked{{end}}> Trust for Guest kiosk hostnames</label>
-    </fieldset>
     </div>
-  </div>
-  <details>
-    <summary>About these settings</summary>
-    <div class="stack wide">
-    <p class="note">A hostname has one policy, whatever the path.</p>
-    <p class="note">A certificate adds to sign-in and enrollment and replaces neither.</p>
-    <p class="note">Up to 8 CA certificates. Trust two during a rotation.</p>
-    <p class="note">No revocation list is checked. Remove a CA to end its trust.</p>
-    <p class="note">A CA certificate that expires verifies no client.</p>
+    <div class="about">
+      <p class="note">Up to 8 CA certificates. Trust two during a rotation.</p>
+      <p class="note">No revocation list is checked. Remove a CA to end its trust.</p>
+      <p class="note">A CA certificate that expires verifies no client.</p>
     </div>
-  </details>
+  </fieldset>
   </section>
 
-  <section class="card panel networks">
+  <section class="card rows panel networks">
   <h2>Networks</h2>
-  <div class="columns">
-    <div class="stack wide">
-    <fieldset>
-      <legend>Administration Access</legend>
+  <fieldset>
+    <legend>Administration Access</legend>
+    <div class="stack">
       <dl>
         <dt>This browser</dt><dd>{{if .Client}}<code>{{.Client}}</code>{{else}}Not determined{{end}}</dd>
       </dl>
@@ -185,26 +192,43 @@ them. */ -}}
         <textarea name="admin_networks" aria-describedby="admin-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.0/24">{{.AdminNetworks}}</textarea></label>
       <p class="note" id="admin-networks-hint">Every staff page, for Hosts and Administrators.</p>
       <p class="notice admin-listed">Save from an address included in the list.</p>
-    </fieldset>
-    <fieldset>
-      <legend>Guest Kiosk Access</legend>
+    </div>
+    <div class="about">
+      <p class="note">A request from another network receives 403.</p>
+      <p class="note">Style sheets, scripts, logos and <code>/healthz</code> stay open to all networks.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Guest Kiosk Access</legend>
+    <div class="stack">
       <label class="choice"><input type="radio" name="kiosk_access" value=""{{if not .Web.KioskRestrict}} checked{{end}}> Allow all networks (default)</label>
       <label class="choice"><input type="radio" name="kiosk_access" value="restrict"{{if .Web.KioskRestrict}} checked{{end}}> Restrict to listed networks</label>
       <label class="kiosk-listed">Guest kiosk networks <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="kiosk_networks" aria-describedby="kiosk-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="198.51.100.0/24">{{.KioskNetworks}}</textarea></label>
       <p class="note" id="kiosk-networks-hint">The tablet's page, its enrollment and check-in.</p>
-    </fieldset>
     </div>
-    <div class="stack wide">
-    <fieldset>
-      <legend>Reverse Proxy</legend>
+    <div class="about">
+      <p class="note">ACME validation on port 80 is not restricted.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Reverse Proxy</legend>
+    <div class="stack">
       <label class="choice"><input type="checkbox" name="trust_proxies"{{if .Web.TrustProxies}} checked{{end}}> Trust requests from listed proxies <small>Their X-Forwarded-For header names the client.</small></label>
       <label class="proxied">Trusted proxies <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="proxies" aria-describedby="proxies-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.10">{{.Proxies}}</textarea></label>
       <p class="note proxied" id="proxies-hint">List only proxies that set or append to X-Forwarded-For.</p>
-    </fieldset>
-    <fieldset>
-      <legend>Listening Addresses</legend>
+    </div>
+    <div class="about">
+      <p class="note">The X-Forwarded-For header is read from the right, past listed proxies only.</p>
+      <p class="note">No network is trusted unless it is listed, private ones included.</p>
+      <p class="note">A proxy that terminates TLS presents its own connection here.</p>
+      <p class="note">Server name and client certificate checks then see the proxy.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Listening Addresses</legend>
+    <div class="stack">
       <dl>
         <dt>This server</dt><dd class="lines">{{range .Local}}<code>{{.}}</code>{{else}}Not determined{{end}}</dd>
       </dl>
@@ -214,106 +238,126 @@ them. */ -}}
       <label class="choice"><input type="radio" name="listen" value="selected"{{if eq .Web.Listen "selected"}} checked{{end}}> Selected addresses</label>
       <label class="selected">Selected addresses <small>One address of this server per line, up to 16.</small>
         <textarea name="addresses" rows="3" maxlength="1024" spellcheck="false" autocomplete="off" placeholder="192.0.2.5">{{.Addresses}}</textarea></label>
-    </fieldset>
     </div>
-  </div>
-  <details>
-    <summary>About these settings</summary>
-    <div class="stack wide">
-    <p class="note">A request from another network receives 403.</p>
-    <p class="note">Style sheets, scripts, logos and <code>/healthz</code> stay open to all networks.</p>
-    <p class="note">ACME validation on port 80 is not restricted.</p>
-    <p class="note">The X-Forwarded-For header is read from the right, past listed proxies only.</p>
-    <p class="note">No network is trusted unless it is listed, private ones included.</p>
-    <p class="note">A proxy that terminates TLS presents its own connection here.</p>
-    <p class="note">Server name and client certificate checks then see the proxy.</p>
-    <p class="note">Listening addresses apply to TCP ports 443 and 80, and to UDP port 443.</p>
-    <p class="note">127.0.0.1 always listens, for this server's own checks.</p>
+    <div class="about">
+      <p class="note">Listening addresses apply to TCP ports 443 and 80, and to UDP port 443.</p>
+      <p class="note">127.0.0.1 always listens, for this server's own checks.</p>
     </div>
-  </details>
+  </fieldset>
   </section>
 
-  <section class="card panel http">
+  <section class="card rows panel http">
   <h2>HTTP</h2>
-  <div class="columns">
-    <div class="stack wide">
-    <fieldset>
-      <legend>HTTP/3</legend>
+  <fieldset>
+    <legend>HTTP/3</legend>
+    <div class="stack">
       <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Listens on UDP port 443.</small></label>
-    </fieldset>
-    <fieldset>
-      <legend>Port 80</legend>
+    </div>
+    <div class="about">
+      <p class="note">The verification does not show that UDP port 443 is reachable from the network.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Port 80</legend>
+    <div class="stack">
       <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS (default)</label>
       <label class="choice"><input type="radio" name="http" value="acme"{{if eq .Web.HTTP "acme"}} checked{{end}}> ACME challenges only <small>Every other request receives 404.</small></label>
       <label class="choice"><input type="radio" name="http" value="off"{{if eq .Web.HTTP "off"}} checked{{end}}> Disabled <small>HTTP-01 validation requires port 80.</small></label>
-    </fieldset>
-    <fieldset>
-      <legend>Compression</legend>
-      {{range .Compress}}<label class="choice"><input type="checkbox" name="compress" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
-      {{end}}
-    </fieldset>
     </div>
-    <div class="stack wide">
-    <fieldset class="switched">
-      <legend>HTTP Strict Transport Security</legend>
+    <div class="about">
+      <p class="note">A redirect keeps the host, the path, and the query.</p>
+      <p class="note">While the hostnames are restricted, only a listed hostname is redirected.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>HTTP Strict Transport Security</legend>
+    <div class="stack switched">
       <label class="choice"><input type="checkbox" name="hsts"{{if .HSTS}} checked{{end}}> Enable HSTS <small>Browsers use only HTTPS for this hostname.</small></label>
       <label>Max age <select name="hsts_age" aria-describedby="hsts-hint">{{range .Ages}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <p class="note" id="hsts-hint">A browser keeps the policy for this time.</p>
       <label class="choice"><input type="checkbox" name="hsts_subdomains"{{if .Subdomains}} checked{{end}}> Include subdomains <small>Applies to every subdomain of this hostname.</small></label>
-    </fieldset>
-    <fieldset>
-      <legend>Timeouts</legend>
+    </div>
+    <div class="about">
+      <p class="note">Disabling HSTS sends <code>max-age=0</code>, which clears the policy.</p>
+      <p class="note">Restoring settings does not clear an HSTS policy in a browser.</p>
+      <p class="note">A parent domain's HSTS policy for subdomains still applies.</p>
+      <p class="note">Browsers ignore the HSTS header after a certificate warning.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Compression</legend>
+    <div class="stack">
+      {{range .Compress}}<label class="choice"><input type="checkbox" name="compress" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
+      {{end}}
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Timeouts</legend>
+    <div class="stack">
       <label>Request headers <select name="header_timeout" aria-describedby="timeouts-hint">{{range .Headers}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <label>Idle connections <select name="idle_timeout" aria-describedby="timeouts-hint">{{range .Idles}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <p class="note" id="timeouts-hint">Uploads and downloads have separate limits.</p>
-    </fieldset>
     </div>
-  </div>
-  <details>
-    <summary>About these settings</summary>
-    <div class="stack wide">
-    <p class="note">Disabling HSTS sends <code>max-age=0</code>, which clears the policy.</p>
-    <p class="note">Restoring settings does not clear an HSTS policy in a browser.</p>
-    <p class="note">A parent domain's HSTS policy for subdomains still applies.</p>
-    <p class="note">Browsers ignore the HSTS header after a certificate warning.</p>
-    </div>
-  </details>
+  </fieldset>
   </section>
 
-  <section class="card panel tls">
+  <section class="card rows panel tls">
   <h2>TLS</h2>
-  <div class="columns">
-    <div class="stack wide">
-    <fieldset>
-      <legend>Versions</legend>
+  <fieldset>
+    <legend>Versions</legend>
+    <div class="stack">
       <label class="choice"><input type="radio" name="tls" value="1.3"{{if not .Web.TLS12}} checked{{end}}> TLS 1.3 only (recommended)</label>
       <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}{{template "refused-by" "require"}}> TLS 1.3 and TLS 1.2 <small>{{template "pqc" "require"}}</small></label>
-    </fieldset>
-    <fieldset>
-      <legend>FIPS 140-3 Mode</legend>
+    </div>
+    <div class="about">
+      <p class="note">TLS 1.2 is for clients that cannot use TLS 1.3.</p>
+      <p class="note">Client certificates require TLS 1.3 only.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>FIPS 140-3 Mode</legend>
+    <div class="stack">
       <label class="choice"><input type="radio" name="fips" value=""{{if not .Web.FIPS}} checked{{end}}> Disabled</label>
       <label class="choice"><input type="radio" name="fips" value="required"{{if .Web.FIPS}} checked{{end}}{{if and .Unavailable (not .Web.FIPS)}} disabled{{end}}> Required <small>Approved algorithms only.</small></label>
       <p class="note">{{with .Unavailable}}Unavailable: {{.}}{{else}}Available. Approved mode is verified at each restart.{{end}}</p>
       {{if and .Caps.Caddy (not .Caps.Build)}}<p class="note">An update builds Caddy with a validated module.</p>{{end}}
-    </fieldset>
-    <fieldset>
-      <legend>Post-Quantum Key Exchange</legend>
+    </div>
+    <div class="about">
+      <p class="note">The mode covers the web server alone.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Post-Quantum Key Exchange</legend>
+    <div class="stack">
       {{range .Modes}}<label class="choice"><input type="radio" name="pqc" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
       {{end}}
-    </fieldset>
     </div>
-    <div class="stack wide">
-    <fieldset class="groups">
-      <legend>Hybrid Key Exchange</legend>
+    <div class="about">
+      <p class="note">Required refuses clients without a hybrid group, such as older browsers.</p>
+    </div>
+  </fieldset>
+  <fieldset class="groups">
+    <legend>Hybrid Key Exchange</legend>
+    <div class="stack">
       {{range .Groups}}{{if hybrid .Value}}{{template "group" .}}{{end}}{{end}}
-    </fieldset>
-    <fieldset class="groups">
-      <legend>Classical Key Exchange</legend>
+    </div>
+    <div class="about">
+      <p class="note">A hybrid group combines a classical curve with ML-KEM.</p>
+    </div>
+  </fieldset>
+  <fieldset class="groups">
+    <legend>Classical Key Exchange</legend>
+    <div class="stack">
       {{range .Groups}}{{if not (hybrid .Value)}}{{template "group" .}}{{end}}{{end}}
       <p class="note">Select at least one group, hybrid or classical.</p>
-    </fieldset>
-    <fieldset class="suites">
-      <legend>Cipher Suites</legend>
+    </div>
+    <div class="about">
+      <p class="note">A classical group serves clients that offer no hybrid group.</p>
+    </div>
+  </fieldset>
+  <fieldset class="suites">
+    <legend>Cipher Suites</legend>
+    <div class="stack">
       <dl>
         <dt>TLS 1.3</dt><dd>Managed by Caddy</dd>
         <dt>TLS 1.2</dt><dd><span class="tls13">Disabled</span><span class="tls12">Enabled</span></dd>
@@ -321,9 +365,8 @@ them. */ -}}
       <p class="note tls12">At least one must match the certificate's key.</p>
       {{range .Suites}}<label class="choice tls12"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if .Off}} <small>{{template "unsupported" .}}</small>{{else if not (fips .Value)}} <small>{{template "not-fips"}}</small>{{end}}</label>
       {{end}}
-    </fieldset>
     </div>
-  </div>
+  </fieldset>
   </section>
   </form>
   </div>
@@ -332,8 +375,9 @@ them. */ -}}
   the script would then replace with what was typed into it. */ -}}
   <div class="slot">{{with .Preview}}<section class="card" id="preview">
   <h2>Preview</h2>
-  <dl>{{template "effective" .}}
-  {{with $.Refuses}}<dt>Refuses</dt><dd class="lines">{{range .}}<span>{{.}}</span>{{end}}</dd>{{end}}</dl>
+  <div class="sheet">{{template "effective" .}}
+  </div>
+  {{with $.Refuses}}<dl><dt>Refuses</dt><dd class="lines">{{range .}}<span>{{.}}</span>{{end}}</dd></dl>{{end}}
   {{range $.Notes}}<p class="notice">{{.}}</p>
   {{end}}  {{if $.Refuses}}<p class="notice">Saving these settings requires confirmation within 3 minutes.</p>{{end}}
   <p class="note">Not saved. Save to apply these settings.</p>
@@ -349,10 +393,10 @@ them. */ -}}
 {{/* A choice the installed web server lacks says so in place of its note; one
 the selected policy refuses says why while that policy is selected. */}}
 {{define "group"}}{{$mode := "require"}}{{if hybrid .Value}}{{$mode = "off"}}{{end -}}
-    <label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{else}}{{template "refused-by" $mode}}{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
-    {{- if .Off}}{{template "unsupported" .}}{{else}}{{.Note}}{{template "pqc" $mode}}
-    {{- if not (fips .Value)}}{{template "not-fips"}}{{end}}{{end}}</small></label>
-    {{end}}
+      <label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{else}}{{template "refused-by" $mode}}{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
+      {{- if .Off}}{{template "unsupported" .}}{{else}}{{.Note}}{{template "pqc" $mode}}
+      {{- if not (fips .Value)}}{{template "not-fips"}}{{end}}{{end}}</small></label>
+      {{end}}
 {{define "unsupported"}}{{if .Open}}Not determined yet. Select Refresh capabilities.{{else}}Unsupported by the installed web server.{{end}}{{end}}
 {{/* The post-quantum mode that refuses a choice disables it, by the script, and
 says so while selected. */}}
@@ -362,22 +406,49 @@ says so while selected. */}}
 {{/* A requirement that another section meets or not: the style sheet shows the
 one of the two words that the form's choices make true. */}}
 {{define "need"}}<span class="pass">{{icon "complete"}}Met</span><span class="fail">{{icon "deny"}}Not met</span>{{end}}
+{{/* A policy as the Overview and a preview list it: a titled group for each
+tab of the settings, in that order. */}}
 {{define "effective"}}
-  <dt>Listening ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
-  <dt>HTTP versions</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
-  <dt>Port 80</dt><dd>{{if eq .HTTP "off"}}Disabled{{else if eq .HTTP "acme"}}ACME challenges only{{else}}Redirect to HTTPS{{end}}</dd>
-  <dt>HSTS header</dt><dd><code>{{.HSTS}}</code></dd>
-  <dt>Hostnames</dt><dd class="lines">{{if .Split}}{{range .StaffNames}}<span><code>{{.}}</code> Administration</span>{{end}}{{range .KioskNames}}<span><code>{{.}}</code> Guest kiosk</span>{{end}}{{else if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
-  <dt>Client certificates</dt><dd class="lines">{{if .Split}}<span>Administration: {{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span><span>Guest kiosk: {{clients .KioskClients}}{{with .KioskTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span>{{else}}{{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}{{end}}</dd>
-  <dt>TLS server name</dt><dd>{{if .StrictSNI}}Must match the Host header{{else}}Not required{{end}}</dd>
-  <dt>Administration networks</dt><dd class="lines">{{range .Staff}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
-  <dt>Guest kiosk networks</dt><dd class="lines">{{range .Guests}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
-  <dt>Trusted proxies</dt><dd class="lines">{{range .Proxies}}<code>{{.}}</code>{{else}}None{{end}}</dd>
-  <dt>Listening addresses</dt><dd class="lines">{{if eq .Listen "ipv4"}}IPv4 only{{else if eq .Listen "ipv6"}}IPv6 only{{else}}{{range .Addresses}}<code>{{.}}</code>{{else}}All{{end}}{{end}}</dd>
-  <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3, TLS 1.2{{else}}TLS 1.3{{end}}</dd>
-  <dt>FIPS 140-3 mode</dt><dd>{{if .FIPS}}Enabled{{else}}Disabled{{end}}</dd>
-  <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Disabled{{end}}</dd>
-  <dt>Key exchange</dt><dd class="lines">{{range .Groups}}<code>{{group .}}</code>{{end}}</dd>
-  <dt>TLS 1.3 cipher suites</dt><dd class="lines">{{range .TLS13}}<code>{{.}}</code>{{end}}</dd>
-  {{if .TLS12}}<dt>TLS 1.2 cipher suites</dt><dd class="lines">{{range .Suites}}<code>{{.}}</code>{{end}}</dd>{{end}}
+    <div>
+      <h3>Hostnames</h3>
+      <dl>
+        <dt>Hostnames</dt><dd class="lines">{{if .Split}}{{range .StaffNames}}<span><code>{{.}}</code> Administration</span>{{end}}{{range .KioskNames}}<span><code>{{.}}</code> Guest kiosk</span>{{end}}{{else if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
+        <dt>TLS server name</dt><dd>{{if .StrictSNI}}Must match the Host header{{else}}Not required{{end}}</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Client Certificates</h3>
+      <dl>
+        <dt>Client certificates</dt><dd class="lines">{{if .Split}}<span>Administration: {{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span><span>Guest kiosk: {{clients .KioskClients}}{{with .KioskTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span>{{else}}{{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}{{end}}</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Networks</h3>
+      <dl>
+        <dt>Administration networks</dt><dd class="lines">{{range .Staff}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
+        <dt>Guest kiosk networks</dt><dd class="lines">{{range .Guests}}<code>{{.}}</code>{{else}}Any{{end}}</dd>
+        <dt>Trusted proxies</dt><dd class="lines">{{range .Proxies}}<code>{{.}}</code>{{else}}None{{end}}</dd>
+        <dt>Listening addresses</dt><dd class="lines">{{if eq .Listen "ipv4"}}IPv4 only{{else if eq .Listen "ipv6"}}IPv6 only{{else}}{{range .Addresses}}<code>{{.}}</code>{{else}}All{{end}}{{end}}</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>HTTP</h3>
+      <dl>
+        <dt>Listening ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+        <dt>HTTP versions</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+        <dt>Port 80</dt><dd>{{if eq .HTTP "off"}}Disabled{{else if eq .HTTP "acme"}}ACME challenges only{{else}}Redirect to HTTPS{{end}}</dd>
+        <dt>HSTS header</dt><dd><code>{{.HSTS}}</code></dd>
+      </dl>
+    </div>
+    <div>
+      <h3>TLS</h3>
+      <dl>
+        <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3, TLS 1.2{{else}}TLS 1.3{{end}}</dd>
+        <dt>FIPS 140-3 mode</dt><dd>{{if .FIPS}}Enabled{{else}}Disabled{{end}}</dd>
+        <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Disabled{{end}}</dd>
+        <dt>Key exchange</dt><dd class="lines">{{range .Groups}}<code>{{group .}}</code>{{end}}</dd>
+        <dt>TLS 1.3 cipher suites</dt><dd class="lines under">{{range .TLS13}}<code>{{.}}</code>{{end}}</dd>
+        {{if .TLS12}}<dt>TLS 1.2 cipher suites</dt><dd class="lines under">{{range .Suites}}<code>{{.}}</code>{{end}}</dd>{{end}}
+      </dl>
+    </div>
 {{end}}

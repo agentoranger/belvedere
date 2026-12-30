@@ -304,34 +304,51 @@ main,
   container-type: inline-size;
 }
 
-/* The Web Server page: the Verification card, then the buttons that select a
-   section of the settings, then the selected section's card. The settings'
-   form is no box of its own: its cards are laid out with the card and the
-   buttons that stay outside it. */
+/* The Web Server page: the Verification card, then the tabs that select a
+   section, then the selected section's card. The settings' form is no box of
+   its own: its cards are laid out with the card, the tabs and the Overview
+   that stay outside it. */
 .board.web > form {
   display: contents;
 }
 
-/* The Verification card's facts stand two to a line, and three, from the
-   page widths at which the longest of them fit. A failed result has the
-   reason after it, and a line to itself. */
-@container (width >= 68rem) {
-  .verified dl {
-    grid-template-columns: repeat(2, minmax(7rem, max-content) minmax(0, 1fr));
-  }
-
-  .verified dt:has(+ dd > .fail) {
-    grid-column: 1;
-  }
-
-  .verified dd:has(> .fail) {
-    grid-column: 2 / -1;
-  }
+/* A card's title with the buttons of the card's own actions at the end of
+   its line, or under it where the line is too short for both. */
+.card > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-items) 1.5rem;
+  align-items: center;
+  justify-content: space-between;
 }
 
-@container (width >= 100rem) {
-  .verified dl {
-    grid-template-columns: repeat(3, minmax(7rem, max-content) minmax(0, 1fr));
+/* A card's few facts at a glance: each value under its term, side by side as
+   far as the line holds them. A failed result has the reason after it, and a
+   line to itself. */
+.glance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-items) 2rem;
+
+  & > div {
+    display: grid;
+    gap: .1rem;
+  }
+
+  & > div:has(.fail) {
+    flex-basis: 100%;
+  }
+
+  & dt {
+    font-size: var(--text-small);
+  }
+
+  /* A value of several names keeps them on its one line. */
+  & dd.lines {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 .6rem;
+    align-items: baseline;
   }
 }
 
@@ -349,14 +366,18 @@ main,
   }
 }
 
-/* The sections of a page's settings, chosen by a row of buttons that are
-   radio buttons, as many to a line as fit. Each says under its name what is
-   in force there, the two audiences on a line each where they differ. The
-   legend names the choice to a screen reader alone: the buttons say it. */
-.sections {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+/* The sections of a page, chosen by a row of tabs that are radio buttons.
+   The chosen tab is underlined on the rule that runs under them all, and
+   tabs that a line cannot hold wrap onto the next. The legend names the
+   choice to a screen reader alone: the tabs say it. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 .3rem;
   padding: 0;
   border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 -1px 0 var(--line);
 
   & > legend {
     position: absolute;
@@ -368,30 +389,115 @@ main,
   }
 
   & > label {
-    align-content: start;
-    gap: .1rem;
-    padding: .6rem .9rem;
-    border: 1px solid var(--edge);
-    border-radius: var(--corner-small);
-    font-weight: var(--weight-normal);
+    padding: .5rem .9rem;
+    font-size: var(--text);
     cursor: pointer;
   }
 
-  & > label > span {
+  & > label:hover {
     color: var(--ink);
-    font-size: var(--text);
-    font-weight: var(--weight-strong);
   }
 
   & > label:has(> input:checked) {
-    border-color: var(--accent);
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--accent-strong);
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
 
   & > label:has(> input:focus-visible) {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: -2px;
+  }
+}
+
+/* A list of facts in titled groups, a column of them for each 28rem of the
+   card's width, which holds a fingerprint with its Copy button, balanced. A
+   group stays whole in its column. */
+.sheet {
+  columns: 28rem;
+  column-gap: 2.5rem;
+
+  & > div {
+    break-inside: avoid;
+    margin-block-end: 1.3rem;
+  }
+
+  & > div:last-child {
+    margin-block-end: 0;
+  }
+
+  & h3 {
+    margin-block: 0 .6rem;
+    padding-block-end: .35rem;
+    border-block-end: 1px solid var(--line);
+  }
+}
+
+/* A list of names too long to stand beside its term in such a column, such
+   as cipher suites, stands under the term. */
+dt:has(+ dd.under),
+dd.under {
+  grid-column: 1 / -1;
+}
+
+dd.under {
+  margin-block-start: -.3rem;
+}
+
+/* A card of settings in rows, as a network appliance lists them: a rule
+   between the groups, and each group's name on a line of its own above its
+   fields in a narrow card. What to know about a group follows its fields. */
+.rows > fieldset {
+  padding: 1rem 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  border-radius: 0;
+
+  /* A legend that floats is a box of the fieldset's grid like the others;
+     otherwise the browser draws it on the rule. */
+  & > legend {
+    float: inline-start;
+    align-self: start;
+    padding: 0;
+  }
+
+  & > .stack {
+    max-inline-size: 32rem;
+  }
+
+  /* A list of few short choices is no wider than they are. */
+  & > .stack > label:has(> select) {
+    max-inline-size: 22rem;
+  }
+}
+
+/* What to know about a group of settings, a sentence to a line. */
+.about {
+  display: grid;
+  gap: var(--gap-fields);
+  align-content: start;
+}
+
+/* From a tablet's width, the name stands at the left of its fields, at one
+   place in every row. In a window wide enough for the longest explanation on
+   one line beside the fields, what to know about a group stands there. */
+@container (width >= 40rem) {
+  .rows > fieldset {
+    grid-template-columns: 18rem minmax(0, 1fr);
+    column-gap: 1.5rem;
+
+    & > :not(legend) {
+      grid-column: 2;
+    }
+  }
+}
+
+@container (width >= 100rem) {
+  .rows > fieldset {
+    grid-template-columns: 18rem minmax(0, 32rem) minmax(0, 1fr);
+
+    & > .about {
+      grid-column: 3;
+    }
   }
 }
 
@@ -417,9 +523,10 @@ main,
 }
 
 /* What applies to one choice shows only while it is chosen: a section of the
-   Web Server page while its button is selected, what client certificates
-   require of other sections while a hostname asks for one, the lockout
-   warning while the hostnames are restricted, each audience's hostnames and
+   Web Server page while its tab is selected, and the Save bar while that is
+   a section of settings, what client certificates require of other sections
+   while a hostname asks for one, the lockout warning while the hostnames
+   are restricted, each audience's hostnames and
    client certificates while the hostnames are separate, and the shared ones
    while they are not, the networks of an audience while it is restricted,
    the proxies while they are trusted, the addresses while they are selected,
@@ -432,6 +539,8 @@ main,
    turns its feature off. Hidden fields stay in the form, so their values
    are still saved and come back with the choice. The values of a DNS
    provider's variables are the exception: they are taken only with DNS-01. */
+.board:not(:has(input[name="view"][value="overview"]:checked)) .panel.overview,
+.cards:has(input[name="view"][value="overview"]:checked) > .save,
 .board:not(:has(input[name="view"][value="hosts"]:checked)) .panel.hosts,
 .board:not(:has(input[name="view"][value="clients"]:checked)) .panel.clients,
 .board:not(:has(input[name="view"][value="networks"]:checked)) .panel.networks,
@@ -554,7 +663,7 @@ summary {
 
 /* A card that opens: its title, on one line with the marker, is the control.
    A disclosure inside a card holds what is needed rarely, such as a
-   procedure or the background of its settings. */
+   procedure or a configuration. */
 details.card {
   display: block;
 
@@ -1001,7 +1110,7 @@ legend {
 
 /* A radio button that is one of a row of buttons is drawn by its label, and
    still reached by the keyboard and a screen reader. */
-:is(.segmented, .sections) input {
+:is(.segmented, .tabs) input {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -1927,17 +2036,12 @@ code.key {
 
 @media (forced-colors: active) {
   .segmented > label:has(> input:checked),
-  .sections > label:has(> input:checked),
+  .tabs > label:has(> input:checked),
   .presets .on {
     forced-color-adjust: none;
     border-color: Highlight;
     color: HighlightText;
     background: Highlight;
-  }
-
-  /* A section's name has a color of its own, which must not stay. */
-  .sections > label:has(> input:checked) > span {
-    color: inherit;
   }
 
   select {

@@ -290,7 +290,7 @@ To stop using Let's Encrypt for good, select Disable, remove the CNAME or the pe
 
 ## Web server settings
 
-The Web Server page shows one section of its settings at a time: Hostnames, Client Certificates, Networks, HTTP and TLS. The button of each section says what is in force there. Save, Preview and Restore defaults apply to every section together, also to those out of view.
+The Web Server page opens on its Overview, which lists the settings in force, and shows one section of its settings at a time under the tabs Hostnames, Client Certificates, Networks, HTTP and TLS. Save, Preview and Restore defaults apply to every section together, also to those out of view.
 
 The settings beyond the TLS choices, and what each means for the network:
 
@@ -345,7 +345,7 @@ When the proxies change beside a restricted list, the page cannot tell in advanc
 
 Removing a hostname, requiring a matching server name, restricting or changing a list of networks, changing the proxies beside a restricted list, choosing other listening addresses, separating the hostnames or assigning them differently, asking for client certificates, requiring them where they were optional and removing a CA certificate from hostnames that ask for them must be confirmed like every change that can refuse a connection (below). The Preview names what the new settings refuse.
 
-The Verification card shows the root job's last proof of what the web server serves: the TLS handshakes and the HTTP requests it made, and the state of what it knows about the installed Caddy (Confirmed, Stale with the time of the last complete answer, or Unknown). Verify now repeats the proof and Refresh capabilities asks Caddy again; both run within one minute, or after a running update, and change no setting. For HTTP/3 the card says whether the root job's QUIC connection inside the container succeeded ("QUIC verified locally") or could not be tried ("Connectivity not tested"). Neither shows that UDP port 443 is reachable from the network: test that from a client there, for example with `curl --http3-only`. Under the card's buttons, Active configuration lists the settings in force with the Go release and the cryptographic module of the web server's build and the fingerprint of the certificate it serves, View configuration shows the configuration that the web server runs, which holds no key, and Recovery instructions name the file to remove after a lockout (below).
+The Verification card shows the root job's last proof of what the web server serves: the TLS handshakes and the HTTP requests it made, and the state of what it knows about the installed Caddy (Confirmed, Stale with the time of the last complete answer, or Unknown). Verify now repeats the proof and Refresh capabilities asks Caddy again; both run within one minute, or after a running update, and change no setting. For HTTP/3 the Overview says whether the root job's QUIC connection inside the container succeeded ("QUIC verified locally") or could not be tried ("Connectivity not tested"). Neither shows that UDP port 443 is reachable from the network: test that from a client there, for example with `curl --http3-only`. The Overview lists the settings in force with the Go release and the cryptographic module of the web server's build and the fingerprint of the certificate it serves. Under them, View configuration shows the configuration that the web server runs, which holds no key, and Recovery instructions name the file to remove after a lockout (below).
 
 ## Recover from a web server lockout
 
