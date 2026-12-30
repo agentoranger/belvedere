@@ -24,10 +24,8 @@ type acmeCard struct {
 	Form  system.ACME
 	State system.ACMEState
 	// Source reports whether the served certificate is the one last
-	// installed from Let's Encrypt. Chosen reports whether the page opens on
-	// this card's form: once a hostname is saved, and in an answer to the
-	// form, which a browser without the script loads as a new page.
-	Source, Chosen bool
+	// installed from Let's Encrypt.
+	Source bool
 	// The report's times, in the reader's time zone.
 	Next, Succeeded, Installed string
 	Tested, Ordered            *acmeRun
@@ -101,7 +99,6 @@ const variableField = "var."
 func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.Info) acmeCard {
 	s := state.Status.ACME
 	card := acmeCard{ACME: state.Request.ACME, State: s, Succeeded: h.when(r, s.Succeeded), Installed: h.when(r, s.Installed)}
-	card.Chosen = card.Name != ""
 	// Nothing is ordered until a test of the choices has passed, or while
 	// the root job lacks something it needs.
 	if s.Ready == "" && s.Tested.Passed(card.ACME) {
@@ -300,7 +297,6 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 	sent := func() content {
 		page := h.certificateData(r)
 		page.ACME.fill(a)
-		page.ACME.Chosen = true
 		return page
 	}
 	if r.PostFormValue("preview") != "" {
@@ -311,7 +307,6 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		a.Terms = r.PostFormValue("terms")
 		page := h.certificateData(r)
 		page.ACME.fill(a)
-		page.ACME.Chosen = true
 		if !page.ACME.Listed {
 			h.reject(w, r, user, page, "Provider must be one of the listed DNS providers.")
 			return

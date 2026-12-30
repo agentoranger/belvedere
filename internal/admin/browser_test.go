@@ -1796,3 +1796,106 @@ func unansweredPost(t *testing.T, b *browsertest.Browser) {
 	}
 	close(checkpoint.pass)
 }
+
+// A form whose answer is awaited takes no second click, and shows it: also
+// the Web Server page's, whose Save bar stands outside the form, beside its
+// cards. And a field that its choice hides never keeps a form from being
+// sent: the browser would refuse without naming a field that is out of view,
+// so the server judges the Backups and Notifications forms and its notice
+// names the field.
+func TestFormsShowTheirWaitAndAreSentWithHiddenFieldsInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	defaults := system.Defaults().Web
+	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &defaults}})
+	service := &unsteady{Handler: f.handler}
+	server := httptest.NewTLSServer(service)
+	t.Cleanup(server.Close)
+	t.Cleanup(server.CloseClientConnections)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+
+	b.Open(server.URL + "/admin/web")
+	b.Wait("the Web Server page", loaded, patience)
+	sent := service.hold(http.MethodPost)
+	b.Click(`button[name="preview"]`)
+	sent.wait(t)
+	const inert = `[...document.querySelectorAll('.web > .save button')].map((button) => getComputedStyle(button).pointerEvents + ' ' + getComputedStyle(button).opacity).join(', ')`
+	if got := b.Do(inert); got != "none 0.45, none 0.45, none 0.45" {
+		t.Errorf("while the Web Server form waits for its answer, the buttons of its Save bar have pointer-events and opacity %v; want none and 0.45 for each of the three", got)
+	}
+	close(sent.pass)
+	b.Wait("the answer to the preview", `!document.querySelector('[aria-busy]') && !!document.querySelector('.ok[role]:not(:empty)')`, patience)
+	if got := b.Do(inert); got != "auto 1, auto 1, auto 1" {
+		t.Errorf("after the answer, the buttons of the Save bar have pointer-events and opacity %v; want auto and 1", got)
+	}
+
+	// Daily, the time cleared, then Disabled: the field is out of view.
+	b.Open(server.URL + "/admin/backup")
+	b.Wait("the Backups page", loaded, patience)
+	b.Click(`input[name="schedule"][value="daily"]`)
+	b.Do(typed(`input[name="time"]`, ""))
+	b.Click(`input[name="schedule"][value="off"]`)
+	if hidden := b.Do(`getComputedStyle(document.querySelector('.daily')).display`); hidden != "none" {
+		t.Fatalf("the time's field shows while the schedule is Disabled: display %v", hidden)
+	}
+	b.Click(`form[action="/admin/backup"] .save button`)
+	b.Wait("the server's notice about the time", `document.querySelector('.problem[role]')?.textContent.includes('Time must be in HH:MM format')`, patience)
+
+	// A mistyped address, then Disabled.
+	b.Open(server.URL + "/admin/notifications")
+	b.Wait("the Notifications page", loaded, patience)
+	b.Do(`(() => { const way = document.querySelector('select[name="way"]'); way.value = 'smtp'; way.dispatchEvent(new Event('change', { bubbles: true })); })()`)
+	b.Do(typed(`input[name="alerts"]`, "not an address"))
+	b.Do(`(() => { const way = document.querySelector('select[name="way"]'); way.value = ''; way.dispatchEvent(new Event('change', { bubbles: true })); })()`)
+	b.Click(`form[action="/admin/notifications"] .save button`)
+	b.Wait("the server's notice about the address", `!!document.querySelector('.problem[role]:not(:empty), .ok[role]:not(:empty)')`, patience)
+	if said := b.Text(".problem[role]"); !strings.Contains(said, "Alert email address") {
+		t.Errorf("Save with a mistyped address in a hidden field answers %q; want the server's notice that names the alert email address", said)
+	}
+}
+
+// The card of a pending CSR goes with the answer that renews the whole page,
+// once its certificate is in force or the CSR is discarded elsewhere. A form
+// of the page that holds typed input stays as it is then, and so does the
+// tab that shows it.
+func TestCertificatePageKeepsTypedInputWhenTheCSRGoesInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	served, err := certs.SelfSigned([]string{"visitor.example.com"}, "", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rootAnswers("", served)
+	key, request, err := certs.Request([]string{"visitor.example.com"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := system.Defaults().Web
+	web.Groups = []string{"x25519mlkem768"}
+	// A change waits for the root job, so the page follows its answer.
+	if err := errors.Join(f.system.SetPending(key, request), f.system.SaveWeb(web)); err != nil {
+		t.Fatal(err)
+	}
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+	b.Open(server.URL + "/admin/certificate")
+	b.Wait("the TLS Certificate page with the CSR's card, waiting for the root job", loaded+` && !!document.querySelector('#request') && !!document.querySelector('#answer[data-live]')`, patience)
+	b.Click(`.tabs input[value="self"]`)
+	b.Do(typed(`.self textarea[name="names"]`, "typed.example.com") + `; window.kept = true`)
+	if err := f.system.DropPending(); err != nil {
+		t.Fatal(err)
+	}
+	f.rootAnswers("", served)
+	b.Wait("the root job's answer, without the CSR's card", `!document.querySelector('#answer[data-live]') && !document.querySelector('#request')`, patience)
+	names := b.Do(`document.querySelector('.self textarea[name="names"]').value`)
+	if tab := b.Do(`document.querySelector('.tabs input:checked').value`); names != "typed.example.com" || tab != "self" || b.Do(`window.kept`) != true {
+		t.Errorf("after the CSR's card went, the self-signed form holds %q under the tab %v, on the same page: %v; want what was typed, under its own tab", names, tab, b.Do(`window.kept`))
+	}
+}

@@ -399,8 +399,11 @@ func TestCertificatePage(t *testing.T) {
 	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully generated a self-signed certificate.`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
 		t.Errorf("generating a self-signed certificate: status %d, want 200 with \"Successfully generated a self-signed certificate.\" and a certificate with its key that covers 192.0.2.5", w.Code)
 	}
-	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `autocomplete="off">not a name!</textarea>`) {
-		t.Errorf("generating a self-signed certificate for an invalid name: status %d, want 400 and the form as it was sent", w.Code)
+	// A browser without the script loads the answer as a new page, which
+	// opens on the form that was refused and not on another one.
+	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `autocomplete="off">not a name!</textarea>`) ||
+		!strings.Contains(w.Body.String(), `name="source" value="self" checked`) || strings.Contains(w.Body.String(), `name="source" value="import" checked`) {
+		t.Errorf("generating a self-signed certificate for an invalid name: status %d, want 400 and the form as it was sent, in view: %s", w.Code, w.Body)
 	}
 	// Its key is of the algorithm chosen, the default without a choice.
 	if got, _ := f.offered(); got == nil || certs.Describe(got, nil).Key != "ECDSA (NIST P-256)" {
@@ -431,7 +434,8 @@ func TestCertificatePage(t *testing.T) {
 		t.Errorf("GET /admin/certificate/request.csr with no pending CSR: status %d, want 404", w.Code)
 	}
 	w = f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"not a name!"}, "organization": {"Example Aerospace"}, "key": {"rsa3072"}})
-	for _, want := range []string{`autocomplete="off">not a name!</textarea>`, `name="organization" value="Example Aerospace"`, `name="key" value="rsa3072" checked> RSA (3072-bit)</label>`} {
+	for _, want := range []string{`autocomplete="off">not a name!</textarea>`, `name="organization" value="Example Aerospace"`, `name="key" value="rsa3072" checked> RSA (3072-bit)</label>`,
+		`name="source" value="request" checked`} {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("creating a CSR for an invalid name: status %d, want 400 and the form as it was sent, with %s", w.Code, want)
 		}

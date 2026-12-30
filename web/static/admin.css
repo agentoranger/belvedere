@@ -420,8 +420,6 @@ main,
      keyboard and a screen reader. */
   & input {
     position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
     clip-path: inset(50%);
   }
 }
@@ -641,7 +639,7 @@ details.card {
   }
 }
 
-:is(details.card, .card > details, .more > details, .provider > details)[open] > summary {
+:is(details.card, .more > details, .provider > details)[open] > summary {
   margin-block-end: var(--gap-fields);
 }
 
@@ -807,12 +805,14 @@ button[hidden] {
 /* A form awaiting its response: its buttons, its fields and its table row's
    fields (some belong to it from outside) take no click, since the response
    replaces what a second change would have set. A list's button, which looks
-   like a field, is not dimmed; a hidden form's button is beside it. */
+   like a field, is not dimmed; a hidden form's button is beside it, and so
+   is the Save bar of a form whose sections are cards among others. */
 form[aria-busy] {
   cursor: progress;
 
   & button:not(.pick),
-  :has(> &[hidden]) button[form] {
+  :has(> &[hidden]) button[form],
+  :has(> &) > .save button {
     opacity: .45;
     pointer-events: none;
   }

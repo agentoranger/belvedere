@@ -672,6 +672,9 @@ type certificatePage struct {
 	Answer       answer
 	// ACME is the Let's Encrypt card.
 	ACME acmeCard
+	// Tab is the value of the form that the page opens on, of the four that
+	// replace the certificate.
+	Tab string
 }
 
 func (p certificatePage) reload() int { return p.Answer.reload() }
@@ -696,6 +699,17 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 		page.Pending = string(request)
 	}
 	page.ACME = h.acmeCard(r, state, page.Served)
+	// The page opens on the form that it answers, which a browser without the
+	// script loads as a new page with the notice above the form. Otherwise it
+	// opens on Let's Encrypt once a hostname is saved for it, else on Import.
+	page.Tab = "import"
+	if page.ACME.Name != "" {
+		page.Tab = "acme"
+	}
+	if r.Method == http.MethodPost {
+		forms := map[string]string{"/acme": "acme", "/request": "request", "/request/remove": "request", "/self": "self"}
+		page.Tab = cmp.Or(forms[strings.TrimPrefix(r.URL.Path, certificatePath)], "import")
+	}
 	return page
 }
 

@@ -76,7 +76,9 @@
   </section>
   </div>
 
-  <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+  {{/* The server judges the form: a browser sends none for an address that
+  it finds invalid, and names none while Disabled hides the field. */ -}}
+  <p class="save"><button class="primary" formnovalidate>{{icon "save"}}<span>Save</span></button></p>
 </form>
 
 <div class="columns">

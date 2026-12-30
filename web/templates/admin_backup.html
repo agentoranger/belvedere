@@ -90,7 +90,9 @@
 </fieldset>
 <p class="note remote">Allowed: letters, digits, periods, hyphens, and underscores. Folders also allow forward slashes.</p>
 </section>
-<p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+{{/* The server judges the form: a browser sends none for a field that it
+finds invalid, and names none while the field's choice hides it. */ -}}
+<p class="save"><button class="primary" formnovalidate>{{icon "save"}}<span>Save</span></button></p>
 </form>
 
 <div class="columns">
