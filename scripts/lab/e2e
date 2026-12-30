@@ -455,6 +455,11 @@ updated_kiosk() {
   # its crontab line at the end of the first build, so an update started at
   # once would find the kiosk as a new installation leaves it.
   root_answers || fail 'the root job of the previous release wrote no result in 90 seconds'
+  # The Strict-Transport-Security header that the kiosk sends under the
+  # release that set it up, which the upgrade must keep.
+  header="curl --silent --insecure --max-time 5 --output /dev/null --dump-header - https://127.0.0.1/healthz |
+      tr -d '\r' | grep -i '^strict-transport-security: max-age='"
+  hsts=$(in_kiosk "$header") || fail 'the kiosk of the previous release sends no Strict-Transport-Security header'
 
   # Installed by the previous release's update script, container and
   # database. The address is readable, as an early release left it: the
@@ -466,16 +471,11 @@ updated_kiosk() {
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || fail 'the previous release, v0.0.1, was not kept beside the working tree'
   in_kiosk 'su -s /bin/sh visitor -c "cat /var/log/visitor/visitor.log-????????"' | grep -q '"msg":' ||
     fail 'the service cannot read the log that the previous release rotated'
-  # An earlier release set this kiosk up, so it keeps that release's
-  # Strict-Transport-Security header, which the root job puts in force with a
-  # configuration of its own. That restarts the web server once, within a
-  # minute of the update, so the scenes below wait for it: a request of
-  # theirs would otherwise meet the closed port.
-  kiosk_until 90 "grep -q 'max-age=63072000; includeSubDomains' /etc/visitor/web/Caddyfile &&
-      curl --silent --insecure --max-time 5 --output /dev/null --dump-header - https://127.0.0.1/healthz | tr -d '\r' |
-      grep -qix 'strict-transport-security: max-age=63072000; includeSubDomains'" || {
+  # The previous release set this kiosk up, so it keeps that release's
+  # Strict-Transport-Security header.
+  kiosk_until 90 "[ \"\$($header)\" = '$hsts' ]" || {
     in_kiosk 'grep -o "\"problem\":\"[^\"]*\"" /var/lib/visitor-update/system.json' || true
-    fail 'the upgraded kiosk does not keep the Strict-Transport-Security header of the release that set it up'
+    fail "the upgraded kiosk does not keep the header of the release that set it up, $hsts"
   }
   # default_password stays until the first account has a password of its own.
   play health v0.1.0 default_password
