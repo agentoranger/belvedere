@@ -21,6 +21,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,7 +221,7 @@ func (j Job) run(ctx context.Context, t tools) Result {
 			return "Publish the DNS record displayed below, then test again. The CA checks the record at every order, so it must remain published."
 		}
 		r.RetryAfter = retryAfter(out)
-		return "The ACME client failed: " + said(out, err)
+		return "The ACME client failed: " + said(out, err, env)
 	}})
 	for _, c := range checks {
 		r.Problem = c.run()
@@ -367,10 +368,42 @@ var logged = regexp.MustCompile(`^time=\S+ level=ERROR .*?\berror=("(?:[^"\\]|\\
 // names, addresses and words are shorter, or broken by dots and spaces.
 var token = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
 
+// masked is the shortest value of a variable that is replaced in what lego
+// said. A shorter one is a number or a word such as true, and replacing it
+// would garble every message that holds the same letters.
+const masked = 6
+
+// hide replaces each value of env, the variables that lego was given, by its
+// variable's name in brackets, also in the form in which an address holds it:
+// lego repeats the request that failed, and a provider may take a credential
+// in its address. The longest value goes first, so that a value within
+// another one leaves no rest of it, and one pass replaces nothing in a name
+// that it wrote.
+func hide(line string, env []string) string {
+	var found [][2]string
+	for _, variable := range env {
+		name, value, _ := strings.Cut(variable, "=")
+		if len(value) < masked {
+			continue
+		}
+		found = append(found, [2]string{value, "[" + name + "]"})
+		if escaped := url.QueryEscape(value); escaped != value {
+			found = append(found, [2]string{escaped, "[" + name + "]"})
+		}
+	}
+	slices.SortStableFunc(found, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })
+	var pairs []string
+	for _, f := range found {
+		pairs = append(pairs, f[0], f[1])
+	}
+	return strings.NewReplacer(pairs...).Replace(line)
+}
+
 // said returns the last line of lego's output (for a logged error, its
-// message), with tokens masked and the length limited, so the page shows
-// why and nothing that could be used.
-func said(out string, err error) string {
+// message), with the values of lego's variables replaced by their names,
+// tokens masked and the length limited, so the page shows why and nothing
+// that could be used.
+func said(out string, err error, env []string) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	line := strings.TrimSpace(lines[len(lines)-1])
 	if line == "" {
@@ -381,7 +414,7 @@ func said(out string, err error) string {
 			line = strings.Join(strings.Fields(message), " ")
 		}
 	}
-	line = token.ReplaceAllString(line, "…")
+	line = token.ReplaceAllString(hide(line, env), "…")
 	if runes := []rune(line); len(runes) > 300 {
 		line = string(runes[:300])
 	}

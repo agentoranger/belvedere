@@ -530,21 +530,55 @@ func TestRunReportsWhatLegoSaid(t *testing.T) {
 		"key c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0+/== left": "key … left",
 		"": "signal: killed",
 	} {
-		if got := said(line, errors.New("signal: killed")); got != want {
+		if got := said(line, errors.New("signal: killed"), nil); got != want {
 			t.Errorf("said %q\nfrom %q\nwant %q", got, line, want)
 		}
 	}
 	// A long line is cut at 300 characters, not inside one.
-	if got := said(strings.Repeat("é. ", 200), errors.New("exit status 1")); len([]rune(got)) != 300 || !utf8.ValidString(got) {
+	if got := said(strings.Repeat("é. ", 200), errors.New("exit status 1"), nil); len([]rune(got)) != 300 || !utf8.ValidString(got) {
 		t.Errorf("a long line is %d characters", len([]rune(got)))
 	}
 	for _, length := range []int{300, 301} {
-		if got := said(strings.Repeat("é", length), errors.New("exit status 1")); len([]rune(got)) != 300 {
+		if got := said(strings.Repeat("é", length), errors.New("exit status 1"), nil); len([]rune(got)) != 300 {
 			t.Errorf("a line of %d characters is shown as %d, want 300", length, len([]rune(got)))
 		}
 	}
 	if !retryAfter("no limit here").IsZero() {
 		t.Error("a retry time without one in the output")
+	}
+}
+
+// A value that lego was given and repeats in its message is replaced by the
+// name of its variable: also a short one, which no pattern takes for a
+// token, and one in the form in which an address holds it, since a provider
+// may take a credential in the address of a request that lego prints when
+// the request fails. A number or a short word stays, or no message that
+// holds its letters could be read.
+func TestRunNamesAVariableInsteadOfItsValue(t *testing.T) {
+	t.Parallel()
+	tl, _, output, _ := setup(t)
+	j := job(t, ModeOrder)
+	write(t, j.Credentials, "DNSUPDATE_NAMESERVER=192.0.2.53\nDNSUPDATE_TSIG_KEY=kiosk\nDNSUPDATE_TSIG_SECRET=s3cr3t+key/9=\nDNSUPDATE_TTL=120\n")
+	*output = `time=x level=ERROR msg=Error error="dnsupdate: Post \"https://192.0.2.53/update?key=kiosk&secret=s3cr3t%2Bkey%2F9%3D&ttl=120\": ` +
+		`401 for the secret s3cr3t+key/9= after 120 seconds"`
+	want := `The ACME client failed: dnsupdate: Post "https://[DNSUPDATE_NAMESERVER]/update?key=kiosk&secret=[DNSUPDATE_TSIG_SECRET]&ttl=120": ` +
+		`401 for the secret [DNSUPDATE_TSIG_SECRET] after 120 seconds`
+	if r := j.run(context.Background(), tl); r.Problem != want {
+		t.Errorf("problem %q\nwant    %q", r.Problem, want)
+	}
+	for _, c := range []struct {
+		name, line, want string
+		env              []string
+	}{
+		{"a value within another one", "the key abcdefgh was refused", "the key [B] was refused", []string{"A=abcdef", "B=abcdefgh"}},
+		{"a value that is the name of a variable", "hunter22 and SECRET", "[SECRET] and [A]", []string{"A=SECRET", "SECRET=hunter22"}},
+		{"a value of five characters", "the zone alpha", "the zone alpha", []string{"ZONE=alpha"}},
+		{"a value of six characters", "the zone alphas", "the zone [ZONE]", []string{"ZONE=alphas"}},
+		{"no variables", "nothing to replace", "nothing to replace", nil},
+	} {
+		if got := hide(c.line, c.env); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
