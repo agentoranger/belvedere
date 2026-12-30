@@ -193,12 +193,13 @@ lists a provider's fields. */ -}}
 <p class="note">A CSR is pending. Import the issued certificate, or discard the CSR to generate another.</p>
 {{else}}
 <p class="note">Generates a private key and a CSR to submit to the CA.</p>
-<p class="note">The private key remains on the server.</p>
 <form method="post" action="/admin/certificate/request" class="columns" data-guard>
-  <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
-    <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <div class="stack">
+  <div class="stack wide">
+    <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
+      <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
     <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
+  </div>
+  <div class="stack">
     {{template "keys" .Key}}
     <button class="primary">{{icon "key"}}<span>Generate CSR</span></button>
   </div>
@@ -225,11 +226,8 @@ lists a provider's fields. */ -}}
         <label>{{.Name}} <input type="password" name="var.{{.Name}}" maxlength="4096" autocomplete="new-password"{{if .Saved}} placeholder="************"{{end}}{{if or .Saved .About}} aria-describedby="var-{{.Name}}-hint"{{end}}></label>
         {{if or .Saved .About}}<p class="note" id="var-{{.Name}}-hint">{{if .Saved}}A value is saved. Leave blank to keep it. {{end}}{{.About}}</p>{{end}}{{end}}{{end}}
 {{/* A browser that does not trust the new certificate shows what the page asks
-only once the page is opened again. A reload could send a form again. Where it
-has seen a trusted one, Strict-Transport-Security lets nobody past the new one
-(RFC 6797, 8.4 and 12.1), and the change is best left to be undone. */}}
-{{define "confirms"}}<p class="note">The web server restarts. Reopen this page and select Confirm within 3 minutes if prompted.</p>
-<p class="note">Kiosks and browsers that trusted this hostname before reject an untrusted certificate.</p>{{end}}
+only once the page is opened again. A reload could send a form again. */}}
+{{define "confirms"}}<p class="note">The web server restarts. Reopen this page and select Confirm within 3 minutes if prompted.</p>{{end}}
 {{/* The key algorithms of a new certificate, with the chosen one selected. */}}
 {{define "keys"}}{{$chosen := .}}<fieldset>
     <legend>Private Key</legend>
