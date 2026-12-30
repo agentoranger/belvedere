@@ -276,7 +276,7 @@ func readVariables(path string, allowed func(string) bool) ([]string, error) {
 	if err != nil {
 		return nil, errors.New("it cannot be read")
 	}
-	if len(text) > 16<<10 {
+	if len(text) > system.MaxCredentials {
 		return nil, errors.New("it is larger than 16 KB")
 	}
 	var values []string

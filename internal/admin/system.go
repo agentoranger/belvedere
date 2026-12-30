@@ -325,7 +325,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	wanted := system.Web{
 		TLS12: r.PostFormValue("tls") == "1.2", HTTP3: ticked(r, "http3"), Restrict: ticked(r, "restrict"),
 		Groups: r.PostForm["group"], Suites: r.PostForm["suite"], Compress: r.PostForm["compress"],
-		Names: names(r), PQC: r.PostFormValue("pqc"), FIPS: r.PostFormValue("fips"), HTTP: r.PostFormValue("http"),
+		Names: fields(r, "names"), PQC: r.PostFormValue("pqc"), FIPS: r.PostFormValue("fips"), HTTP: r.PostFormValue("http"),
 		HeaderTimeout: timeout(r, "header_timeout"), IdleTimeout: timeout(r, "idle_timeout"),
 		StrictSNI: ticked(r, "strict_sni"), HSTS: system.HSTSOff, HSTSAge: number(r, "hsts_age"), HSTSSubdomains: ticked(r, "hsts_subdomains"),
 	}
@@ -764,12 +764,8 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-func names(r *http.Request) []string {
-	return fields(r, "names")
-}
-
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
-	bundle, err := certs.SelfSigned(names(r), r.PostFormValue("key"), h.now())
+	bundle, err := certs.SelfSigned(fields(r, "names"), r.PostFormValue("key"), h.now())
 	if h.unsaved(w, r, user, err, func() content { return h.certificateSent(r) }) {
 		return
 	}
@@ -779,7 +775,7 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 // requestCertificate generates a CSR for a CA to sign; its private key stays
 // on this server.
 func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
-	key, request, err := certs.Request(names(r), formValue(r, "organization"), r.PostFormValue("key"))
+	key, request, err := certs.Request(fields(r, "names"), formValue(r, "organization"), r.PostFormValue("key"))
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}
