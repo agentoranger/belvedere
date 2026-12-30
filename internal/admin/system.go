@@ -609,8 +609,14 @@ func universal(w system.Web) []string {
 // confirmation decides afterwards.
 func (h *Handler) shutOut(r *http.Request, clean system.Web, next system.Effective, inForce *system.Effective) string {
 	// While the trusted proxies stay as they are, the address that the
-	// restricted staff pages will see is the one they see now.
-	if next.Staff != nil && inForce != nil && slices.Equal(inForce.Proxies, next.Proxies) {
+	// restricted staff pages will see is the one they see now. Without
+	// choices in force, as before the root job's first answer, no proxy
+	// counts as trusted, as moved counts the hostnames as shared.
+	was := system.Effective{}
+	if inForce != nil {
+		was = *inForce
+	}
+	if next.Staff != nil && slices.Equal(was.Proxies, next.Proxies) {
 		switch address, ok := client(r); {
 		case !ok:
 			return "this browser's address could not be determined, so the Administration networks were not checked against it. Try again in one minute."
@@ -618,13 +624,8 @@ func (h *Handler) shutOut(r *http.Request, clean system.Web, next system.Effecti
 			return "this browser's address, " + address.String() + ", is not in the Administration networks. Add it, or open this page from a listed network."
 		}
 	}
-	if clean.Listen == system.ListenSelected {
-		have := h.local()
-		for _, address := range clean.Addresses {
-			if !slices.ContainsFunc(have, func(a netip.Addr) bool { return a.String() == address }) {
-				return address + " is not an address of this server. Its addresses are listed under Listening Addresses."
-			}
-		}
+	if address := clean.Unassigned(h.local()); address != "" {
+		return address + " is not an address of this server. Its addresses are listed under Listening Addresses."
 	}
 	return ""
 }

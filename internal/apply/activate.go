@@ -630,22 +630,6 @@ func bare(host string) string {
 	return strings.Trim(host, "[]")
 }
 
-// unassigned returns the first selected address that is none of the
-// container's, or "". Caddy validates a configuration that binds such an
-// address and then does not start with it.
-func unassigned(tools toolset, choices system.Web) string {
-	if choices.Listen != system.ListenSelected {
-		return ""
-	}
-	have := tools.Local()
-	for _, address := range choices.Addresses {
-		if !slices.ContainsFunc(have, func(a netip.Addr) bool { return a.String() == address }) {
-			return address
-		}
-	}
-	return ""
-}
-
 // expected is what the web server must show for choices whose policy is
 // next, serving chain.
 func expected(choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
@@ -671,8 +655,9 @@ func (st *state) expecting(p Paths, tools toolset, choices system.Web, next syst
 	e.Current = string(live) == choices.Caddyfile()
 	// Only the container's own addresses are ever connected to: which of
 	// them must accept a connection and which must refuse it.
-	e.Missing = unassigned(tools, choices)
-	for _, address := range tools.Local() {
+	have := tools.Local()
+	e.Missing = choices.Unassigned(have)
+	for _, address := range have {
 		at := netip.AddrPortFrom(address, 443).String()
 		if choices.Reaches(address) {
 			e.Open = append(e.Open, at)

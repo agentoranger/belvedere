@@ -28,6 +28,10 @@ alone. The form's cards are laid out with them. */ -}}
   </dl>
   {{with .Problem}}<p class="problem">{{.}}</p>{{end}}
   {{with .Caps.Problem}}<p class="notice">{{.}}</p>{{end}}
+  {{/* Its own card says so too, in a section that is out of view when the
+  page opens, while every client of a hostname that requires a certificate
+  is refused. */ -}}
+  {{range .Authorities}}{{if .State}}<p class="problem">Trusted CA certificate {{.Subject}}: {{.State}}</p>{{end}}{{end}}
   </section>
 
   <fieldset class="tabs">

@@ -170,6 +170,41 @@ func TestSelectedAddressesMustBeTheServersOwn(t *testing.T) {
 	}
 }
 
+// A selected address that the container loses is reported, and the report
+// ends when the container has the address again, as the operator reference
+// says to give it back. The choices are in force all the while, so nothing
+// is restarted, and no save is needed to end a report that no longer holds.
+func TestProblemOfAMissingAddressEndsWhenItReturns(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.local = []string{"192.0.2.5", "2001:db8::5"}
+	b.run(noon)
+	choices := system.Defaults().Web
+	choices.Listen, choices.Addresses = system.ListenSelected, []string{"192.0.2.5"}
+	b.save(choices)
+	b.run(noon.Add(time.Minute))
+	pending := b.desk.Status().Web.Pending
+	if pending == nil {
+		t.Fatal("the change to one address waits for no browser")
+	}
+	if err := b.desk.Confirm(pending.Serial); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(2 * time.Minute))
+	const gone = "Failed to apply the web server change: 192.0.2.5 is not an address of this server. Select addresses that the Web Server page lists for this server."
+	b.local = []string{"2001:db8::5"}
+	b.run(noon.Add(3 * time.Minute))
+	b.run(noon.Add(4 * time.Minute))
+	if status := b.desk.Status(); status.Problem != gone || status.Web.Active == nil || status.Web.Active.Listen != system.ListenSelected {
+		t.Fatalf("while the selected address is gone: the problem %q and the choices %+v; want the address named and the choices still in force", status.Problem, status.Web.Active)
+	}
+	b.local = []string{"192.0.2.5", "2001:db8::5"}
+	ran := b.run(noon.Add(5 * time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || strings.Contains(ran, "restart") {
+		t.Errorf("once the address is back, the run ran %q and reports %q; want no restart and no problem", ran, status.Problem)
+	}
+}
+
 // The health check asks under a name the web server answers. An IPv6 address
 // stands in brackets where a URL or a Host header holds it, and without them
 // where a TLS client names the server.

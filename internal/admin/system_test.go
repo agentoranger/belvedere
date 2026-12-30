@@ -2499,3 +2499,25 @@ func TestLetsEncryptOrderStandsWhenOnlyTheMethodChanges(t *testing.T) {
 		t.Errorf("after the key changed, the page does not show the order of the new certificate as starting: %s", body)
 	}
 }
+
+// Before the root job's first answer nothing is known to be in force, and no
+// proxy counts as trusted: the Administration networks are checked against
+// the browser that saves them all the same, or the first minute after an
+// installation or an upgrade would accept a list that shuts it out.
+func TestAdministrationNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	form := url.Values{"tls": {"1.3"}, "group": system.Defaults().Web.Groups, "pqc": {"prefer"}, "hsts": {"on"}, "hsts_age": {"31536000"},
+		"admin_access": {"restrict"}, "admin_networks": {"198.51.100.0/24"}}
+	w := f.request("POST", "/admin/web", session, form)
+	if w.Code != http.StatusBadRequest || f.system.Request().Serial != 0 ||
+		!strings.Contains(w.Body.String(), "Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Administration networks.") {
+		t.Errorf("a list without this browser's address, saved before the root job's first answer: status %d and serial %d; want 400, the reason and nothing saved: %s",
+			w.Code, f.system.Request().Serial, w.Body)
+	}
+	form.Set("admin_networks", "192.0.2.0/24")
+	if w := f.request("POST", "/admin/web", session, form); w.Code != http.StatusOK || !f.system.Request().Web.AdminRestrict {
+		t.Errorf("a list with this browser's address, saved before the root job's first answer: status %d, want it saved: %s", w.Code, w.Body)
+	}
+}

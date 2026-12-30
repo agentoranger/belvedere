@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/settings"
@@ -318,5 +319,40 @@ func TestWebServerExplainsSeparateHostnamesBeforeAnyAreInForce(t *testing.T) {
 	}
 	if w := f.request("POST", "/admin/settings", session, url.Values{"organization": {"Example Aerospace"}, "address": {""}, "retention": {"365"}}); w.Code != http.StatusOK {
 		t.Errorf("no public address while the hostnames are separate: status %d, want 200", w.Code)
+	}
+}
+
+// A trusted CA certificate that has expired verifies no client, so every
+// client of a hostname that requires a certificate is refused. The page says
+// so where it opens, in the Verification card, and not only in the section
+// of the client certificates, which is out of view then.
+func TestExpiredClientCAIsReportedWhereThePageOpens(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	text, _ := clientCA(t, f)
+	authority, err := certs.ClientAuthority([]byte(text), f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted := system.Trust(authority)
+	trusted.Shared = true
+	choices := system.Defaults().Web
+	choices.Restrict, choices.Names, choices.StrictSNI = true, []string{"visitor.example.com"}, true
+	choices.Clients, choices.Authorities = system.ClientsOptional, []system.Authority{trusted}
+	if err := f.system.SaveWeb(choices); err != nil {
+		t.Fatal(err)
+	}
+	const expired = `<p class="problem">Trusted CA certificate Example Root: Expired. No client certificate is verified with it.</p>`
+	card := func() string {
+		body := f.request("GET", "/admin/web", f.signIn(), nil).Body.String()
+		verified, _, _ := strings.Cut(body, `<fieldset class="tabs">`)
+		return verified
+	}
+	if strings.Contains(card(), "Trusted CA certificate Example Root") {
+		t.Error("the Verification card reports a trusted CA certificate that is valid")
+	}
+	f.now = authority.NotAfter.Add(time.Minute)
+	if got := card(); !strings.Contains(got, expired) {
+		t.Errorf("the page above its tabs lacks %s: %s", expired, got)
 	}
 }

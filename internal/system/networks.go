@@ -220,6 +220,22 @@ func (w Web) Reaches(local netip.Addr) bool {
 	return true
 }
 
+// Unassigned returns the first selected address that is none of have, the
+// container's own, or "". Caddy validates a configuration that binds such an
+// address and then does not start with it, so the page refuses it and the
+// root job refuses it again in a request that names one all the same.
+func (w Web) Unassigned(have []netip.Addr) string {
+	if w.Listen != ListenSelected {
+		return ""
+	}
+	for _, address := range w.Addresses {
+		if !slices.ContainsFunc(have, func(a netip.Addr) bool { return a.String() == address }) {
+			return address
+		}
+	}
+	return ""
+}
+
 // Local returns the unicast addresses of the container's interfaces, the
 // loopback addresses included. A link-local address is left out: it is valid
 // on one interface only, and no choice names one.

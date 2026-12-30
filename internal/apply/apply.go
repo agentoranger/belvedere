@@ -642,8 +642,10 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		}
 		if problem = st.apply(ctx, p, tools, choices, nil, true, request.Serial, now); problem != "" {
 			st.Problem, st.Since, st.Failed = problem, now, text
-		} else if st.Verified != proof && digest(choices) == wanted && !st.Offered {
-			// They are the request's own, and only the first attempt failed.
+		} else if digest(choices) == wanted && !st.Offered && (st.Verified != proof || strings.HasSuffix(st.Problem, notHere) && absent(tools, request) == "") {
+			// They are the request's own, and only the first attempt failed,
+			// or the selected address that was missing is the container's
+			// again: nothing was tried without it.
 			st.Problem, st.Since, st.Tried = "", time.Time{}, ""
 		}
 	}
@@ -678,11 +680,16 @@ func (st *state) closes(p Paths, request system.Request) string {
 // and refuses another, and this is the same rule for a request that the
 // service wrote all the same, or whose address is gone since.
 func absent(tools toolset, request system.Request) string {
-	if address := unassigned(tools, request.Web); address != "" {
-		return "Failed to apply the web server change: " + address + " is not an address of this server. Select addresses that the Web Server page lists for this server."
+	if address := request.Web.Unassigned(tools.Local()); address != "" {
+		return "Failed to apply the web server change: " + address + notHere
 	}
 	return ""
 }
+
+// notHere ends the problem of a selected address that is none of the
+// container's. A later run knows the problem by it, and ends it once the
+// container has the address again.
+const notHere = " is not an address of this server. Select addresses that the Web Server page lists for this server."
 
 // expire deletes the logs past their retention period and returns a failure
 // for this run's status to report. A request without a period leaves the one
