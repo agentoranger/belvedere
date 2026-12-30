@@ -191,9 +191,9 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="choice"><input type="radio" name="admin_access" value="restrict"{{if .Web.AdminRestrict}} checked{{end}}> Restrict to listed networks</label>
       <label class="admin-listed">Admin networks <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="admin_networks" aria-describedby="admin-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.0/24">{{.AdminNetworks}}</textarea></label>
-      <p class="note" id="admin-networks-hint">Every staff page, for Hosts and Administrators.</p>
       <p class="notice admin-listed">Save from an address included in the list.</p>
     </div>
+    <p class="note" id="admin-networks-hint">Every staff page, for Hosts and Administrators.</p>
     <p class="note">A request from another network receives 403.</p>
     <p class="note">Style sheets, scripts, media, and <code>/healthz</code> stay open to all networks.</p>
   </fieldset>
@@ -204,8 +204,8 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="choice"><input type="radio" name="kiosk_access" value="restrict"{{if .Web.KioskRestrict}} checked{{end}}> Restrict to listed networks</label>
       <label class="kiosk-listed">Kiosk networks <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="kiosk_networks" aria-describedby="kiosk-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="198.51.100.0/24">{{.KioskNetworks}}</textarea></label>
-      <p class="note" id="kiosk-networks-hint">The tablet's page, its enrollment, and check-in.</p>
     </div>
+    <p class="note" id="kiosk-networks-hint">The tablet's page, its enrollment, and check-in.</p>
     <p class="note">ACME validation on port 80 is not restricted.</p>
   </fieldset>
   <fieldset>
@@ -214,8 +214,8 @@ alone. The form's cards are laid out with them. */ -}}
       <label class="choice"><input type="checkbox" name="trust_proxies"{{if .Web.TrustProxies}} checked{{end}}> Trust requests from listed proxies <small>Their X-Forwarded-For header names the client.</small></label>
       <label class="proxied">Trusted proxies <small>One address or CIDR range per line, up to 32.</small>
         <textarea name="proxies" aria-describedby="proxies-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.10">{{.Proxies}}</textarea></label>
-      <p class="note proxied" id="proxies-hint">List only proxies that set or append to X-Forwarded-For.</p>
     </div>
+    <p class="note" id="proxies-hint">List only proxies that set or append to X-Forwarded-For.</p>
     <p class="note">X-Forwarded-For is read from the right, past listed proxies only.</p>
     <p class="note">No network is trusted unless it is listed, private ones included.</p>
     <p class="note">A proxy that terminates TLS presents its own connection here.</p>

@@ -669,9 +669,11 @@ p.note,
 }
 
 /* A note right under the field that names it is its hint, closer to it than
-   to the next, and notes that follow one another are one block. */
+   to the next, and notes that follow one another are one block, also where
+   the first of them ends a stack of fields. */
 label:not(.choice) + [id$="-hint"],
-p.note + p.note {
+p.note + p.note,
+.stack:has(> p.note:last-child) + p.note {
   margin-block-start: -.5rem;
 }
 

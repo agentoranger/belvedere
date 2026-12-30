@@ -593,7 +593,8 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 // scrolls sideways, and nothing reaches out of its card, also not an address
 // without a place to break; the list of pages shows the current page's
 // entry. No field cuts its value, placeholder or longest option; a one-line
-// explanation is one line; Copy stands beside its value; side-by-side fields
+// explanation is one line, and those that follow one another are equally
+// close; Copy stands beside its value; side-by-side fields
 // share a line with their labels; Sign out is in the window. A control that
 // has the focus is not behind the Save bar or the box that asks to confirm a
 // change, which is in the window at the end of the page, too; both also on a
@@ -748,6 +749,19 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 			if (button.top >= text.bottom) continue;
 			if (button.left < text.right + 8) say('the button of the notice is less than 8 pixels after its text:', box);
 			if (Math.abs(text.top + text.bottom - button.top - button.bottom) > 2) say('the button of the notice is not at the middle of its text:', box);
+		}
+		// Notes that follow one another are one block, also where the first of
+		// them ends a stack of fields, and a note under a choice is as far from
+		// it as a field is.
+		const half = parseFloat(getComputedStyle(document.documentElement).fontSize) / 2;
+		for (const note of document.querySelectorAll('main p.note')) {
+			let above = note.previousElementSibling;
+			while (above && !shown(above)) above = above.previousElementSibling;
+			if (above?.matches('.stack')) above = [...above.children].filter(shown).at(-1);
+			const gap = parseFloat(getComputedStyle(note.parentElement).rowGap);
+			if (!shown(note) || !above?.matches('p.note, label.choice') || !(gap > 0)) continue;
+			const [space, want] = [note.getBoundingClientRect().top - above.getBoundingClientRect().bottom, above.matches('p.note') ? gap - half : gap];
+			if (Math.abs(space - want) > 1) say('the note is ' + Math.round(space) + ' pixels under the ' + (above.matches('p.note') ? 'note' : 'choice') + ' before it, not ' + Math.round(want) + ':', note);
 		}
 		for (const el of document.querySelectorAll('main dd > [data-copy]')) {
 			if (el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom) say('the Copy button is under its value:', el.previousElementSibling);
