@@ -9,6 +9,7 @@ import (
 	"image"
 	// A logo is decoded only for its format and dimensions, never rendered.
 	_ "image/gif"
+	_ "image/jpeg"
 	_ "image/png"
 	"mime"
 	"mime/multipart"
@@ -30,8 +31,8 @@ type Look struct {
 	// Accent is the #RRGGBB color of the band atop a message; empty means
 	// the application's color.
 	Accent string
-	// Logo is the logo file. A PNG or GIF of at most MaxLogo bytes is
-	// embedded; otherwise the organization name is shown as text.
+	// Logo is the logo file. A PNG, JPEG or GIF of at most MaxLogo bytes
+	// is embedded; otherwise the organization name is shown as text.
 	Logo []byte
 }
 
@@ -112,13 +113,13 @@ type page struct {
 }
 
 // drawn returns the logo to embed, at its display size, or nil if it is not
-// a small enough PNG or GIF.
+// a small enough PNG, JPEG or GIF: the formats that every mail client shows.
 func drawn(logo []byte, id string) *picture {
 	if len(logo) == 0 || len(logo) > MaxLogo {
 		return nil
 	}
 	facts, kind, err := image.DecodeConfig(bytes.NewReader(logo))
-	if err != nil || kind != "png" && kind != "gif" || facts.Width < 1 || facts.Height < 1 {
+	if err != nil || kind != "png" && kind != "jpeg" && kind != "gif" || facts.Width < 1 || facts.Height < 1 {
 		return nil
 	}
 	width, height := facts.Width, facts.Height

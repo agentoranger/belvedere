@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -36,6 +37,28 @@ func picture(t *testing.T, format string, width, height int) []byte {
 		t.Fatal(err)
 	}
 	return out.Bytes()
+}
+
+// webp returns the header of a WebP picture of one of the format's three
+// kinds, which is all that the library reads of one. The bits beside the
+// sides are set: the scale of a lossy picture, the alpha mark of a lossless
+// one.
+func webp(chunk string, width, height int) []byte {
+	body := make([]byte, 10)
+	switch chunk {
+	case "VP8 ":
+		copy(body[3:], []byte{0x9D, 0x01, 0x2A})
+		binary.LittleEndian.PutUint16(body[6:], uint16(width)|0xC000)
+		binary.LittleEndian.PutUint16(body[8:], uint16(height)|0x4000)
+	case "VP8L":
+		body[0] = 0x2F
+		binary.LittleEndian.PutUint32(body[1:], uint32(width-1)|uint32(height-1)<<14|1<<28)
+	case "VP8X":
+		body[0] = 0x10
+		body[4], body[5], body[6] = byte(width-1), byte((width-1)>>8), byte((width-1)>>16)
+		body[7], body[8], body[9] = byte(height-1), byte((height-1)>>8), byte((height-1)>>16)
+	}
+	return append([]byte("RIFF\x16\x00\x00\x00WEBP"+chunk+"\x0A\x00\x00\x00"), body...)
 }
 
 // moving returns an animated GIF of two frames.
@@ -91,6 +114,14 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		// Exactly the maximum size is accepted.
 		{Logo, append(small, make([]byte, MaxLogo-len(small))...), "image/png", false},
 		{Logo, animated, "image/gif", false},
+		{Logo, photo, "image/jpeg", false},
+		{LogoDark, photo, "image/jpeg", false},
+		// A WebP picture is lossy, lossless or extended, each with a header
+		// of its own, and exactly the maximum width or height is accepted.
+		{Logo, webp("VP8 ", 4, 4), "image/webp", false},
+		{Logo, webp("VP8 ", maxSide, 1), "image/webp", false},
+		{Logo, webp("VP8L", 1, maxSide), "image/webp", false},
+		{LogoDark, webp("VP8X", maxSide, maxSide), "image/webp", false},
 		{Logo, []byte(plainSVG), "image/svg+xml", false},
 		{LogoDark, []byte(plainSVG), "image/svg+xml", false},
 		{Background, small, "image/png", false},
@@ -135,8 +166,24 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		data []byte
 		want string
 	}{
-		{"JPEG as a logo", Logo, photo, "A logo must be a PNG, SVG, or GIF file."},
-		{"MP4 video as a dark logo", LogoDark, mp4, "A logo must be a PNG, SVG, or GIF file."},
+		{"MP4 video as a dark logo", LogoDark, mp4, "A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
+		{"AVIF picture as a logo", Logo, append([]byte{0, 0, 0, 0x1C, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f'}, make([]byte, 64)...), "A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
+		{"WebP as a background", Background, webp("VP8L", 4, 4), "A background must be"},
+		{"lossy WebP wider than the maximum", Logo, webp("VP8 ", maxSide+1, 5), "The image is 8193 x 5 pixels."},
+		{"lossy WebP taller than the maximum", Logo, webp("VP8 ", 7, maxSide+1), "The image is 7 x 8193 pixels."},
+		{"lossless WebP wider than the maximum", Logo, webp("VP8L", maxSide+1, 2), "The image is 8193 x 2 pixels."},
+		{"lossless WebP taller than the maximum", Logo, webp("VP8L", 3, maxSide+1), "The image is 3 x 8193 pixels."},
+		{"extended WebP wider than the maximum", Logo, webp("VP8X", 70000, 9), "The image is 70000 x 9 pixels."},
+		{"extended WebP taller than the maximum", LogoDark, webp("VP8X", 11, 70000), "The image is 11 x 70000 pixels."},
+		{"lossy WebP without a width", Logo, webp("VP8 ", 0, 4), "corrupt or does not match its file type"},
+		{"lossy WebP without a height", Logo, webp("VP8 ", 4, 0), "corrupt or does not match its file type"},
+		{"lossy WebP that starts with no key frame", Logo, func() []byte { w := webp("VP8 ", 4, 4); w[20] = 1; return w }(), "corrupt or does not match its file type"},
+		{"lossy WebP without the start code of a frame", Logo, func() []byte { w := webp("VP8 ", 4, 4); w[25] = 0; return w }(), "corrupt or does not match its file type"},
+		{"lossless WebP without its signature", Logo, func() []byte { w := webp("VP8L", 4, 4); w[20] = 0; return w }(), "corrupt or does not match its file type"},
+		{"WebP whose first chunk is no picture", Logo, webp("EXIF", 4, 4), "corrupt or does not match its file type"},
+		{"WebP truncated in its header", Logo, webp("VP8X", 4, 4)[:29], "corrupt or does not match its file type"},
+		{"WebP truncated to its signature", Logo, webp("VP8X", 4, 4)[:12], "corrupt or does not match its file type"},
+		{"WAV sound, which has the same container format as WebP", Logo, []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"), "A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
 		{"SVG as a background", Background, []byte(plainSVG), "A background must be"},
 		{"plain text as a background", Background, []byte("just words"), "A background must be"},
 		{"empty upload", Logo, nil, "Select a file"},

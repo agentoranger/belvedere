@@ -38,7 +38,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	session := f.signIn()
 	page := f.request("GET", "/admin/appearance", session, nil).Body.String()
 	for _, want := range []string{`action="/admin/appearance/welcome"`, `name="welcome" value=""`, `<h2>Logo (Light Mode)</h2>`, `<h2>Logo (Dark Mode)</h2>`, `<h2>Background</h2>`,
-		`action="/admin/appearance/background" enctype="multipart/form-data"`, `value="none" checked`, `accept=".png,.svg,.gif"`} {
+		`action="/admin/appearance/background" enctype="multipart/form-data"`, `value="none" checked`, `accept=".png,.jpg,.jpeg,.svg,.gif,.webp"`, `<p class="note">PNG, JPEG, SVG, GIF, or WebP.</p>`, `<p class="note">Maximum 1 MB.</p>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Appearance page does not contain %s", want)
 		}
@@ -94,7 +94,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		slot, want string
 		file       []byte
 	}{
-		{media.Logo, "A logo must be a PNG, SVG, or GIF file.", []byte("MZ, not a picture")},
+		{media.Logo, "A logo must be a PNG, JPEG, SVG, GIF, or WebP file.", []byte("MZ, not a picture")},
 		{media.LogoDark, "The file is XML but not an SVG file.", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`)},
 		{media.Background, "A background must be a PNG, JPEG, or GIF image", []byte(testLogo)},
 		{"../logo", "Unknown upload target.", []byte(testLogo)},

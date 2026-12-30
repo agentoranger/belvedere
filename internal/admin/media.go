@@ -32,11 +32,14 @@ type mediaPlace struct {
 	Size string
 }
 
+// logos are the file names that a browser offers for a logo.
+const logos = ".png,.jpg,.jpeg,.svg,.gif,.webp"
+
 func mediaPlaces(shown media.Shown) []mediaPlace {
 	places := []mediaPlace{
-		{Slot: media.Logo, Title: "Logo (Light Mode)", Accept: ".png,.svg,.gif", File: shown.Logo,
-			Notes: []string{"Replaces the heading on the start page.", "PNG, SVG, or GIF. Maximum " + megabytes(media.MaxLogo) + ".", "Theme colors are not applied."}},
-		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: ".png,.svg,.gif", Dark: true, File: shown.LogoDark,
+		{Slot: media.Logo, Title: "Logo (Light Mode)", Accept: logos, File: shown.Logo,
+			Notes: []string{"Replaces the heading on the start page.", "PNG, JPEG, SVG, GIF, or WebP.", "Maximum " + megabytes(media.MaxLogo) + ".", "Theme colors are not applied."}},
+		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: logos, Dark: true, File: shown.LogoDark,
 			Notes: []string{"Optional. Used in dark mode.", "Default: the light mode logo."}},
 		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.mp4,.webm", File: shown.Background,
 			Notes: []string{"Optional. Behind every kiosk screen.", "PNG or JPEG: maximum " + megabytes(media.MaxImage) + ".", "GIF, MP4, or WebM: maximum " + megabytes(media.MaxVideo) + ".", "A video plays muted and loops."}},

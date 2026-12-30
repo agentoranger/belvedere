@@ -105,7 +105,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Visits purged in one run | 500; the following minutes take the rest |
 | Restore upload | 64 MB, on that route only, which also sets its own read deadline |
 | Certificate upload | 1 MB, on the two routes that import a certificate; 8 files of 256 KB each; 32 certificates |
-| Logo | 1 MB; a PNG, an SVG or a GIF |
+| Logo | 1 MB; a PNG, a JPEG, an SVG, a GIF or a WebP |
 | Background | A PNG or JPEG of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
 | Names the web server answers to | 16, each a host name or an IP address |
 | Administration networks, kiosk networks, trusted proxies | 32 entries a list, each one IPv4 or IPv6 address or CIDR range of at most 64 bytes |
@@ -136,7 +136,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Notifications | Sent within an hour of the event, or not at all; 20 seconds for one message, the token included; a server's request to wait is kept for at most 15 minutes, and for 5 when it names no time; an email that waits for its recipient's mailbox is tried again after 5 minutes; the person selected for a guest is stored with the visit for 24 hours; a person Teams rejected, or an address the mail server refused, is tracked for a week, at most 200 of each |
 | Forwarding the log | Each line within a second; reconnection attempts at most 30 seconds apart; a connection that the collector closes within five seconds of accepting it counts as a failed attempt; `syslog_failed` after five minutes; three seconds at shutdown to send the last lines; a message of at most 8,192 bytes |
 | The visitor log | Within a minute of a change to a visit; in one run, at most 200 changes to visits, and no further visit begun after 20 seconds, the rest in the next minute; 20 seconds for one visit, the token included; a site address of 400 characters and a list name of 255 |
-| A message | HTML under 80 KB; an embedded logo of at most 200 KB, PNG or GIF; 20 seconds to send by SMTP; through Microsoft 365, 15 seconds per call and 15 for a token request |
+| A message | HTML under 80 KB; an embedded logo of at most 200 KB, PNG, JPEG or GIF; 20 seconds to send by SMTP; through Microsoft 365, 15 seconds per call and 15 for a token request |
 | An SMTP session | 64 KB read from the server, the TLS handshake included; a page shows the first line of the server's response, at most 300 characters |
 
 ## Decisions
@@ -157,6 +157,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 - **The theme is data, never a CSS rule.** A color is seven characters that parse as hex and every other choice a word from a fixed set, so the Appearance page cannot inject CSS into every page.
 - **The stylesheet draws a drop-down list,** because WebKit otherwise draws its own box next to fields the theme has drawn.
 - **One vendor prefix, `-webkit-tap-highlight-color`.** Without it a tablet's browser flashes on every tap, and no standard property removes the flash.
+- **A logo is a PNG, a JPEG, an SVG, a GIF or a WebP.** Owner decision (2026-12-30): the files an Administrator has of a logo, a photograph's format and the one that websites serve among them. The standard library reads no WebP, so the kiosk reads a WebP's dimensions from its header itself, about twenty lines, and no module is added.
 - **A logo or a background that cannot be read leaves its slot empty.** A picture is no reason for the service not to start.
 - **A background makes each screen a card.** Text placed directly on a photograph cannot be guaranteed the checked contrast.
 - **A background video plays on every device, including one that requests reduced motion.** Hidden there, it would leave the page bare with no explanation.
@@ -174,4 +175,4 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 ### Left out
 
 - **A live preview of a palette.** The server computes the theme from three colors, and a preview would need a second implementation of that computation, in script.
-- **WebP and AVIF, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.**
+- **AVIF, a WebP background, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.** The dimensions of an AVIF are inside its container, which the kiosk would need a parser for.

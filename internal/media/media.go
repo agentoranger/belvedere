@@ -10,13 +10,14 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"  // a logo or a background may be a GIF, possibly animated
-	_ "image/jpeg" // a background may be a JPEG
+	_ "image/jpeg" // a logo or a background may be a JPEG
 	_ "image/png"  // a logo or a background may be a PNG
 	"io"
 	"io/fs"
@@ -90,6 +91,7 @@ var kinds = map[string]kind{
 	"jpg":  {"jpg", "image/jpeg", false},
 	"gif":  {"gif", "image/gif", false},
 	"svg":  {"svg", "image/svg+xml", false},
+	"webp": {"webp", "image/webp", false},
 	"mp4":  {"mp4", "video/mp4", true},
 	"webm": {"webm", "video/webm", true},
 }
@@ -101,8 +103,8 @@ type place struct {
 }
 
 var places = map[string]place{
-	Logo:       {[]string{"png", "svg", "gif"}, "Invalid file type. A logo must be a PNG, SVG, or GIF file."},
-	LogoDark:   {[]string{"png", "svg", "gif"}, "Invalid file type. A logo must be a PNG, SVG, or GIF file."},
+	Logo:       {[]string{"png", "jpg", "svg", "gif", "webp"}, "Invalid file type. A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
+	LogoDark:   {[]string{"png", "jpg", "svg", "gif", "webp"}, "Invalid file type. A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
 	Background: {[]string{"png", "jpg", "gif", "mp4", "webm"}, "Invalid file type. A background must be a PNG, JPEG, or GIF image, or an MP4 or WebM video."},
 }
 
@@ -262,7 +264,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	case k.ext == "svg":
 		err = checkSVG(tmp)
 	case !k.video:
-		err = checkPicture(tmp)
+		err = checkPicture(tmp, k)
 	}
 	if err != nil {
 		return File{}, err
@@ -318,6 +320,8 @@ func sniff(head []byte) string {
 		return "gif"
 	case bytes.HasPrefix(head, []byte{0xFF, 0xD8, 0xFF}):
 		return "jpg"
+	case len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		return "webp"
 	case len(head) >= 12 && string(head[4:8]) == "ftyp" && !notVideo[string(head[8:12])]:
 		return "mp4"
 	// Every Matroska file has this magic number; WebM declares doc type
@@ -332,8 +336,15 @@ func sniff(head []byte) string {
 
 // checkPicture checks that a picture's header is valid and its dimensions
 // are within maxSide.
-func checkPicture(r io.Reader) error {
-	config, _, err := image.DecodeConfig(bufio.NewReader(r))
+func checkPicture(r io.Reader, k kind) error {
+	read := func(r io.Reader) (image.Config, error) {
+		config, _, err := image.DecodeConfig(r)
+		return config, err
+	}
+	if k.ext == "webp" {
+		read = webpConfig
+	}
+	config, err := read(bufio.NewReader(r))
 	if err != nil {
 		return web.Problem("The image is corrupt or does not match its file type.")
 	}
@@ -341,6 +352,35 @@ func checkPicture(r io.Reader) error {
 		return web.Problem(fmt.Sprintf("The image is %d x %d pixels. The maximum is %d pixels per side.", config.Width, config.Height, maxSide))
 	}
 	return nil
+}
+
+// webpConfig reads the dimensions of a WebP picture from its first chunk,
+// which is one of three: the standard library reads no WebP, and a header is
+// all that is checked of any picture.
+func webpConfig(r io.Reader) (image.Config, error) {
+	head := make([]byte, 30)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return image.Config{}, err
+	}
+	little := binary.LittleEndian
+	switch chunk := head[20:]; string(head[12:16]) {
+	case "VP8 ":
+		// A key frame's start code, then each side in 14 bits.
+		width, height := int(little.Uint16(chunk[6:])&0x3FFF), int(little.Uint16(chunk[8:])&0x3FFF)
+		if chunk[0]&1 == 0 && bytes.Equal(chunk[3:6], []byte{0x9D, 0x01, 0x2A}) && width > 0 && height > 0 {
+			return image.Config{Width: width, Height: height}, nil
+		}
+	case "VP8L":
+		// The signature, then each side less one in 14 bits.
+		if bits := little.Uint32(chunk[1:]); chunk[0] == 0x2F {
+			return image.Config{Width: int(bits&0x3FFF) + 1, Height: int(bits>>14&0x3FFF) + 1}, nil
+		}
+	case "VP8X":
+		// The features, then each side of the canvas less one in 24 bits.
+		side := func(b []byte) int { return (int(b[0]) | int(b[1])<<8 | int(b[2])<<16) + 1 }
+		return image.Config{Width: side(chunk[4:]), Height: side(chunk[7:])}, nil
+	}
+	return image.Config{}, errors.New("media: no WebP picture")
 }
 
 const svgSpace = "http://www.w3.org/2000/svg"

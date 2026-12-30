@@ -123,7 +123,7 @@ Test-ServicePrincipalAuthorization -Identity 11111111-1111-1111-1111-11111111111
 
 A new role assignment takes 30 minutes to two hours to take effect, although step 4 shows it at once. Until then the test email fails with a message that Microsoft Graph denied sending as the mailbox. No access token contains this role, so the Microsoft 365 page does not list it: the test email is the only check.
 
-Open the test email in each email client the organization uses, on a computer and a phone, in light and dark mode. A message includes the logo only if the light theme's logo is a PNG or GIF file of at most 200 KB. A client that blocks images until allowed shows the organization name in its place.
+Open the test email in each email client the organization uses, on a computer and a phone, in light and dark mode. A message includes the logo only if the light theme's logo is a PNG, JPEG, or GIF file of at most 200 KB. A client that blocks images until allowed shows the organization name in its place.
 
 ## Notifications in Teams
 

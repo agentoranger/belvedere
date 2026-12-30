@@ -388,7 +388,8 @@ func screen(width, height int) []byte {
 	return []byte{'G', 'I', 'F', '8', '9', 'a', byte(width), byte(width >> 8), byte(height), byte(height >> 8), 0, 0, 0}
 }
 
-// At most MaxLogo bytes, PNG or GIF only, at least one pixel each way.
+// At most MaxLogo bytes, of a format that every mail client shows, at least
+// one pixel each way.
 func TestLogoEmbeddingLimits(t *testing.T) {
 	t.Parallel()
 	// padded returns a PNG of size bytes; decoders ignore the padding.
@@ -400,6 +401,9 @@ func TestLogoEmbeddingLimits(t *testing.T) {
 	if err := jpeg.Encode(&photo, image.NewNRGBA(image.Rect(0, 0, 10, 10)), nil); err != nil {
 		t.Fatal(err)
 	}
+	// Any package of the binary can register a format for the standard
+	// library to read, which is no reason to send it.
+	image.RegisterFormat("sample", "SAMPLE", nil, func(io.Reader) (image.Config, error) { return image.Config{Width: 10, Height: 10}, nil })
 	for name, tt := range map[string]struct {
 		logo          []byte
 		kind          string
@@ -412,7 +416,9 @@ func TestLogoEmbeddingLimits(t *testing.T) {
 		"GIF":                          {screen(60, 20), "gif", 60, 20},
 		"GIF without a width":          {screen(0, 20), "", 0, 0},
 		"GIF without a height":         {screen(60, 0), "", 0, 0},
-		"JPEG":                         {photo.Bytes(), "", 0, 0},
+		"JPEG":                         {photo.Bytes(), "jpeg", 10, 10},
+		"a format that the binary reads and mail clients may not": {[]byte("SAMPLE"), "", 0, 0},
+		"WebP": {[]byte("RIFF\x16\x00\x00\x00WEBPVP8L\x0A\x00\x00\x00\x2F\x09\x40\x02\x00\x00\x00\x00\x00\x00"), "", 0, 0},
 	} {
 		shown := drawn(tt.logo, "id")
 		switch {
