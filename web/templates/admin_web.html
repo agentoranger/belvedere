@@ -91,11 +91,11 @@ alone. The form's cards are laid out with them. */ -}}
   <div class="columns">
   <fieldset>
     <legend>Accepted Hostnames</legend>
+    <dl>
+      <dt>Default</dt><dd>Any hostname or IP address.</dd>
+      <dt>Current</dt><dd><code>{{.Here}}</code></dd>
+    </dl>
     <div class="stack">
-      <dl>
-        <dt>Default</dt><dd>Any hostname or IP address.</dd>
-        <dt>Current</dt><dd><code>{{.Here}}</code></dd>
-      </dl>
       <label>Hostnames and IP addresses <small>One per line, up to 16.</small>
         <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com">{{.Names}}</textarea></label>
       <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for other hostnames are dropped.</small></label>
@@ -147,13 +147,13 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   {{range .Authorities}}<fieldset>
     <legend>Trusted CA Certificate</legend>
+    <dl>
+      <dt>Subject</dt><dd>{{.Subject}}</dd>
+      <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
+      <dt>Validity Period</dt><dd>{{.Valid}}</dd>
+      <dt>Fingerprint</dt><dd><code class="print">{{.Fingerprint}}</code></dd>
+    </dl>
     <div class="stack">
-      <dl>
-        <dt>Subject</dt><dd>{{.Subject}}</dd>
-        <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
-        <dt>Validity Period</dt><dd>{{.Valid}}</dd>
-        <dt>Fingerprint</dt><dd><code class="print">{{.Fingerprint}}</code></dd>
-      </dl>
       {{with .State}}<p class="problem">{{.}}</p>{{end}}
       <label class="choice shared"><input type="checkbox" name="ca_shared" value="{{.Print}}"{{if .Shared}} checked{{end}}> Trust for all hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_admin" value="{{.Print}}"{{if .Admin}} checked{{end}}> Trust for Administration hostnames</label>
@@ -183,10 +183,10 @@ alone. The form's cards are laid out with them. */ -}}
   <div class="columns">
   <fieldset>
     <legend>Administration Access</legend>
+    <dl>
+      <dt>This browser</dt><dd>{{if .Client}}<code>{{.Client}}</code>{{else}}Not determined{{end}}</dd>
+    </dl>
     <div class="stack">
-      <dl>
-        <dt>This browser</dt><dd>{{if .Client}}<code>{{.Client}}</code>{{else}}Not determined{{end}}</dd>
-      </dl>
       <label class="choice"><input type="radio" name="admin_access" value=""{{if not .Web.AdminRestrict}} checked{{end}}> Allow all networks (default)</label>
       <label class="choice"><input type="radio" name="admin_access" value="restrict"{{if .Web.AdminRestrict}} checked{{end}}> Restrict to listed networks</label>
       <label class="admin-listed">Administration networks <small>One address or CIDR range per line, up to 32.</small>
@@ -223,10 +223,10 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   <fieldset>
     <legend>Listening Addresses</legend>
+    <dl>
+      <dt>This server</dt><dd class="lines">{{range .Local}}<code>{{.}}</code>{{else}}Not determined{{end}}</dd>
+    </dl>
     <div class="stack">
-      <dl>
-        <dt>This server</dt><dd class="lines">{{range .Local}}<code>{{.}}</code>{{else}}Not determined{{end}}</dd>
-      </dl>
       <label class="choice"><input type="radio" name="listen" value=""{{if not .Web.Listen}} checked{{end}}> All addresses (default)</label>
       <label class="choice"><input type="radio" name="listen" value="ipv4"{{if eq .Web.Listen "ipv4"}} checked{{end}}> IPv4 only</label>
       <label class="choice"><input type="radio" name="listen" value="ipv6"{{if eq .Web.Listen "ipv6"}} checked{{end}}> IPv6 only</label>
@@ -338,11 +338,11 @@ alone. The form's cards are laid out with them. */ -}}
   </fieldset>
   <fieldset class="suites">
     <legend>Cipher Suites</legend>
+    <dl>
+      <dt>TLS 1.3</dt><dd>Managed by Caddy</dd>
+      <dt>TLS 1.2</dt><dd><span class="tls13">Disabled</span><span class="tls12">Enabled</span></dd>
+    </dl>
     <div class="stack">
-      <dl>
-        <dt>TLS 1.3</dt><dd>Managed by Caddy</dd>
-        <dt>TLS 1.2</dt><dd><span class="tls13">Disabled</span><span class="tls12">Enabled</span></dd>
-      </dl>
       <p class="note tls12">At least one must match the certificate's key.</p>
       {{range .Suites}}<label class="choice tls12"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if .Off}} <small>{{template "unsupported" .}}</small>{{else if not (fips .Value)}} <small>{{template "not-fips"}}</small>{{end}}</label>
       {{end}}

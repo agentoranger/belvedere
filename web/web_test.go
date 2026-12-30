@@ -530,6 +530,40 @@ func TestRadioButtonsAreInAFieldset(t *testing.T) {
 	}
 }
 
+// A stack is as wide as suits a field. A list of terms in it would break a
+// value, such as an address, that its card has room for on one line.
+func TestAListOfTermsIsOutsideAStackOfFields(t *testing.T) {
+	t.Parallel()
+	part := regexp.MustCompile(`<div\b[^>]*>|</div>|<dl\b`)
+	class := regexp.MustCompile(`class="([^"]*)"`)
+	found := 0
+	for page, text := range templates(t, "templates/admin_*.html") {
+		// Whether each open div is a stack that limits its width.
+		var open []bool
+		for _, at := range part.FindAllIndex(text, -1) {
+			match := text[at[0]:at[1]]
+			switch tag := string(match); {
+			case tag == "</div>":
+				open = open[:max(len(open)-1, 0)]
+			case tag == "<dl":
+				found++
+				if slices.Contains(open, true) {
+					t.Errorf("%s:%d: the list of terms is in a stack of fields, want it beside the stack, at the width of its card", page, 1+strings.Count(string(text[:at[0]]), "\n"))
+				}
+			default:
+				var names []string
+				if named := class.FindSubmatch(match); named != nil {
+					names = strings.Fields(string(named[1]))
+				}
+				open = append(open, slices.Contains(names, "stack") && !slices.Contains(names, "wide"))
+			}
+		}
+	}
+	if found < 10 {
+		t.Errorf("found %d lists of terms in the staff templates, want at least 10: the test no longer recognizes them", found)
+	}
+}
+
 // The keyboard first reaches a link past the navigation.
 func TestStaffLayoutStartsWithASkipLink(t *testing.T) {
 	t.Parallel()

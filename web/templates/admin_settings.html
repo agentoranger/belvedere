@@ -17,11 +17,11 @@
     <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="https://visitor.example.com" spellcheck="false" autocomplete="off" aria-describedby="address-hint"></label>
     <p class="note" id="address-hint">The HTTPS address of the staff pages, without a path.</p>
     <p class="note">Kiosks use it too, unless they have separate hostnames.</p>
-    <dl>
-      <dt>Current address</dt><dd><code>{{.Here}}</code></dd>
-      {{with .Callback}}<dt>Redirect URI</dt><dd><code>{{.}}</code></dd>
-    {{end}}</dl>
   </div>
+  <dl>
+    <dt>Current address</dt><dd><code>{{.Here}}</code></dd>
+    {{with .Callback}}<dt>Redirect URI</dt><dd><code>{{.}}</code></dd>
+  {{end}}</dl>
   <p class="note">Required for Sign in with Microsoft.</p>
   <p class="note">Restore and reset require its hostname as confirmation.</p>
   </section>
@@ -31,11 +31,11 @@
   <div class="stack">
     <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="retention-hint"></label>
     <p class="note" id="retention-hint">Guest details of older visits are permanently deleted.</p>
-    <dl>
-      <dt>Blank</dt><dd>Details are never deleted.</dd>
-      <dt>Maximum</dt><dd>36,500 days.</dd>
-    </dl>
   </div>
+  <dl>
+    <dt>Blank</dt><dd>Details are never deleted.</dd>
+    <dt>Maximum</dt><dd>36,500 days.</dd>
+  </dl>
   <p class="note">Guest details: name, company, email, host, purpose, U.S. person.</p>
   <p class="note">The visit's events remain in the visit log.</p>
   <p class="note">Deletion starts within one minute, at 500 visits per minute.</p>
@@ -50,11 +50,11 @@
     {{else}}
     <p class="note">The current period is reported within one minute.</p>
     {{end}}
-    <dl>
-      <dt>Minimum</dt><dd>30 days.</dd>
-      <dt>Maximum</dt><dd>3,650 days.</dd>
-    </dl>
   </div>
+  <dl>
+    <dt>Minimum</dt><dd>30 days.</dd>
+    <dt>Maximum</dt><dd>3,650 days.</dd>
+  </dl>
   <p class="note">Applies to the <a href="/admin/log">service log</a> and the update log.</p>
   </section>
   </div>

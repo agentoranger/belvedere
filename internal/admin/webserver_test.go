@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -366,8 +367,10 @@ func TestWebServerPageListsSettingsInGroups(t *testing.T) {
 		}
 	}
 	// A group's fields are in one box, which keeps them no wider than suits
-	// what they hold in a column that is.
-	if groups, boxes := strings.Count(body, "<legend>")-1, strings.Count(body, "</legend>\n    <div class=\"stack"); groups != boxes || boxes == 0 {
+	// what they hold in a column that is. A list of terms stands before the
+	// box, at the column's width, where a long value stays on one line.
+	boxed := regexp.MustCompile("</legend>\n(?:    <dl>\n(?s:.*?)\n    </dl>\n)?    <div class=\"stack")
+	if groups, boxes := strings.Count(body, "<legend>")-1, len(boxed.FindAllString(body, -1)); groups != boxes || boxes == 0 {
 		t.Errorf("the page has %d groups of settings and %d with their fields in a box, want one box in each", groups, boxes)
 	}
 }
