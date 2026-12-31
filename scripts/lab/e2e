@@ -1370,9 +1370,14 @@ EOF
     fail 'the bare kiosk does not respond after its web server configuration was brought up to date'
   # What listens on the port is reached under the challenge path alone. Its
   # answer is cut off, and Caddy must not log the request: of a staff page,
-  # it would hold what an Administrator typed.
-  answered=$(in_kiosk "printf 'HTTP/1.0 200 OK\r\nContent-Length: 99\r\n\r\nanswer' |
-      timeout 20 nc -l -s 127.0.0.1 -p 81 >/dev/null 2>&1 &
+  # it would hold what an Administrator typed. The listener answers one
+  # request, and the root job's proof of the configuration it has just placed
+  # asks the same path: the requests are sent under the root job's lock,
+  # which that run holds until it has proven, and the listener does not
+  # inherit it (9>&-).
+  answered=$(in_kiosk "exec 9>/run/visitor-update.lock; flock 9
+    printf 'HTTP/1.0 200 OK\r\nContent-Length: 99\r\n\r\nanswer' |
+      timeout 20 nc -l -s 127.0.0.1 -p 81 >/dev/null 2>&1 9>&- &
     curl --silent --max-time 5 --output /dev/null --write-out '%{http_code} ' http://127.0.0.1/admin/
     curl --silent --max-time 10 --retry 3 http://127.0.0.1/.well-known/acme-challenge/Nettlecombe") || true
   [ "$answered" = '301 answer' ] || fail "the web server does not pass the CA's request, and that alone, on to the ACME client: $answered"
