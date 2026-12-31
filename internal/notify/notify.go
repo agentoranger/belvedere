@@ -767,11 +767,11 @@ const (
 // where returns a site's name and time zone, or for a removed site its code
 // and the installation's zone.
 func (s *Service) where(code string) (string, *time.Location) {
-	now := s.settings.Get()
+	now, name := s.settings.Get(), code
 	if site, ok := now.Site(code); ok {
-		return site.Name, site.Zone
+		name = site.Name
 	}
-	return code, now.Zone()
+	return name, now.ZoneOf(code)
 }
 
 func of(name, company string) string {

@@ -164,6 +164,15 @@ func (c *Current) Zone() *time.Location {
 	return c.Sites[0].Zone
 }
 
+// ZoneOf returns the time zone of a site's times. Those of a site that was
+// removed since are written in the installation's zone.
+func (c *Current) ZoneOf(code string) *time.Location {
+	if s, ok := c.Site(code); ok {
+		return s.Zone
+	}
+	return c.Zone()
+}
+
 // Headline returns the organization's name, or the application's.
 func (c *Current) Headline() string {
 	if c.Organization == "" {

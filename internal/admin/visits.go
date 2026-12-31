@@ -354,7 +354,7 @@ func writeExport(ctx context.Context, st Store, f store.Filter, now *settings.Cu
 	err := st.EachVisit(ctx, f, func(v store.Visit) error {
 		zone, ok := zones[v.Site]
 		if !ok {
-			zone = siteZone(now, v.Site)
+			zone = now.ZoneOf(v.Site)
 			zones[v.Site] = zone
 		}
 		us, purged := "no", "no"

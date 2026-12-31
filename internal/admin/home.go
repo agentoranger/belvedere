@@ -118,7 +118,7 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days
 	}
 	// A visit from today shows the time of day, an earlier one the date.
 	when := func(v store.Visit) string {
-		at := v.CheckedIn.In(h.zone(v.Site))
+		at := v.CheckedIn.In(h.settings.Get().ZoneOf(v.Site))
 		if at.Format(time.DateOnly) == today[v.Site] {
 			return v.CheckedIn.In(zone).Format("3:04 PM")
 		}

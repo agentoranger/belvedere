@@ -20,6 +20,23 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
+// A site's times are written in its own zone. Those of a site that was
+// removed since are written in the installation's zone, which is the first
+// site's, or UTC for an installation without a site.
+func TestZoneOfASiteAndOfOneThatWasRemoved(t *testing.T) {
+	t.Parallel()
+	east, west := time.FixedZone("East", 9*3600), time.FixedZone("West", -6*3600)
+	now := &Current{Sites: []Site{{Code: "east", Zone: east}, {Code: "west", Zone: west}}}
+	for code, want := range map[string]*time.Location{"east": east, "west": west, "gone": east, "": east} {
+		if got := now.ZoneOf(code); got != want {
+			t.Errorf("the zone of the site %q is %v, want %v", code, got, want)
+		}
+	}
+	if got := (&Current{}).ZoneOf("east"); got != time.UTC {
+		t.Errorf("without a site, the zone of a site's times is %v, want UTC", got)
+	}
+}
+
 // library opens a media library in a temporary data directory.
 func library(t *testing.T) *media.Library {
 	t.Helper()

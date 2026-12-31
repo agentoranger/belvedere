@@ -698,20 +698,6 @@ func (h *Handler) site(code string) (Site, bool) {
 	return h.settings.Get().Site(code)
 }
 
-// zone returns the time zone of a site's times. A removed site's records
-// are shown in the first site's zone.
-func (h *Handler) zone(code string) *time.Location {
-	return siteZone(h.settings.Get(), code)
-}
-
-// siteZone is zone for a request that uses one copy of the settings.
-func siteZone(now *settings.Current, code string) *time.Location {
-	if s, ok := now.Site(code); ok {
-		return s.Zone
-	}
-	return now.Zone()
-}
-
 // here returns the current time in the first site's zone, in which the
 // certificate pages write their dates, since a certificate belongs to no
 // site. The certificate package dates its notices in the zone of the time it
