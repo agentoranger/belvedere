@@ -243,7 +243,7 @@ func whyNotMicrosoft(err error) string {
 	case isRefused && refused.Status == http.StatusForbidden:
 		return "the app registration is missing a permission. See the Microsoft 365 page."
 	case isRefused:
-		return "Microsoft rejected the app registration. See the Microsoft 365 page."
+		return m365.Rejected
 	}
 	return m365.Unanswered(err)
 }

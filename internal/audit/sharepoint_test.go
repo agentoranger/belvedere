@@ -1043,6 +1043,12 @@ func TestListRefusedForLackOfAccessSaysWhatToGrant(t *testing.T) {
 			t.Errorf("the reason for the page when Microsoft Graph refuses the list's lookup with the status %d: %v, want the Problem %q", status, err, want)
 		}
 	}
+	// A refusal of the registration itself is no lack of a grant, whatever
+	// its status: the page names the page on which it is corrected.
+	err := unfound(&m365.Refused{Status: http.StatusUnauthorized, Code: "invalid_client", Registration: true})
+	if problem, is := errors.AsType[web.Problem](err); !is || string(problem) != "SharePoint: Microsoft rejected the app registration. See the Microsoft 365 page." {
+		t.Errorf("the reason for the page when Microsoft rejects the registration: %v, want that it was rejected and where to look", err)
+	}
 }
 
 func TestFollowCopiesAtMostTwoHundredChangesPerRun(t *testing.T) {

@@ -153,6 +153,11 @@ func (s Settings) check() error {
 // sentence and "the" where it is the reason in a notice.
 const Unregistered = "Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."
 
+// Rejected is what every page says where Microsoft refuses the registration
+// itself (Refused.Registration), which concerns every call and not the one
+// that was made. It is a sentence, or the reason in a notice.
+const Rejected = "Microsoft rejected the app registration. See the Microsoft 365 page."
+
 // Errors returned when a call does not get a usable response.
 var (
 	// ErrNotSetUp: the registration is not entered, or has no certificate.
