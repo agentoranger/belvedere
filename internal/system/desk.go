@@ -63,21 +63,22 @@ func (d *Desk) write(name string, body []byte) error {
 // Request returns the current request, or the defaults if there is no
 // request or it cannot be read.
 func (d *Desk) Request() Request {
-	request, _ := d.stored()
+	request, _ := d.stored(d.Status)
 	return request
 }
 
-// stored returns the request, and the defaults for none. If it returns the
-// defaults because the file could not be read or parsed, it also returns
-// the reason.
-func (d *Desk) stored() (Request, error) {
+// stored returns the request, and the defaults for none, which depend on
+// the root job's status: status reads it, and is asked only then. If it
+// returns the defaults because the file could not be read or parsed, it also
+// returns the reason.
+func (d *Desk) stored(status func() Status) (Request, error) {
 	text, err := d.read(RequestFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		// On an installation that an earlier release set up, the root job
 		// reports choices that name no Strict-Transport-Security header: they
 		// are in force, and no save of another setting changes the header.
 		request := Defaults()
-		if active := d.Status().Web.Active; active != nil && active.HSTS == "" {
+		if active := status().Web.Active; active != nil && active.HSTS == "" {
 			request.Web = request.Web.Earlier()
 		}
 		return request, nil
@@ -102,10 +103,13 @@ type State struct {
 	Unread bool
 }
 
-// Look reads the request and the status.
+// Look reads the request and the status. The request of an installation
+// without one is read from the same status that the state holds: read again,
+// it could be the root job's next answer.
 func (d *Desk) Look() State {
-	request, err := d.stored()
-	return State{Request: request, Status: d.Status(), Unread: err != nil}
+	status := d.Status()
+	request, err := d.stored(func() Status { return status })
+	return State{Request: request, Status: status, Unread: err != nil}
 }
 
 // Waiting reports whether root has not yet answered the current request.
@@ -126,7 +130,7 @@ func (d *Desk) change(edit func(*Request) error) error {
 	// A request in a newer format, or one that could not be read this time,
 	// is not overwritten with the defaults plus one change. A damaged
 	// request is.
-	request, err := d.stored()
+	request, err := d.stored(d.Status)
 	if _, unread := errors.AsType[*fs.PathError](err); unread || errors.Is(err, ErrNewer) {
 		return err
 	}

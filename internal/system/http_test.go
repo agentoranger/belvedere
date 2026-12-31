@@ -473,6 +473,13 @@ func TestDefaultHeaderOfAnInstallation(t *testing.T) {
 		look.Status.Web.Active == nil || look.Status.Web.Active.HSTS != "" {
 		t.Errorf("an upgraded installation, as a page reads it: %+v, want the earlier header beside the status that reports it", look.Request.Web)
 	}
+	// The request of an installation without one is read from the status that
+	// its reader holds, asked once: a page's state shows that same status.
+	asked := 0
+	held := func() Status { asked++; return Status{Web: WebState{Active: &Web{}}} }
+	if r, err := fresh.stored(held); err != nil || r.Web.StrictTransport() != web.EarlierHSTS || asked != 1 {
+		t.Errorf("a request read beside a status that names no header: %+v after %d readings of the status and %v; want the earlier header after one", r.Web, asked, err)
+	}
 	// Another setting saved on it leaves the header.
 	w := upgraded.Request().Web
 	w.HTTP3 = true
@@ -487,6 +494,10 @@ func TestDefaultHeaderOfAnInstallation(t *testing.T) {
 	}
 	if r := upgraded.Request(); r.Web.StrictTransport() != "max-age=31536000" || r.Version != 3 {
 		t.Errorf("after Restore defaults: %q in format %d, want one year in format 3", r.Web.StrictTransport(), r.Version)
+	}
+	// A saved request says it all, and no status is read for it.
+	if r, err := upgraded.stored(held); err != nil || r.Web.HSTS != HSTSOn || asked != 1 {
+		t.Errorf("a saved request read beside a status: %+v after %d readings of the status and %v; want the saved header and no further reading", r.Web, asked, err)
 	}
 }
 
