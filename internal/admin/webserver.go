@@ -126,7 +126,10 @@ func (h *Handler) described(saved []system.Authority, w system.Web) (rows []auth
 		rows = append(rows, row)
 	}
 	for _, a := range w.Authorities {
-		if cert, err := a.Parsed(); err == nil && !slices.ContainsFunc(saved, func(kept system.Authority) bool { return kept.Certificate == a.Certificate }) {
+		if slices.ContainsFunc(saved, func(kept system.Authority) bool { return kept.Certificate == a.Certificate }) {
+			continue
+		}
+		if cert, err := a.Parsed(); err == nil {
 			pasted, fresh = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})), a
 		}
 	}
@@ -215,7 +218,7 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 	}
 	leaf, _ := h.system.Served()
 	if leaf != nil {
-		page.Key = certs.Describe(leaf, nil).Key
+		page.Key = certs.KeyOf(leaf)
 	}
 	var err error
 	if page.InForce, err = inForce(reported, leaf); err != nil {

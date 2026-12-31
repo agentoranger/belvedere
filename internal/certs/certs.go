@@ -567,7 +567,7 @@ func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 	sum := sha256.Sum256(leaf.Raw)
 	info := Info{
 		Subject: name(leaf), Issuer: issuer(leaf), From: leaf.NotBefore, Until: leaf.NotAfter,
-		Key: keyWords(leaf.PublicKey), Signature: leaf.SignatureAlgorithm.String(),
+		Key: KeyOf(leaf), Signature: leaf.SignatureAlgorithm.String(),
 		Fingerprint: strings.ReplaceAll(fmt.Sprintf("% X", sum[:]), " ", ":"), SelfSigned: selfSigned(leaf),
 		Responder: len(leaf.OCSPServer) > 0, Stapling: len(leaf.OCSPServer) > 0 && len(chain) > 0,
 	}
@@ -579,6 +579,12 @@ func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 		info.Chain = append(info.Chain, name(cert))
 	}
 	return info
+}
+
+// KeyOf names a certificate's key as Describe does, for a page that shows
+// nothing else of the certificate.
+func KeyOf(cert *x509.Certificate) string {
+	return keyWords(cert.PublicKey)
 }
 
 func keyWords(key crypto.PublicKey) string {

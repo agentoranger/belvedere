@@ -591,6 +591,8 @@ func TestWebServerPage(t *testing.T) {
 	for _, want := range []string{
 		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1" data-off=`,
 		`name="compress" value="zstd" checked`, `<dt>Current</dt><dd><code>visitor.example.com</code></dd>`, "Status is not available yet",
+		// Until the root job has copied a certificate, the link to its page has the page's name.
+		`<dt>Certificate</dt><dd><a href="/admin/certificate">TLS Certificate</a></dd>`,
 		// A timeout reads in seconds below a minute and in minutes from there.
 		`<option value="0" selected>Caddy default (1 minute)</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option>`,
 		`<option value="30">30 seconds</option><option value="120">2 minutes</option><option value="300">5 minutes</option>`,
@@ -663,6 +665,12 @@ func TestWebServerPage(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "The certificate does not cover other.example.com") {
 		t.Error("the page lacks \"The certificate does not cover other.example.com\"")
+	}
+	// The served certificate's key, which the TLS 1.2 suites depend on, is
+	// named as the TLS Certificate page names it.
+	if key := `<dt>Certificate</dt><dd><a href="/admin/certificate">ECDSA (NIST P-256)</a></dd>`; !strings.Contains(w.Body.String(), key) ||
+		certs.Describe(bundle.Leaf, nil).Key != "ECDSA (NIST P-256)" {
+		t.Errorf("the page lacks %q", key)
 	}
 	// The note names only hostnames the certificate does not cover, and only
 	// while the list is enforced.
