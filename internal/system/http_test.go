@@ -85,6 +85,42 @@ func TestHSTSHeaderOfTheChoices(t *testing.T) {
 	}
 }
 
+// A page offers the header of an earlier release as three choices: they are
+// that header and no other, the duration is one of the list, and they are
+// stored as the earlier header again. Choices that were made are offered as
+// they are, also two years without subdomains and a header that is disabled.
+func TestChoicesOfTheEarlierHeader(t *testing.T) {
+	t.Parallel()
+	earlier := Defaults().Web.Earlier()
+	offered := earlier.Explicit()
+	if offered.HSTS != HSTSOn || offered.HSTSAge != 63072000 || !offered.HSTSSubdomains {
+		t.Errorf("the earlier header is offered as %q, %d seconds, subdomains %t; want it enabled for two years with subdomains",
+			offered.HSTS, offered.HSTSAge, offered.HSTSSubdomains)
+	}
+	const header = "max-age=63072000; includeSubDomains"
+	if got := offered.StrictTransport(); got != header || earlier.StrictTransport() != header || web.EarlierHSTS != header {
+		t.Errorf("the choices offered for the earlier header make %q, want the header itself, %q", got, earlier.StrictTransport())
+	}
+	if !slices.ContainsFunc(HSTSAges, func(a Age) bool { return a.Seconds == offered.HSTSAge }) {
+		t.Errorf("the duration offered for the earlier header, %d, is not one of the list", offered.HSTSAge)
+	}
+	stored, err := offered.Clean()
+	if err != nil || stored.HSTS != "" || stored.HSTSAge != 0 || stored.HSTSSubdomains || (Request{Web: stored}).needs() != 0 {
+		t.Errorf("the choices offered for the earlier header are stored as %q, %d, %t (%v); want the earlier header, which an earlier release reads",
+			stored.HSTS, stored.HSTSAge, stored.HSTSSubdomains, err)
+	}
+	for what, made := range map[string]Web{
+		"the defaults":                 Defaults().Web,
+		"two years without subdomains": with(func(w *Web) { w.HSTSAge = 63072000 }),
+		"one day with subdomains":      with(func(w *Web) { w.HSTSAge, w.HSTSSubdomains = 86400, true }),
+		"disabled":                     with(func(w *Web) { w.HSTS, w.HSTSAge = HSTSOff, 0 }),
+	} {
+		if got := made.Explicit(); got.HSTS != made.HSTS || got.HSTSAge != made.HSTSAge || got.HSTSSubdomains != made.HSTSSubdomains {
+			t.Errorf("%s: offered as %q, %d, %t; want the choices as they were made", what, got.HSTS, got.HSTSAge, got.HSTSSubdomains)
+		}
+	}
+}
+
 // Port 80 redirects, answers only the path of HTTP-01 validation, or is not
 // listened on. With host restrictions only a request for a listed name is
 // redirected. The path of HTTP-01 validation is passed to the ACME client in

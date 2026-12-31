@@ -82,6 +82,16 @@ func (w Web) Earlier() Web {
 	return w
 }
 
+// Explicit returns the choices with the header of Earlier written out as the
+// three choices that amount to it, as a page offers them. Clean stores those
+// three as the header of Earlier again.
+func (w Web) Explicit() Web {
+	if w.HSTS == "" {
+		w.HSTS, w.HSTSAge, w.HSTSSubdomains = HSTSOn, 63072000, true
+	}
+	return w
+}
+
 // Modes lists the modes of post-quantum key exchange with their labels.
 var Modes = []Option{
 	{PQCOff, "Disabled", "Classical key exchange only."},

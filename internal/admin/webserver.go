@@ -177,9 +177,8 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		Suites: choices(system.Suites, w.Suites), Compress: choices(system.Encodings, w.Compress),
 		Headers: timeouts(system.HeaderTimeouts, w.HeaderTimeout, "Caddy default (1 minute)"),
 		Idles:   timeouts(system.IdleTimeouts, w.IdleTimeout, "Caddy default (5 minutes)"),
-		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(r, state),
+		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(r, state), Config: h.system.Configuration(),
 		Caps: reported.Capabilities, Unavailable: reported.Capabilities.FIPSReady(), Validated: reported.Capabilities.Certificate(),
-		HSTS: w.HSTS != system.HSTSOff, Subdomains: w.HSTSSubdomains, Config: h.system.Configuration(),
 		AdminNetworks: strings.Join(w.AdminNetworks, "\n"), KioskNetworks: strings.Join(w.KioskNetworks, "\n"),
 		Proxies: strings.Join(w.Proxies, "\n"), Addresses: strings.Join(w.Addresses, "\n"),
 		AdminNames: strings.Join(w.AdminNames, "\n"), KioskNames: strings.Join(w.KioskNames, "\n"),
@@ -195,11 +194,10 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		page.Local = append(page.Local, address.String())
 	}
 	// The header of a release before it was a choice is shown as the choices
-	// that amount to it.
-	age := cmp.Or(w.HSTSAge, system.Defaults().Web.HSTSAge)
-	if w.HSTS == "" {
-		age, page.Subdomains = 63072000, true
-	}
+	// that amount to it, and a header without a duration with the default's.
+	header := w.Explicit()
+	page.HSTS, page.Subdomains = header.HSTS != system.HSTSOff, header.HSTSSubdomains
+	age := cmp.Or(header.HSTSAge, system.Defaults().Web.HSTSAge)
 	for _, a := range system.HSTSAges {
 		page.Ages = append(page.Ages, numberChoice{Value: a.Seconds, Label: a.Label, On: a.Seconds == age})
 	}
