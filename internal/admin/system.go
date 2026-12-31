@@ -802,7 +802,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR. Its private key remains on the server.")
+	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
