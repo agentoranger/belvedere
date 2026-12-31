@@ -406,8 +406,7 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 		}
 		user, err := session(r.Context(), web.Cookie(r, sessionCookie), h.now())
 		if err == nil {
-			// This makes the request log the log of staff actions.
-			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
+			acts(r.Context(), user)
 		}
 		switch {
 		case errors.Is(err, store.ErrNotFound) && r.Method == http.MethodPost:

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -162,6 +163,13 @@ func (h *Handler) hostName(r *http.Request) string {
 // source, a registration, and a public address to redirect back to.
 func (h *Handler) microsoft() bool {
 	return h.sources.Settings().OIDC.On && h.sources.Registered() && h.sources.RedirectURL() != ""
+}
+
+// acts names the account in the request's log line, which makes the request
+// log the log of staff actions: every line of a member of staff names the
+// account the same way.
+func acts(ctx context.Context, user store.User) {
+	web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
 }
 
 // changed adds a settings change to the request's log line.

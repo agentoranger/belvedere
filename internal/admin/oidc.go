@@ -133,7 +133,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user.Via = store.SourceOIDC
-	web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
+	acts(ctx, user)
 	noteMoved(ctx, moved)
 	if user.Disabled {
 		h.deny(w, r, "the account is disabled", "disabled")
@@ -171,7 +171,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		// be deleted is still the user's, so the error keeps the staff layout.
 		user, err := h.store.Watching(r.Context(), id, h.now())
 		if err == nil {
-			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
+			acts(r.Context(), user)
 		}
 		if err := h.store.DeleteSession(r.Context(), id); err != nil {
 			h.fail(w, r, user, err)

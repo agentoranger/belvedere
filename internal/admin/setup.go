@@ -64,7 +64,8 @@ func (h *Handler) setUp(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, store.User{}, err)
 		return
 	}
-	web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID), slog.String("account", "setup code used"))
+	acts(ctx, user)
+	web.Note(ctx, slog.String("account", "setup code used"))
 	h.raiseDefaultPassword(r)
 	// With the password set here: if a newer code has replaced it since, there
 	// is no session.

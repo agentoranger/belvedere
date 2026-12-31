@@ -481,6 +481,11 @@ func TestEntraIDSignIn(t *testing.T) {
 	if gone := cookie(w, "__Host-login"); gone == nil || gone.MaxAge >= 0 {
 		t.Errorf("the callback did not delete the __Host-login cookie: %+v", gone)
 	}
+	// The callback's own line names the account, as the line of a sign-in
+	// with a password does: no request with the session was made yet.
+	if logs := f.logs.String(); !strings.Contains(logs, `"admin":"admin@example.com","user":`) || !strings.Contains(logs, `"signed_in":"oidc"`) {
+		t.Errorf("the log does not record the sign-in with \"admin\":\"admin@example.com\" and \"signed_in\":\"oidc\": %s", logs)
+	}
 	page := f.request("GET", "/admin/visits", map[string]string{"__Host-admin": session.Value}, nil)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "admin@example.com") {
 		t.Errorf("GET /admin/visits after the sign-in: status %d, body %s, want 200 and a page that contains admin@example.com", page.Code, page.Body)

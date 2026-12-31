@@ -96,7 +96,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	// The log names the account of every attempt. A name that matches no
 	// account is not logged: it is often a password typed in the wrong field.
 	if user.ID != 0 {
-		web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
+		acts(ctx, user)
 	}
 	if why == "" {
 		if ok, err := h.secondFactor(r, user); err != nil {
