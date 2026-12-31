@@ -74,13 +74,13 @@ func TestSeparateHostnamesAreAssignedToOneAudience(t *testing.T) {
 		}), ""},
 		{"without the restriction", separate(func(w *Web) { w.Restrict = false }), "require Restrict to listed hostnames"},
 		{"without the matching server name", separate(func(w *Web) { w.StrictSNI = false }), "require Require matching TLS server name"},
-		{"no hostname for the staff pages", separate(func(w *Web) { w.AdminNames = nil }), "Administration hostnames: at least one"},
+		{"no hostname for the staff pages", separate(func(w *Web) { w.AdminNames = nil }), "Admin hostnames: at least one"},
 		{"no hostname for the kiosk", separate(func(w *Web) { w.KioskNames = []string{" "} }), "Kiosk hostnames: at least one"},
 		{"a hostname for both", separate(func(w *Web) { w.KioskNames = []string{"kiosk.example.com", "ADMIN.example.com"} }), "admin.example.com is assigned to both"},
 		{"a listed hostname for neither", separate(func(w *Web) { w.Names = append(w.Names, "other.example.com") }), "other.example.com is listed, but assigned to neither"},
 		{"an assigned hostname that is not listed", separate(func(w *Web) { w.KioskNames = append(w.KioskNames, "lobby.example.com") }), "lobby.example.com is assigned, but it is not in the list"},
 		{"a hostname that is none", separate(func(w *Web) { w.KioskNames = []string{"kiosk example"} }), "Kiosk hostnames: invalid hostname"},
-		{"an administration hostname that is none", separate(func(w *Web) { w.AdminNames = []string{"admin.example.com {"} }), "Administration hostnames: invalid hostname"},
+		{"an administration hostname that is none", separate(func(w *Web) { w.AdminNames = []string{"admin.example.com {"} }), "Admin hostnames: invalid hostname"},
 		{"an address", separate(func(w *Web) {
 			w.Names, w.KioskNames = []string{"admin.example.com", "192.0.2.5"}, []string{"192.0.2.5"}
 		}), "a client sends no server name for an address"},
@@ -164,7 +164,7 @@ func TestClientCertificateChoicesAreChecked(t *testing.T) {
 		{"no authority for the staff pages", separate(func(w *Web) {
 			w.AdminClients, w.Authorities = ClientsRequired, []Authority{trusted(one, true, false, true)}
 		}),
-			"for the Administration hostnames require at least one CA certificate"},
+			"for the Admin hostnames require at least one CA certificate"},
 		{"without the restriction", required(func(w *Web) { w.Restrict = false }), "Client certificates require Restrict to listed hostnames"},
 		{"without the matching server name", required(func(w *Web) { w.StrictSNI = false }), "Client certificates require Require matching TLS server name"},
 		{"with TLS 1.2", required(func(w *Web) { w.TLS12 = true }), "Client certificates require TLS 1.3 only"},
@@ -369,7 +369,7 @@ func TestHostnameAndClientCertificateChangesThatNarrow(t *testing.T) {
 		return separate(func(w *Web) { w.AdminClients, w.KioskClients, w.Authorities = staff, guests, trust })
 	}
 	const (
-		moved     = "requests to the staff pages under a Kiosk hostname, and to the kiosk under an Administration hostname"
+		moved     = "requests to the staff pages under a Kiosk hostname, and to the kiosk under an Admin hostname"
 		staffNeed = "connections to the staff pages without a certificate from a trusted CA"
 		kioskNeed = "connections to the kiosk without a certificate from a trusted CA"
 		staffHeld = "connections to the staff pages that present a certificate from no trusted CA"

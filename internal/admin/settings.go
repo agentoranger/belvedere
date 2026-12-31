@@ -54,8 +54,8 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 	// staff page: no hostname of the kiosk alone may be saved as it.
 	if address, _ := url.Parse(strings.TrimSpace(sent.Address)); err == nil {
 		if problem := staffAddress(state.Request.Web, address); problem != "" {
-			err = web.Problem("Failed to save the settings: " + problem + " Enter an Administration hostname, or add " +
-				address.Hostname() + " to the Administration hostnames on the Web Server page first.")
+			err = web.Problem("Failed to save the settings: " + problem + " Enter an Admin hostname, or add " +
+				address.Hostname() + " to the Admin hostnames on the Web Server page first.")
 		}
 	}
 	if r.PostForm.Has("log_days") && err == nil {

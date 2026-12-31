@@ -2513,7 +2513,7 @@ func TestLetsEncryptOrderStandsWhenOnlyTheMethodChanges(t *testing.T) {
 // proxy counts as trusted: the Admin networks are checked against
 // the browser that saves them all the same, or the first minute after an
 // installation or an upgrade would accept a list that shuts it out.
-func TestAdministrationNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
+func TestAdminNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()

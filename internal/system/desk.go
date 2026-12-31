@@ -389,7 +389,7 @@ func (d *Desk) Offer(bundle *certs.Bundle) error {
 	// The root job refuses the same certificate. Here the Administrator
 	// reads why at once.
 	if bare := d.Request().Web.Uncovered(bundle.Leaf); len(bare) > 0 {
-		return web.Problem("The certificate does not cover " + strings.Join(bare, ", ") + ". The Administration and Kiosk hostnames are separate, and one certificate must cover every listed hostname.")
+		return web.Problem("The certificate does not cover " + strings.Join(bare, ", ") + ". The Admin and Kiosk hostnames are separate, and one certificate must cover every listed hostname.")
 	}
 	certificate, key, err := bundle.PEM()
 	if err != nil {

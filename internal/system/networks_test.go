@@ -303,7 +303,7 @@ func TestNetworkChoicesAreChecked(t *testing.T) {
 		web     Web
 		problem string
 	}{
-		"Administration without a list": {with(func(w *Web) { w.AdminRestrict = true }),
+		"Admin without a list": {with(func(w *Web) { w.AdminRestrict = true }),
 			"Admin networks: at least one address or network is required."},
 		"the guest kiosk with an empty list": {with(func(w *Web) { w.KioskRestrict, w.KioskNetworks = true, []string{" ", ""} }),
 			"Kiosk networks: at least one address or network is required."},

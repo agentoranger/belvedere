@@ -560,7 +560,7 @@ func (e Effective) Lost(n Effective) []string {
 		lost = append(lost, "connections to addresses of this server that are not selected")
 	}
 	if e.Moves(n) {
-		lost = append(lost, "requests to the staff pages under a Kiosk hostname, and to the kiosk under an Administration hostname")
+		lost = append(lost, "requests to the staff pages under a Kiosk hostname, and to the kiosk under an Admin hostname")
 	}
 	for _, audience := range []struct {
 		was, next   string

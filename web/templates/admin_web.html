@@ -108,8 +108,8 @@ alone. The form's cards are laid out with them. */ -}}
   <fieldset>
     <legend>Separate Hostnames</legend>
     <div class="stack">
-      <label class="choice"><input type="checkbox" name="split"{{if .Web.Split}} checked{{end}}> Separate Administration and Kiosk hostnames <small>Each hostname serves one audience.</small></label>
-      <label class="separate">Administration hostnames <small>One per line.</small>
+      <label class="choice"><input type="checkbox" name="split"{{if .Web.Split}} checked{{end}}> Separate Admin and Kiosk hostnames <small>Each hostname serves one audience.</small></label>
+      <label class="separate">Admin hostnames <small>One per line.</small>
         <textarea name="admin_names" aria-describedby="admin-names-hint" rows="2" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="admin.example.com">{{.AdminNames}}</textarea></label>
       <p class="note separate" id="admin-names-hint">They serve the staff pages alone.</p>
       <label class="separate">Kiosk hostnames <small>One per line.</small>
@@ -118,7 +118,7 @@ alone. The form's cards are laid out with them. */ -}}
       <p class="note separate">Every listed hostname belongs to exactly one of the two.</p>
       <p class="note need listed separate">{{template "need"}}Requires listed hostnames only.</p>
       <p class="note need strict separate">{{template "need"}}Requires a matching TLS server name.</p>
-      <p class="notice separate">Save from an Administration hostname.</p>
+      <p class="notice separate">Save from an Admin hostname.</p>
     </div>
     <p class="note">Requires one certificate that covers every hostname.</p>
     <p class="note">Disable Let's Encrypt first: it covers one hostname.</p>
@@ -133,7 +133,7 @@ alone. The form's cards are laid out with them. */ -}}
     <legend>Client Authentication</legend>
     <div class="stack">
       <label class="shared">All hostnames <select name="clients" aria-describedby="clients-hint">{{range .Clients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-      <label class="separate">Administration hostnames <select name="admin_clients" aria-describedby="clients-hint">{{range .AdminClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      <label class="separate">Admin hostnames <select name="admin_clients" aria-describedby="clients-hint">{{range .AdminClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <label class="separate">Kiosk hostnames <select name="kiosk_clients" aria-describedby="clients-hint">{{range .KioskClients}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <p class="note" id="clients-hint">Required refuses a connection without a certificate.</p>
       <p class="note">Optional verifies a certificate if a client presents one.</p>
@@ -156,7 +156,7 @@ alone. The form's cards are laid out with them. */ -}}
     <div class="stack">
       {{with .State}}<p class="problem">{{.}}</p>{{end}}
       <label class="choice shared"><input type="checkbox" name="ca_shared" value="{{.Print}}"{{if .Shared}} checked{{end}}> Trust for all hostnames</label>
-      <label class="choice separate"><input type="checkbox" name="ca_admin" value="{{.Print}}"{{if .Admin}} checked{{end}}> Trust for Administration hostnames</label>
+      <label class="choice separate"><input type="checkbox" name="ca_admin" value="{{.Print}}"{{if .Admin}} checked{{end}}> Trust for Admin hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_kiosk" value="{{.Print}}"{{if .Kiosk}} checked{{end}}> Trust for Kiosk hostnames</label>
       <label class="choice"><input type="checkbox" name="ca_remove" value="{{.Print}}"{{if .Remove}} checked{{end}}> Remove this CA certificate</label>
     </div>
@@ -168,7 +168,7 @@ alone. The form's cards are laid out with them. */ -}}
         <textarea name="ca_new" aria-describedby="ca-new-hint" rows="3" maxlength="16384" spellcheck="false" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----">{{.Pasted}}</textarea></label>
       <p class="note" id="ca-new-hint">The authority's certificate, never a private key.</p>
       <label class="choice shared"><input type="checkbox" name="ca_shared" value="new"{{if .New.Shared}} checked{{end}}> Trust for all hostnames</label>
-      <label class="choice separate"><input type="checkbox" name="ca_admin" value="new"{{if .New.Admin}} checked{{end}}> Trust for Administration hostnames</label>
+      <label class="choice separate"><input type="checkbox" name="ca_admin" value="new"{{if .New.Admin}} checked{{end}}> Trust for Admin hostnames</label>
       <label class="choice separate"><input type="checkbox" name="ca_kiosk" value="new"{{if .New.Kiosk}} checked{{end}}> Trust for Kiosk hostnames</label>
     </div>
     <p class="note">Up to 8 CA certificates. Trust two during a rotation.</p>
@@ -182,7 +182,7 @@ alone. The form's cards are laid out with them. */ -}}
   <h2>Networks</h2>
   <div class="columns">
   <fieldset>
-    <legend>Administration Access</legend>
+    <legend>Admin Access</legend>
     <dl>
       <dt>This browser</dt><dd>{{if .Client}}<code>{{.Client}}</code>{{else}}Not determined{{end}}</dd>
     </dl>
@@ -402,14 +402,14 @@ tab of the settings, in that order. */}}
     <div>
       <h3>Hostnames</h3>
       <dl>
-        <dt>Hostnames</dt><dd class="lines">{{if .Split}}{{range .StaffNames}}<span><code>{{.}}</code> Administration</span>{{end}}{{range .KioskNames}}<span><code>{{.}}</code> Kiosk</span>{{end}}{{else if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
+        <dt>Hostnames</dt><dd class="lines">{{if .Split}}{{range .StaffNames}}<span><code>{{.}}</code> Admin</span>{{end}}{{range .KioskNames}}<span><code>{{.}}</code> Kiosk</span>{{end}}{{else if .Restrict}}{{range .Names}}<code>{{.}}</code>{{end}}{{else}}Any{{end}}</dd>
         <dt>TLS server name</dt><dd>{{if .StrictSNI}}Must match the Host header{{else}}Not required{{end}}</dd>
       </dl>
     </div>
     <div>
       <h3>Client Certificates</h3>
       <dl>
-        <dt>Client certificates</dt><dd class="lines">{{if .Split}}<span>Administration: {{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span><span>Kiosk: {{clients .KioskClients}}{{with .KioskTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span>{{else}}{{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}{{end}}</dd>
+        <dt>Client certificates</dt><dd class="lines">{{if .Split}}<span>Admin: {{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span><span>Kiosk: {{clients .KioskClients}}{{with .KioskTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}</span>{{else}}{{clients .StaffClients}}{{with .StaffTrust}} &middot; {{count (len .) "trusted CA" "trusted CAs"}}{{end}}{{end}}</dd>
       </dl>
     </div>
     <div>

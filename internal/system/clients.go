@@ -98,7 +98,7 @@ func (s Site) Scope() string {
 	case s.Staff && s.Kiosk:
 		return "all hostnames"
 	case s.Staff:
-		return "the Administration hostnames"
+		return "the Admin hostnames"
 	}
 	return "the Kiosk hostnames"
 }
@@ -139,7 +139,7 @@ func (w Web) Guarded() bool {
 // form and kept, so that turning a choice off and on again loses nothing.
 func (w Web) cleanHosts() (Web, error) {
 	var err error
-	if w.AdminNames, err = hostnames("Administration hostnames", w.AdminNames); err != nil {
+	if w.AdminNames, err = hostnames("Admin hostnames", w.AdminNames); err != nil {
 		return w, err
 	}
 	if w.KioskNames, err = hostnames("Kiosk hostnames", w.KioskNames); err != nil {
@@ -207,18 +207,18 @@ func (w Web) checkSplit() error {
 	case !w.StrictSNI:
 		return web.Problem("Separate hostnames require Require matching TLS server name (SNI): otherwise a connection made for one hostname could carry a request for the other.")
 	case len(w.AdminNames) == 0:
-		return web.Problem("Administration hostnames: at least one hostname is required.")
+		return web.Problem("Admin hostnames: at least one hostname is required.")
 	case len(w.KioskNames) == 0:
 		return web.Problem("Kiosk hostnames: at least one hostname is required.")
 	}
 	for _, name := range w.AdminNames {
 		if slices.Contains(w.KioskNames, name) {
-			return web.Problem("The hostname " + name + " is assigned to both Administration and Kiosk. Assign it to one of them.")
+			return web.Problem("The hostname " + name + " is assigned to both Admin and Kiosk. Assign it to one of them.")
 		}
 	}
 	for _, name := range w.Names {
 		if !slices.Contains(w.AdminNames, name) && !slices.Contains(w.KioskNames, name) {
-			return web.Problem("The hostname " + name + " is listed, but assigned to neither Administration nor Kiosk. Assign it, or remove it from the list.")
+			return web.Problem("The hostname " + name + " is listed, but assigned to neither Admin nor Kiosk. Assign it, or remove it from the list.")
 		}
 	}
 	for _, name := range slices.Concat(w.AdminNames, w.KioskNames) {
@@ -243,9 +243,9 @@ func (w Web) Uncovered(leaf *x509.Certificate) []string {
 // SplitOrdered is why separate hostnames and certificates from Let's Encrypt
 // cannot both be saved: an order here names one hostname. Each of the two
 // pages names the other.
-const SplitOrdered = web.Problem("Separate Administration and Kiosk hostnames require one certificate that covers every listed hostname, and a certificate from Let's Encrypt is ordered here for one hostname. " +
+const SplitOrdered = web.Problem("Separate Admin and Kiosk hostnames require one certificate that covers every listed hostname, and a certificate from Let's Encrypt is ordered here for one hostname. " +
 	"To separate the hostnames, first disable Let's Encrypt on the TLS Certificate page, then import a certificate for all of them or create a signing request there. " +
-	"To use Let's Encrypt, first clear Separate Administration and Kiosk hostnames on the Web Server page.")
+	"To use Let's Encrypt, first clear Separate Admin and Kiosk hostnames on the Web Server page.")
 
 // clientAuth returns the lines of a site's TLS block that have the web
 // server verify client certificates, or nothing. The pool is always written,

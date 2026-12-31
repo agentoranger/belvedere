@@ -428,14 +428,14 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	// Nor from a hostname that will serve the kiosk alone, where no staff
 	// page answers.
 	if clean.Split && !slices.Contains(clean.AdminNames, hostOf(r)) {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not an Administration hostname. Add "+
-			hostOf(r)+" to the Administration hostnames, or open this page under one of them.")
+		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not an Admin hostname. Add "+
+			hostOf(r)+" to the Admin hostnames, or open this page under one of them.")
 		return
 	}
 	address := h.settings.Get().Address
 	if problem := staffAddress(clean, address); problem != "" {
 		h.reject(w, r, user, submitted(), "Failed to save the settings: "+problem+
-			" Add "+address.Hostname()+" to the Administration hostnames, or change the public address under Settings first.")
+			" Add "+address.Hostname()+" to the Admin hostnames, or change the public address under Settings first.")
 		return
 	}
 	// A browser names no server for an address, so one that opened this page
@@ -498,7 +498,7 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 	// The web server answers no staff page under another hostname. Should
 	// one arrive all the same, it confirms nothing about the staff pages'.
 	if active := state.Status.Web.Active; active != nil && active.Split && !slices.Contains(active.AdminNames, hostOf(r)) {
-		h.reject(w, r, user, page(), "Failed to confirm the change: this page was opened as "+hostOf(r)+", which is not an Administration hostname.")
+		h.reject(w, r, user, page(), "Failed to confirm the change: this page was opened as "+hostOf(r)+", which is not an Admin hostname.")
 		return
 	}
 	if h.unsaved(w, r, user, h.system.Confirm(pending.Serial), page) {
@@ -556,7 +556,7 @@ func staffAddress(w system.Web, address *url.URL) string {
 	if !w.Split || address == nil || address.Host == "" || slices.Contains(w.AdminNames, strings.ToLower(address.Hostname())) {
 		return ""
 	}
-	return "the public address, " + address.String() + ", is not an Administration hostname, and the sign-in with Microsoft returns to it."
+	return "the public address, " + address.String() + ", is not an Admin hostname, and the sign-in with Microsoft returns to it."
 }
 
 // moved returns what to say of choices that move an audience to other
@@ -572,9 +572,9 @@ func moved(clean system.Web, inForce *system.Effective, next system.Effective) [
 	}
 	if was.Moves(next) {
 		notes = append(notes,
-			"Staff sign in again under an Administration hostname: a browser keeps a session for the hostname it signed in under.",
+			"Staff sign in again under an Admin hostname: a browser keeps a session for the hostname it signed in under.",
 			"A tablet that was enrolled under another hostname than a Kiosk hostname must be enrolled again.",
-			"The redirect URI registered with Microsoft Entra ID must be the public address under Settings, which is an Administration hostname.")
+			"The redirect URI registered with Microsoft Entra ID must be the public address under Settings, which is an Admin hostname.")
 	}
 	// Each is said once, for every audience it holds for, and holds before
 	// and after the save alike: a preview and a saved change both say it.
