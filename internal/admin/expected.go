@@ -222,7 +222,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	// sends nothing later if it is enabled.
 	self := person.Mail != "" && strings.EqualFold(person.Mail, user.Mail) || person.Entra != "" && user.Is(store.SourceOIDC, person.Entra)
 	byMail := h.mail.On() && person.Mail != ""
-	byTeams := h.teams() && (person.Entra != "" || person.UPN != "")
+	byTeams := h.teams() && person.InTeams() != ""
 	entered, err := h.store.Expect(r.Context(), store.Expected{
 		Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
 		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name, Told: self || !byMail, ToldTeams: self || !byTeams,

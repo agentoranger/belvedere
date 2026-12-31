@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -155,11 +156,12 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 		t.Errorf("entries due in Teams when every entry was created as already notified there: %v, want none", got)
 	}
 	// A minute apart, so the oldest is listed first.
-	for i, e := range []Expected{
+	guests := []Expected{
 		{Name: "Eve Entra", Person: Person{Name: "Pat Smith", Entra: "0b1f"}},
 		{Name: "Fay Named", Person: Person{Name: "Pat Smith", UPN: "pat@example.com"}},
 		{Name: "Guy Nobody", Person: Person{Name: "Pat Smith", Mail: "pat@example.com"}},
-	} {
+	}
+	for i, e := range guests {
 		e.Site, e.Day, e.Host, e.Purpose, e.EnteredBy, e.Told = f.kiosk.Site, "2026-12-11", "Pat Smith", "Meeting", "Hal Host", true
 		if _, err := f.Expect(ctx, e, t0.Add(time.Duration(i)*time.Minute)); err != nil {
 			t.Fatal(err)
@@ -167,6 +169,13 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	}
 	if got := inTeams(); len(got) != 2 || got[0] != "Eve Entra" || got[1] != "Fay Named" {
 		t.Errorf("entries due in Teams: %v, want [Eve Entra Fay Named]", got)
+	}
+	// The statement lists an entry exactly when Teams takes a name for its
+	// person, which is how the sender asks.
+	for _, e := range guests {
+		if named, listed := e.Person.InTeams() != "", slices.Contains(inTeams(), e.Name); named != listed {
+			t.Errorf("%s: Teams takes the name %q for the person, and the entry is listed as due there: %t", e.Name, e.Person.InTeams(), listed)
+		}
 	}
 	if entries, err := f.Untold(ctx, ByTeams, t0.Add(-3*time.Hour)); err != nil {
 		t.Fatal(err)

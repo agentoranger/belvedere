@@ -202,7 +202,7 @@ func New(o Options) (*Service, error) {
 		// Teams is turned on in the email settings, whose load failure
 		// raises only email's alert.
 		unread: func() bool { return false },
-		reach:  inTeams,
+		reach:  store.Person.InTeams,
 		send:   func(ctx context.Context, to string, n notice) error { return s.m365.Notify(ctx, to, n.activity) },
 		own:    m365.Unreached,
 		// Only a rejection: one timeout or throttling answer is no outage.
@@ -619,15 +619,6 @@ func (s *Service) send(ctx context.Context, w *way, name, to string, n notice, a
 		s.logger.ErrorContext(ctx, "a notification could not be sent, and none is sent until the problem is fixed", append(about, slog.String(w.fault, err.Error()))...)
 	}
 	return false
-}
-
-// inTeams names a person as Teams takes it: by object ID, or by UPN for a
-// user listed only by Active Directory, as both directories share it.
-func inTeams(p store.Person) string {
-	if p.Entra != "" {
-		return p.Entra
-	}
-	return p.UPN
 }
 
 // times is a stored list of names, each with a time.

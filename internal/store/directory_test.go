@@ -11,6 +11,23 @@ import (
 	"testing"
 )
 
+// Teams takes a person by the object ID, and by the UPN only for one whom no
+// source gave an object ID. An email address alone names nobody there.
+func TestPersonIsNamedInTeamsByObjectIDBeforeUPN(t *testing.T) {
+	t.Parallel()
+	for person, want := range map[Person]string{
+		{Entra: "0b1f", UPN: "pat@example.com", Mail: "pat.smith@example.com"}: "0b1f",
+		{Entra: "0b1f"}:                 "0b1f",
+		{UPN: "pat@example.com"}:        "pat@example.com",
+		{Mail: "pat.smith@example.com"}: "",
+		{}:                              "",
+	} {
+		if got := person.InTeams(); got != want {
+			t.Errorf("%+v is named %q in Teams, want %q", person, got, want)
+		}
+	}
+}
+
 // byName returns people for whom a directory sync provided only a name.
 func byName(names ...string) []Person {
 	list := make([]Person, len(names))
@@ -325,6 +342,15 @@ func TestLinkedAccountsAreOnePerson(t *testing.T) {
 	ad := Person{Key: "pat_admin@corp.example.com", Name: "Pat A. Admin", UPN: "pat_admin@corp.example.com", Mail: "pat.admin@example.com"}
 	if err := f.SetSitePeople(ctx, "NYC", []Person{entra, ad, {Key: "ldap:guid-other", Name: "Other Person"}}); err != nil {
 		t.Fatal(err)
+	}
+	// The one row of the account holds what each entry gave, before any Host
+	// is assigned to the site: the first entry's key and name, and the
+	// address that only the second has.
+	var mail, upn, object string
+	if err := f.read.QueryRowContext(ctx, "SELECT mail, upn, entra FROM site_person WHERE site = 'NYC' AND person = ?", entra.Key).Scan(&mail, &upn, &object); err != nil ||
+		mail != ad.Mail || upn != entra.UPN || object != entra.Entra {
+		t.Errorf("the stored row of Pat Admin: mail %q, UPN %q, object ID %q, error %v; want the address of the second entry beside the first entry's UPN and object ID",
+			mail, upn, object, err)
 	}
 	if err := f.SetUserSites(ctx, users[0].ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)

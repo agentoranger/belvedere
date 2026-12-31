@@ -29,6 +29,19 @@ func (p Person) Hint() string {
 	return cmp.Or(p.UPN, p.Mail)
 }
 
+// InTeams names the person as Teams takes it: by object ID, or by UPN for a
+// user listed only by Active Directory, as both directories share it. It is
+// empty for a person whom Teams cannot reach, which told says in SQL.
+func (p Person) InTeams() string {
+	return cmp.Or(p.Entra, p.UPN)
+}
+
+// add fills what the person lacks from another entry of the same person. The
+// entry that was read first keeps what it has.
+func (p *Person) add(other Person) {
+	p.Mail, p.UPN, p.Entra = cmp.Or(p.Mail, other.Mail), cmp.Or(p.UPN, other.UPN), cmp.Or(p.Entra, other.Entra)
+}
+
 // Listed returns the text a Host chooses a person by and submits back: the
 // name, then the hint in parentheses.
 func (p Person) Listed() string {
@@ -114,7 +127,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 			account := accounts[i]
 			if key, known := of[account]; known {
 				one := listed[key]
-				one.Mail, one.UPN, one.Entra = cmp.Or(one.Mail, p.Mail), cmp.Or(one.UPN, p.UPN), cmp.Or(one.Entra, p.Entra)
+				one.add(p)
 				listed[key] = one
 				continue
 			}
@@ -187,8 +200,7 @@ func OnePerKey(people []Person) []Person {
 			once = append(once, p)
 			continue
 		}
-		one := &once[i]
-		one.Mail, one.UPN, one.Entra = cmp.Or(one.Mail, p.Mail), cmp.Or(one.UPN, p.UPN), cmp.Or(one.Entra, p.Entra)
+		once[i].add(p)
 	}
 	return once
 }
