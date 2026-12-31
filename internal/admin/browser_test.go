@@ -969,6 +969,22 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			};
 			const brief = () => all('.glance dd', single);
 			const strip = (most) => brief() && new Set([...document.querySelectorAll('.glance > div')].map((fact) => Math.round(place(fact).top))).size <= most;
+			// The values of the facts that share a line stand on one baseline
+			// and are as high as each other, also a value in the smaller code
+			// font. A box without a size at the end of a value's text stands on
+			// the text's baseline.
+			const level = () => {
+				const lines = new Map();
+				for (const value of document.querySelectorAll('.glance dd')) {
+					const probe = document.createElement('span');
+					probe.style.display = 'inline-block';
+					(value.lastElementChild ?? value).append(probe);
+					const line = Math.round(place(value.parentElement).top);
+					lines.set(line, [...lines.get(line) ?? [], [place(probe).bottom, place(value).height]]);
+					probe.remove();
+				}
+				return [...lines.values()].every((values) => values.every((value) => value.every((edge, i) => Math.abs(edge - values[0][i]) <= 0.5)));
+			};
 
 			// The Overview: its groups in so many columns, all inside the card.
 			const columns = (n) => new Set([...document.querySelectorAll('.overview .sheet > div')].map((group) => Math.round(place(group).left))).size === n;
@@ -985,7 +1001,7 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		})()`)
 	}
 	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
-		wants := []string{"fits()", "whole()", "only('overview')", "under('tabs', 'verified')", "under('overview', 'tabs')", "inside()", "!saves()"}
+		wants := []string{"fits()", "whole()", "only('overview')", "under('tabs', 'verified')", "under('overview', 'tabs')", "inside()", "!saves()", "level()"}
 		// The explanations are written for a window of 1,366 pixels, in which
 		// a section has two columns of groups.
 		groups, plain := "groups(2)", width >= 1366

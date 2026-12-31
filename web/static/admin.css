@@ -354,12 +354,10 @@ main,
     font-size: var(--text-small);
   }
 
-  /* A value of several names keeps them on its one line. */
-  & dd.lines {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 .6rem;
-    align-items: baseline;
+  /* A value of several names keeps them on its one line, a space apart. */
+  & dd.lines > ::after {
+    content: " ";
+    white-space: normal;
   }
 }
 
@@ -1445,10 +1443,13 @@ dt {
 }
 
 /* A value that is a list of long names, such as cipher suites, has one name
-   per line, so a half-width card holds it without wrapping a name. */
-dd.lines {
-  display: grid;
-  justify-items: start;
+   per line, so a half-width card holds it without wrapping a name. The names
+   are lines of the value's own text, each ended by a break, and not boxes of
+   their own: a name in the smaller code font then has the line height and
+   the baseline of the text beside it. */
+dd.lines > ::after {
+  content: "\A";
+  white-space: pre;
 }
 
 /* The Dashboard. */
