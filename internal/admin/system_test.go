@@ -1571,7 +1571,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	for _, want := range []string{
 		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
 		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 &#43; ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span></small>`,
-		`name="group" value="x25519" checked data-off="[name=pqc][value=require]"> X25519 (Curve25519) <small><span class="pqc-require no-fips">Unsupported by the post-quantum configuration.</span>` +
+		`name="group" value="x25519" checked data-off=":is([name=pqc][value=require], [name=fips][value=required])"> X25519 (Curve25519) <small><span class="pqc-require no-fips">Unsupported by the post-quantum configuration.</span>` +
 			`<span class="fips no-pqc-require">Unsupported by the FIPS configuration.</span><span class="pqc-require fips">Unsupported by the post-quantum and FIPS configuration.</span></small>`,
 		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
 		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 module</dt><dd>Unavailable</dd>",
@@ -1580,7 +1580,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		"<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
 		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked> ECDHE-ECDSA with AES-128-GCM</label>`,
 		`value="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" checked disabled> ECDHE-RSA with AES-128-GCM <small>Unsupported by the installed web server.</small>`,
-		`ECDHE-ECDSA with ChaCha20-Poly1305 <small><span class="fips">Unsupported by the FIPS configuration.</span></small>`,
+		`data-off="[name=fips][value=required]"> ECDHE-ECDSA with ChaCha20-Poly1305 <small><span class="fips">Unsupported by the FIPS configuration.</span></small>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

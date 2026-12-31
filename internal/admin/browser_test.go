@@ -1175,19 +1175,42 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 				.map((line) => line.textContent + (getComputedStyle(line).color === note ? '' : ' (in another color)')).join(' and ');
 		}).join(' | ')`))
 	}
+	// FIPS 140-3 mode disables what it refuses as a post-quantum mode does:
+	// the option keeps its tick and is not sent.
+	disabled := func() string {
+		return fmt.Sprint(b.Do(`['x25519', 'x25519mlkem768', 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256', '1.2'].map((value) => {
+			const option = document.querySelector('.panel.tls input[value="' + value + '"]');
+			return (option.disabled ? 'disabled' : 'enabled') + (option.checked ? '' : ', not ticked');
+		}).join(' | ')`))
+	}
 	const byPQC, byFIPS, byBoth = "Unsupported by the post-quantum configuration.", "Unsupported by the FIPS configuration.", "Unsupported by the post-quantum and FIPS configuration."
-	for _, c := range []struct{ when, click, want string }{
-		{"under Prefer post-quantum without FIPS 140-3 mode", `input[name="pqc"][value="prefer"]`, " |  |  | "},
-		{"with FIPS 140-3 mode required", `input[name="fips"][value="required"]`, byFIPS + " |  | " + byFIPS + " | "},
+	for _, c := range []struct{ when, click, want, options string }{
+		{"under Prefer post-quantum without FIPS 140-3 mode", `input[name="pqc"][value="prefer"]`, " |  |  | ", "enabled | enabled | enabled | enabled"},
+		{"with FIPS 140-3 mode required", `input[name="fips"][value="required"]`, byFIPS + " |  | " + byFIPS + " | ", "disabled | enabled | disabled | enabled"},
 		// TLS 1.2 is refused with its suites, which are then out of view.
-		{"with FIPS 140-3 mode and Require post-quantum", `input[name="pqc"][value="require"]`, byBoth + " |  |  | " + byPQC},
-		{"under Require post-quantum without FIPS 140-3 mode", `input[name="fips"][value=""]`, byPQC + " |  |  | " + byPQC},
-		{"under post-quantum off", `input[name="pqc"][value="off"]`, " | " + byPQC + " |  | "},
+		{"with FIPS 140-3 mode and Require post-quantum", `input[name="pqc"][value="require"]`, byBoth + " |  |  | " + byPQC, "disabled | enabled | disabled | disabled"},
+		{"under Require post-quantum without FIPS 140-3 mode", `input[name="fips"][value=""]`, byPQC + " |  |  | " + byPQC, "disabled | enabled | enabled | disabled"},
+		{"under post-quantum off", `input[name="pqc"][value="off"]`, " | " + byPQC + " |  | ", "enabled | disabled | enabled | enabled"},
 	} {
 		b.Click(c.click)
 		if got := reasons(); got != c.want {
 			t.Errorf("%s, the reasons under X25519, the hybrid group, a ChaCha20-Poly1305 suite and TLS 1.2 read %q, want %q", c.when, got, c.want)
 		}
+		if got := disabled(); got != c.options {
+			t.Errorf("%s, X25519, the hybrid group, a ChaCha20-Poly1305 suite and TLS 1.2 are %q, want %q", c.when, got, c.options)
+		}
+	}
+	// With FIPS 140-3 mode alone, the form sends neither X25519 nor the
+	// ChaCha20-Poly1305 suite, and both come back with the mode disabled.
+	b.Click(`input[name="pqc"][value="prefer"]`)
+	b.Click(`input[name="fips"][value="required"]`)
+	sends := form + `.getAll('group').concat(` + form + `.getAll('suite')).join()`
+	if sent := fmt.Sprint(b.Do(sends)); strings.Contains(sent, "x25519,") || strings.Contains(sent, "CHACHA20") || !strings.Contains(sent, "secp256r1") {
+		t.Errorf("with FIPS 140-3 mode required, the form sends the groups and suites %s, want neither X25519 nor a ChaCha20-Poly1305 suite, and P-256", sent)
+	}
+	b.Click(`input[name="fips"][value=""]`)
+	if sent := fmt.Sprint(b.Do(sends)); !strings.Contains(sent, "x25519,") || !strings.Contains(sent, "CHACHA20") {
+		t.Errorf("with FIPS 140-3 mode disabled again, the form sends the groups and suites %s, want X25519 and the ChaCha20-Poly1305 suite again", sent)
 	}
 	b.Click(`input[name="pqc"][value="prefer"]`)
 	// A refused selection does not stop a submission, and the page that
