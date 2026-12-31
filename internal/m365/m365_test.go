@@ -1126,7 +1126,10 @@ func cutOffWhileItIsWritten(t *testing.T, message string) {
 		if err == nil && sent == 1 && writes > 3 {
 			return
 		}
-		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || sent != 0 || !errors.Is(err, ErrUnavailable) || !strings.HasSuffix(err.Error(), "the connection broke") {
+		// The transport names the break by the write that failed, or by the
+		// read on the connection it then closed, whichever it hears of first.
+		broke := err != nil && (strings.HasSuffix(err.Error(), "the connection broke") || strings.HasSuffix(err.Error(), "use of closed network connection"))
+		if _, unconfirmed := errors.AsType[*Unconfirmed](err); unconfirmed || sent != 0 || !errors.Is(err, ErrUnavailable) || !broke {
 			t.Fatalf("a message whose connection breaks after %d writes: error %v, unconfirmed %v, messages sent %d; want ErrUnavailable for that reason, not unconfirmed, and none sent", writes, err, unconfirmed, sent)
 		}
 	}
