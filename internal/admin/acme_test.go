@@ -864,6 +864,38 @@ func TestLetsEncryptOrderOfAnotherHostnameIsNotThisOnes(t *testing.T) {
 	}
 }
 
+// The root job orders nothing while a change of the web server waits for a
+// browser's confirmation. The page says what the order waits for: an order
+// shown as starting would be followed for the three minutes that the
+// confirmation may take.
+func TestLetsEncryptOrderWaitsForAChangeToBeConfirmed(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	choices := system.ACME{On: true, Name: "kiosk.example.com", Terms: terms}
+	if err := f.system.SaveACME(choices); err != nil {
+		t.Fatal(err)
+	}
+	tested := choices.For(f.now.Add(-time.Minute), 1)
+	report := system.Status{ACME: system.ACMEState{Terms: terms, Tested: &tested}}
+	report.Web.Pending = &system.Pending{Serial: 1, Deadline: f.now.Add(time.Minute)}
+	f.rootStatus(report)
+	const waits = "<span>Order: pending the confirmation of the web server settings</span>"
+	body := f.request("GET", "/admin/certificate", session, nil).Body.String()
+	if !strings.Contains(body, waits) || strings.Contains(body, "<span>Order: starting</span>") || strings.Contains(body, `id="progress" data-live`) ||
+		!strings.Contains(body, "<dt>Status</dt><dd>Enabled</dd>") {
+		t.Errorf("while a change waits for its confirmation, the page does not say that the order waits for it, shows the order as starting, or follows it: %s", body)
+	}
+	// Confirmed or undone, the change holds nothing up.
+	report.Web.Pending = nil
+	f.rootStatus(report)
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); strings.Contains(body, waits) || !strings.Contains(body, "<span>Order: starting</span>") {
+		t.Errorf("once no change waits, the page does not show the order as starting: %s", body)
+	}
+}
+
 // Settings that Test only saved are no enabled certificates: the status
 // reads Disabled, so the button that deletes them says that it deletes them,
 // and so does its answer.

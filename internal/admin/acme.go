@@ -143,7 +143,7 @@ func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.In
 		card.Record = newest.Record
 	}
 	card.Get = !card.On || !card.Accepted
-	card.progress(h.now(), !state.Waiting())
+	card.progress(h.now(), !state.Waiting(), state.Status.Web.Pending != nil)
 	return card
 }
 
@@ -166,8 +166,9 @@ func unreported(state system.State) bool {
 // client reports a run when it ends, so a run in progress is one line with
 // the time since its start. What keeps the client from running counts only
 // once the root job has answered the request: before, it is the report of
-// the choices before these.
-func (c *acmeCard) progress(now time.Time, answered bool) {
+// the choices before these. pending reports whether a change of the web
+// server waits for a browser's confirmation.
+func (c *acmeCard) progress(now time.Time, answered, pending bool) {
 	s := c.State
 	add := func(state, text string) { c.Lines = append(c.Lines, acmeLine{state, text}) }
 	running := func(what string) {
@@ -228,6 +229,11 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 		add("todo", "Order: renewal is paused")
 	case s.Ready != "":
 		add("todo", "Order: pending the ACME client")
+	case pending:
+		// The root job starts no order until the change is confirmed or
+		// undone, which can take until the change's deadline: an order shown
+		// as starting would be followed all that time.
+		add("todo", "Order: pending the confirmation of the web server settings")
 	default:
 		running("Order")
 	}
