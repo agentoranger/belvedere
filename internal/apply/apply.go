@@ -495,9 +495,15 @@ func remembered(p Paths) (st *state, first bool) {
 		first = json.Unmarshal(text, st) != nil
 	}
 	if first {
-		last := answered(p).Web
-		if st.Active = last.Active; last.Pending != nil || digest(last.Active) == digest(system.Defaults().Web) {
+		last := answered(p)
+		if st.Active = last.Web.Active; last.Web.Pending != nil || digest(last.Web.Active) == digest(system.Defaults().Web) {
 			st.Active = nil
+		}
+		// A new installation has neither a state nor an answer. One whose
+		// state was lost has the answer, in which an earlier release's
+		// choices name no header.
+		if errors.Is(err, fs.ErrNotExist) && (last.At.IsZero() || last.Web.Active != nil && last.Web.Active.HSTS != "") {
+			st.Defaults = 1
 		}
 	}
 	if st.LogDays == 0 {
@@ -506,12 +512,6 @@ func remembered(p Paths) (st *state, first bool) {
 		if errors.Is(err, fs.ErrNotExist) {
 			st.LogDays = newLogDays
 		}
-	}
-	// A new installation has neither a state nor an answer. One whose state
-	// was lost has the answer, in which an earlier release's choices name no
-	// header.
-	if last := answered(p); errors.Is(err, fs.ErrNotExist) && (last.At.IsZero() || last.Web.Active != nil && last.Web.Active.HSTS != "") {
-		st.Defaults = 1
 	}
 	return st, first
 }
