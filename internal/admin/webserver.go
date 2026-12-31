@@ -245,15 +245,27 @@ func inForce(reported system.WebState, leaf *x509.Certificate) (*system.Effectiv
 
 func (p webPage) reload() int { return p.Answer.reload() }
 
+// refused lists what the policy in force accepts and next refuses, for the
+// preview that shows it and the saved change that must be confirmed for it.
+// While the root job reports no policy in force, nothing is known to be
+// refused.
+func (p webPage) refused(next system.Effective) []string {
+	if p.InForce == nil {
+		return nil
+	}
+	return p.InForce.Lost(next)
+}
+
 func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.User) {
 	state := h.system.Look()
 	h.render(w, r, user, h.webData(r, state, state.Request.Web))
 }
 
-// saveWeb saves the Web Server page, restores its defaults, or previews the
-// resulting policy, all through the checks the root job repeats before it
-// writes anything (system.Web.Resolve).
-func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
+// webChoices returns the choices that a form of the Web Server page asks
+// for, and the problem with a client CA certificate that was pasted into it.
+// What the page of an earlier release has no field for stays as saved, and
+// Restore defaults asks for the defaults whatever else the form holds.
+func (h *Handler) webChoices(r *http.Request, saved system.Web) (system.Web, error) {
 	wanted := system.Web{
 		TLS12: r.PostFormValue("tls") == "1.2", HTTP3: ticked(r, "http3"), Restrict: ticked(r, "restrict"),
 		Groups: r.PostForm["group"], Suites: r.PostForm["suite"], Compress: r.PostForm["compress"],
@@ -269,40 +281,45 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	wanted.KioskRestrict, wanted.KioskNetworks = r.PostFormValue("kiosk_access") == "restrict", lines(r, "kiosk_networks")
 	wanted.TrustProxies, wanted.Proxies = ticked(r, "trust_proxies"), lines(r, "proxies")
 	wanted.Listen, wanted.Addresses = r.PostFormValue("listen"), lines(r, "addresses")
-	state := h.system.Look()
 	wanted.Split, wanted.AdminNames, wanted.KioskNames = ticked(r, "split"), fields(r, "admin_names"), fields(r, "kiosk_names")
 	wanted.Clients, wanted.AdminClients, wanted.KioskClients = r.PostFormValue("clients"), r.PostFormValue("admin_clients"), r.PostFormValue("kiosk_clients")
-	authorities, pasted := h.clientAuthorities(r, state.Request.Web.Authorities)
+	authorities, pasted := h.clientAuthorities(r, saved.Authorities)
 	wanted.Authorities = authorities
 	// A page of a release before these were choices sends none of their
 	// fields: they stay as saved, and so does the trust in every authority.
 	if _, sent := r.PostForm["clients"]; !sent {
-		saved := state.Request.Web
 		wanted.Split, wanted.AdminNames, wanted.KioskNames, wanted.Authorities = saved.Split, saved.AdminNames, saved.KioskNames, saved.Authorities
 		wanted.Clients, wanted.AdminClients, wanted.KioskClients = saved.Clients, saved.AdminClients, saved.KioskClients
 	}
 	// Nor does it send the networks: an audience that no field names would
 	// read as open to all of them.
 	if _, sent := r.PostForm["admin_networks"]; !sent {
-		saved := state.Request.Web
 		wanted.AdminRestrict, wanted.AdminNetworks, wanted.KioskRestrict, wanted.KioskNetworks = saved.AdminRestrict, saved.AdminNetworks, saved.KioskRestrict, saved.KioskNetworks
 		wanted.TrustProxies, wanted.Proxies, wanted.Listen, wanted.Addresses = saved.TrustProxies, saved.Proxies, saved.Listen, saved.Addresses
 	}
 	// A page of a release before the header was a choice sends no field of
 	// it, and no tick would read as the header turned off: it stays as saved.
 	if _, sent := r.PostForm["hsts_age"]; !sent {
-		saved := state.Request.Web
 		wanted.HSTS, wanted.HSTSAge, wanted.HSTSSubdomains = saved.HSTS, saved.HSTSAge, saved.HSTSSubdomains
 	}
 	// Nor does a page of a release before HTTP/1.1 and HTTP/2 were choices
 	// send a tick for either, which would read as both taken away. The page
 	// that lists them says so in a field of its own.
 	if _, sent := r.PostForm["versions"]; !sent {
-		wanted.NoHTTP1, wanted.NoHTTP2 = state.Request.Web.NoHTTP1, state.Request.Web.NoHTTP2
+		wanted.NoHTTP1, wanted.NoHTTP2 = saved.NoHTTP1, saved.NoHTTP2
 	}
 	if r.PostFormValue("defaults") != "" {
-		wanted, pasted = system.Defaults().Web, nil
+		return system.Defaults().Web, nil
 	}
+	return wanted, pasted
+}
+
+// saveWeb saves the Web Server page, restores its defaults, or previews the
+// resulting policy, all through the checks the root job repeats before it
+// writes anything (system.Web.Resolve).
+func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
+	state := h.system.Look()
+	wanted, pasted := h.webChoices(r, state.Request.Web)
 	// What was pasted and could not be read stays in its field, with the
 	// trust ticked for it, unless it holds a key: that one is not sent back
 	// over the network.
@@ -327,44 +344,13 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	}
 	if r.PostFormValue("preview") != "" {
 		page := h.webData(r, state, clean)
-		page.Preview = &next
-		if page.InForce != nil {
-			page.Refuses = page.InForce.Lost(next)
-		}
-		page.Notes = append(universal(clean), moved(clean, page.InForce, next)...)
+		page.Preview, page.Refuses, page.Notes = &next, page.refused(next), notes(clean, page.InForce, next)
 		h.reply(w, r, user, http.StatusOK, page, "Successfully generated a preview without saving the settings. The preview is at the end of this page.")
 		return
 	}
 	was, _ := inForce(state.Status.Web, leaf)
 	if refused := h.shutOut(r, clean, next, was); refused != "" {
 		h.reject(w, r, user, submitted(), "Failed to save the settings: "+refused)
-		return
-	}
-	// The list is accepted only from a browser that opened this page under
-	// a listed name, so that an Administrator cannot lock themselves out.
-	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not a listed hostname. Add "+
-			hostOf(r)+" to the list, or open this page under a listed hostname.")
-		return
-	}
-	// Nor from a hostname that will serve the kiosk alone, where no staff
-	// page answers.
-	if clean.Split && !slices.Contains(clean.AdminNames, hostOf(r)) {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not an Admin hostname. Add "+
-			hostOf(r)+" to the Admin hostnames, or open this page under one of them.")
-		return
-	}
-	address := h.settings.Get().Address
-	if problem := staffAddress(clean, address); problem != "" {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: "+problem+
-			" Add "+address.Hostname()+" to the Admin hostnames, or change the public address under Settings first.")
-		return
-	}
-	// A browser names no server for an address, so one that opened this page
-	// by address could not open it again, nor confirm the change.
-	if clean.StrictSNI && system.Address(hostOf(r)) {
-		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened by the IP address "+hostOf(r)+
-			", and a browser sends no TLS server name for an address. Open this page under a hostname, then save again.")
 		return
 	}
 	if h.unsaved(w, r, user, h.system.SaveWeb(clean), submitted) {
@@ -379,14 +365,14 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	confirm := "After the restart, select Confirm on this page within " + counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the "
 	if state.Status.Web.Pending != nil {
 		said += "\nAn earlier change is not confirmed yet. " + confirm + "settings from before both changes are restored."
-	} else if page.InForce != nil && page.InForce.Narrows(next) {
+	} else if refused := page.refused(next); len(refused) > 0 {
 		// Each has a line: what is refused holds commas of its own.
-		for _, lost := range page.InForce.Lost(next) {
+		for _, lost := range refused {
 			said += "\nNo longer accepted: " + lost + "."
 		}
 		said += "\n" + confirm + "previous settings are restored."
 	}
-	for _, note := range append(universal(clean), moved(clean, page.InForce, next)...) {
+	for _, note := range notes(clean, page.InForce, next) {
 		said += "\n" + note
 	}
 	if leaf != nil && clean.Restrict {
@@ -481,6 +467,13 @@ func staffAddress(w system.Web, address *url.URL) string {
 	return "the public address, " + address.String() + ", is not an Admin hostname, and the sign-in with Microsoft returns to it."
 }
 
+// notes returns what a preview and a saved change both say of the choices
+// besides the policy: of networks that restrict nothing, then of hostnames
+// and client certificates.
+func notes(clean system.Web, inForce *system.Effective, next system.Effective) []string {
+	return append(universal(clean), moved(clean, inForce, next)...)
+}
+
 // moved returns what to say of choices that move an audience to other
 // hostnames or ask its clients for certificates: who must sign in or be
 // enrolled again, and what a certificate does not replace.
@@ -545,9 +538,10 @@ func universal(w system.Web) []string {
 }
 
 // shutOut returns why choices that are otherwise valid are not saved from
-// this browser, or "": they would refuse it, or they name an address that
-// the server does not have. What cannot be known before the restart, the
-// confirmation decides afterwards.
+// this browser, or "": they would refuse it or the hostname it opened this
+// page under, they name an address that the server does not have, or they
+// leave the sign-in with Microsoft without a staff page. What cannot be known
+// before the restart, the confirmation decides afterwards.
 func (h *Handler) shutOut(r *http.Request, clean system.Web, next system.Effective, inForce *system.Effective) string {
 	// While the trusted proxies stay as they are, the address that the
 	// restricted staff pages will see is the one they see now. Without
@@ -567,6 +561,26 @@ func (h *Handler) shutOut(r *http.Request, clean system.Web, next system.Effecti
 	}
 	if address := clean.Unassigned(h.local()); address != "" {
 		return address + " is not an address of this server. Its addresses are listed under Listening Addresses."
+	}
+	// The list is accepted only from a browser that opened this page under
+	// a listed name, so that an Administrator cannot lock themselves out.
+	here := hostOf(r)
+	if clean.Restrict && !slices.Contains(clean.Names, here) {
+		return "this page was opened as " + here + ", which is not a listed hostname. Add " + here + " to the list, or open this page under a listed hostname."
+	}
+	// Nor from a hostname that will serve the kiosk alone, where no staff
+	// page answers.
+	if clean.Split && !slices.Contains(clean.AdminNames, here) {
+		return "this page was opened as " + here + ", which is not an Admin hostname. Add " + here + " to the Admin hostnames, or open this page under one of them."
+	}
+	address := h.settings.Get().Address
+	if problem := staffAddress(clean, address); problem != "" {
+		return problem + " Add " + address.Hostname() + " to the Admin hostnames, or change the public address under Settings first."
+	}
+	// A browser names no server for an address, so one that opened this page
+	// by address could not open it again, nor confirm the change.
+	if clean.StrictSNI && system.Address(here) {
+		return "this page was opened by the IP address " + here + ", and a browser sends no TLS server name for an address. Open this page under a hostname, then save again."
 	}
 	return ""
 }
