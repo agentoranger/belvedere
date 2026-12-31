@@ -224,8 +224,9 @@ type ACMEState struct {
 // ACMERun is what one test or production run found.
 type ACMERun struct {
 	At time.Time `json:"at"`
-	// Serial is the request's serial the run was started for; Name, Key,
-	// Method and Provider are what it ordered for, and how.
+	// Serial is the request's serial the run was started for, or 0 once the
+	// requests started their count again; Name, Key, Method and Provider are
+	// what it ordered for, and how.
 	Serial   int64  `json:"serial"`
 	Name     string `json:"name"`
 	Key      string `json:"key,omitempty"`

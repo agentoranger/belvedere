@@ -467,9 +467,16 @@ func (st *state) acme(ctx context.Context, p Paths, data *os.Root, tools toolset
 		}
 	}
 	// A request file that was removed starts its count again, as updateRun
-	// says, and the serials of the earlier count are forgotten.
+	// says, and the serials of the earlier count are forgotten. So are those
+	// of its runs, which stay as what they found: a kept test would otherwise
+	// read as the report of a test that the new count asks for.
 	if k.Test > request.Serial || k.Renew > request.Serial {
 		k.Test, k.Renew = 0, 0
+		for _, run := range []*system.ACMERun{k.Tested, k.Ordered} {
+			if run != nil {
+				run.Serial = 0
+			}
+		}
 	}
 	// A time kept while the clock was ahead would hold everything up until
 	// the clock reaches it. No result or start is newer than now, and no

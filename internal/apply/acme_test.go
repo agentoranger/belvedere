@@ -1582,7 +1582,10 @@ func TestCredentialFileThatCannotBeChangedIsReported(t *testing.T) {
 }
 
 // A request file that was removed starts its count again, and a test asked
-// for in the new count runs although its serial is below the last one.
+// for in the new count runs although its serial is below the last one. The
+// test of the earlier count is kept, and still counts for an order, but does
+// not answer the one asked for now: the page takes a test whose serial has
+// reached the request's as the one that reported.
 func TestACMECountStartsAgain(t *testing.T) {
 	t.Parallel()
 	b, _ := acmeBox(t)
@@ -1591,15 +1594,63 @@ func TestACMECountStartsAgain(t *testing.T) {
 		_ = b.desk.TestACME()
 	}
 	b.run(noon)
-	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	earlier := b.job().Serial
+	b.finish(acme.Result{At: noon, Serial: earlier, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
 	b.run(noon.Add(time.Minute))
+	if tested := b.desk.Status().ACME.Tested; tested == nil || tested.Serial != earlier || earlier != b.desk.Request().ACME.Test {
+		t.Fatalf("the test of the first count is reported as %+v, want the serial %d that asked for it", tested, earlier)
+	}
 	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 		t.Fatal(err)
 	}
 	b.run(noon.Add(2 * time.Minute))
 	b.acme(system.ACME{Name: acmeName})
 	_ = b.desk.TestACME()
+	asked := b.desk.Request().ACME.Test
+	if asked == 0 || asked > earlier {
+		t.Fatalf("the new count asks for its test at %d, want a serial up to the earlier count's %d", asked, earlier)
+	}
+	if tested := b.desk.Status().ACME.Tested; tested == nil || tested.Serial >= asked || !tested.Passed(b.desk.Request().ACME) {
+		t.Errorf("after the count started again the kept test is %+v; want it kept as passed, under a serial below %d, the test now asked for", tested, asked)
+	}
 	if ran := b.run(noon.Add(3 * time.Minute)); !strings.Contains(ran, startedRun) {
 		t.Errorf("a test of the new count ran %q", ran)
+	}
+	b.finish(acme.Result{At: noon.Add(4 * time.Minute), Serial: b.job().Serial, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(5 * time.Minute))
+	if tested := b.desk.Status().ACME.Tested; tested == nil || tested.Serial != asked {
+		t.Errorf("the test of the new count is reported as %+v, want the serial %d that asked for it", tested, asked)
+	}
+}
+
+// A copied data directory is no new count. The test that its request names
+// ran where it came from and is started by no run here, so the test that
+// this container keeps stays the last report, under its serial: forgotten,
+// the page would wait for a test that never comes.
+func TestACMEKeepsItsTestOverACopiedRequest(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{Name: acmeName})
+	for range 3 {
+		_ = b.desk.TestACME()
+	}
+	b.run(noon)
+	kept := b.job().Serial
+	b.finish(acme.Result{At: noon, Serial: kept, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(time.Minute))
+	old := newBox(t)
+	if err := errors.Join(old.desk.SaveACME(system.ACME{Name: acmeName}), old.desk.TestACME()); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(b.paths.Data, system.Folder)
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	b.write(filepath.Join(folder, system.RequestFile), old.read(filepath.Join(old.paths.Data, system.Folder, system.RequestFile)))
+	ran := b.run(noon.Add(2 * time.Minute))
+	copied := b.desk.Request()
+	if tested := b.desk.Status().ACME.Tested; strings.Contains(ran, startedRun) || copied.ACME.Test == 0 || copied.Serial >= kept || tested == nil || tested.Serial != kept {
+		t.Errorf("over a copied request %d, which names a test at %d, the run ran %q and reports the kept test as %+v; want no test started and the kept test under its serial %d",
+			copied.Serial, copied.ACME.Test, ran, tested, kept)
 	}
 }

@@ -706,6 +706,37 @@ func TestLetsEncryptTestOfACopiedRequestIsAskedForAgain(t *testing.T) {
 	}
 }
 
+// After the request file was removed, the requests count again from 1, and
+// the root job keeps its last test without the serial of the earlier count.
+// A test asked for in the new count is then shown as starting and followed,
+// not as the kept test's result.
+func TestLetsEncryptTestOfANewCountIsFollowed(t *testing.T) {
+	t.Parallel()
+	const terms = "https://ca.example.net/terms.pdf"
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms}})
+	f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"test"}, "name": {"kiosk.example.com"}, "terms": {terms}})
+	asked := f.system.Request()
+	if asked.ACME.Test != asked.Serial {
+		t.Fatalf("the request asks for no test: %+v", asked.ACME)
+	}
+	kept := asked.ACME.For(f.now.Add(-time.Hour), 0)
+	kept.Steps = []system.Step{{Name: "Hostname"}, {Name: "Test order"}}
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: &kept, Started: f.now.Add(-time.Hour)}})
+	body := f.request("GET", "/admin/certificate", session, nil).Body.String()
+	if !strings.Contains(body, "<span>Test: starting</span>") || strings.Contains(body, "<span>Test: passed, ") || !strings.Contains(body, `id="progress" data-live="2"`) {
+		t.Errorf("with a test kept from an earlier count, the page shows it as the result of the test asked for now, or does not follow that one: %s", body)
+	}
+	// Its report, under the serial that asked for it, ends the wait.
+	kept.Serial = asked.Serial
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: &kept, Started: f.now.Add(-time.Hour)}})
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, "<span>Test: passed, ") || strings.Contains(body, `id="progress" data-live`) {
+		t.Errorf("once the test of the new count reported, the page does not show it as passed, or still follows it: %s", body)
+	}
+}
+
 // Another validation method or DNS provider is no other certificate: the
 // root job orders again when the one it has is due, up to a day later. Until
 // then the page shows the order that passed, and follows nothing.
