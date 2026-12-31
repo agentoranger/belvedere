@@ -225,6 +225,43 @@ func TestACMEFailed(t *testing.T) {
 	}
 }
 
+// A run counts for the choices it was made with. Another hostname or key type
+// asks for another certificate, which an order for the earlier one is not;
+// another validation method or DNS provider orders the same certificate, and
+// only a test of them has to be passed again. What else is chosen changes
+// neither.
+func TestRunCountsForTheCertificateOfItsChoices(t *testing.T) {
+	t.Parallel()
+	chosen := ACME{On: true, Name: "kiosk.example.com", Key: certs.KeyRSA, Method: "dns", Provider: "cloudflare", Contact: "a@example.com"}
+	run := chosen.For(time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC), 7)
+	for what, c := range map[string]struct {
+		edit         func(*ACME)
+		same, passed bool
+	}{
+		"the same choices":          {func(*ACME) {}, true, true},
+		"another hostname":          {func(a *ACME) { a.Name = "visitor.example.com" }, false, false},
+		"no hostname":               {func(a *ACME) { a.Name = "" }, false, false},
+		"another key type":          {func(a *ACME) { a.Key = "" }, false, false},
+		"another validation method": {func(a *ACME) { a.Method = MethodHTTP }, true, false},
+		"another DNS provider":      {func(a *ACME) { a.Provider = "dnsupdate" }, true, false},
+		"a paused renewal":          {func(a *ACME) { a.Paused, a.On, a.Contact, a.Renew = true, false, "b@example.com", 9 }, true, true},
+	} {
+		now := chosen
+		c.edit(&now)
+		if same, passed := run.SameCertificate(now), run.Passed(now); same != c.same || passed != c.passed {
+			t.Errorf("%s: the run is for the same certificate %t and passed %t, want %t and %t", what, same, passed, c.same, c.passed)
+		}
+	}
+	failed := run
+	failed.Problem = "The CA refused the order."
+	if !failed.SameCertificate(chosen) || failed.Passed(chosen) {
+		t.Error("a run that failed is for its certificate all the same, and has not passed")
+	}
+	if none := (*ACMERun)(nil); none.SameCertificate(ACME{}) || none.Passed(ACME{}) {
+		t.Error("no run counts for no choices")
+	}
+}
+
 // declared stands for the variables that the ACME client lists for a DNS
 // provider.
 var declared = []Variable{{Name: "A_TOKEN", About: "API token"}, {Name: "A_ZONE"}, {Name: "A_TTL", Optional: true}, {Name: "A_MORE", Optional: true}}

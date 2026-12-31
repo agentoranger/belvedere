@@ -311,14 +311,16 @@ func (k *acmeKept) entered(data *os.Root, code string) ([]byte, string) {
 // closed, or hostnames that one certificate for one name cannot serve.
 // DNS-PERSIST-01 needs nothing here.
 func (k *acmeKept) ready(p Paths, request system.Request) string {
-	a := request.ACME
-	if request.Web.Split {
+	// Which choices of the two pages cannot both hold is the request's to
+	// say, as for the service that saves none of them.
+	both := request.Conflicts()
+	if slices.Contains(both, system.SplitOrdered) {
 		return "The Web Server page separates the Admin and Kiosk hostnames, which one certificate must cover. A certificate is ordered here for one hostname."
 	}
-	if a.Method == system.MethodHTTP && request.Web.HTTP == system.HTTPOff {
+	if slices.Contains(both, system.PortClosed) {
 		return "Port 80 is disabled on the Web Server page. HTTP-01 validation requires it."
 	}
-	code := a.DNSProvider()
+	code := request.ACME.DNSProvider()
 	if code == "" {
 		return ""
 	}
@@ -550,7 +552,7 @@ func (st *state) acme(ctx context.Context, p Paths, data *os.Root, tools toolset
 		if now.Sub(k.Started) >= renewDelay {
 			mode, k.Renew = acme.ModeOrder, a.Renew
 		}
-	case !a.Paused && (!now.Before(k.Next) || k.Ordered != nil && (k.Ordered.Name != a.Name || k.Ordered.Key != a.Key)):
+	case !a.Paused && (!now.Before(k.Next) || k.Ordered != nil && !k.Ordered.SameCertificate(a)):
 		// Another hostname or key type is another certificate, which does
 		// not wait for the schedule of the one before it.
 		mode = acme.ModeOrder

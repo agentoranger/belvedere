@@ -212,7 +212,7 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 		case c.Next != "":
 			add("todo", "Next attempt: "+c.Next)
 		}
-	case s.Ordered != nil && s.Ordered.Name == c.Name && s.Ordered.Key == c.Key:
+	case s.Ordered.SameCertificate(c.ACME):
 		// Another validation method or DNS provider is no other certificate:
 		// the root job orders again when the one it has is due.
 		add("pass", "Order: passed, "+c.Ordered.When)

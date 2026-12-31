@@ -249,7 +249,14 @@ type Step struct {
 
 // Passed reports whether a run for the choices a ended without a problem.
 func (r *ACMERun) Passed(a ACME) bool {
-	return r != nil && r.Problem == "" && r.Name == a.Name && r.Key == a.Key && r.Method == a.Method && r.Provider == a.Provider
+	return r.SameCertificate(a) && r.Problem == "" && r.Method == a.Method && r.Provider == a.Provider
+}
+
+// SameCertificate reports whether a run was for the certificate that the
+// choices a ask for. The hostname and the key type make a certificate; the
+// validation method and the DNS provider are how it is ordered.
+func (r *ACMERun) SameCertificate(a ACME) bool {
+	return r != nil && r.Name == a.Name && r.Key == a.Key
 }
 
 // For returns an empty run of the choices a: what a run is started for.
