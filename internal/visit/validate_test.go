@@ -101,6 +101,26 @@ func TestEmailLengthLimit(t *testing.T) {
 	}
 }
 
+// A message goes only to and from an ASCII address, of which a domain in its
+// xn-- form is one. The reason follows the name of the address's field.
+func TestDeliverable(t *testing.T) {
+	t.Parallel()
+	const why = " must be ASCII. Enter an internationalized domain in its xn-- form."
+	for address, want := range map[string]string{
+		"":                               "",
+		"it@example.com":                 "",
+		"visitors@xn--bcher-kva.example": "",
+		"it\u007f@example.com":           "",
+		"it\u0080@example.com":           why,
+		"zo\u00eb@example.com":           why,
+		"it@b\u00fccher.example":         why,
+	} {
+		if got := Deliverable(address); got != want {
+			t.Errorf("Deliverable(%q) returned %q, want %q", address, got, want)
+		}
+	}
+}
+
 func TestValidID(t *testing.T) {
 	t.Parallel()
 	valid := []string{

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/agentoranger/belvedere/internal/media"
@@ -115,10 +114,8 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		if !ok {
 			return web.Problem("Front desk email must be a single email address, for example frontdesk@example.com.")
 		}
-		// No message can be sent to a non-ASCII address; the words are
-		// the Notifications page's.
-		if strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII }) {
-			return web.Problem("Front desk email must be ASCII. Enter an internationalized domain in its xn-- form.")
+		if why := visit.Deliverable(address); why != "" {
+			return web.Problem("Front desk email" + why)
 		}
 		desk = address
 	}

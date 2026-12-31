@@ -200,6 +200,12 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 			t.Errorf("saving %s: error %v, want a Problem whose text ends with a period", name, err)
 		}
 	}
+	// A front desk address is refused in the words of the Notifications page
+	// for its own addresses.
+	const ascii = "Front desk email must be ASCII. Enter an internationalized domain in its xn-- form."
+	if err := live.SaveSite(ctx, "NYC", "", "UTC", "desk@b\u00fccher.example"); err == nil || err.Error() != ascii {
+		t.Errorf("saving a front desk address with a domain that is not ASCII: error %v, want the Problem %q", err, ascii)
+	}
 	if sites, _ := db.Sites(ctx); len(sites) != 0 {
 		t.Errorf("sites stored after the rejected saves: %v, want none", sites)
 	}

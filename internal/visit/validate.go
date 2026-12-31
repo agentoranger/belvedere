@@ -110,6 +110,18 @@ func Email(s string) (string, bool) {
 	return s, err == nil && s != ""
 }
 
+// Deliverable returns why no message can go to or from an address, worded to
+// follow the name of its field, or nothing if one can. An address is written
+// into headers and SMTP commands as it is, and a server accepts characters
+// outside ASCII only with an extension (SMTPUTF8) that it need not support;
+// only a domain has an ASCII form.
+func Deliverable(address string) string {
+	if strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return " must be ASCII. Enter an internationalized domain in its xn-- form."
+	}
+	return ""
+}
+
 // cleanEmail accepts "" or one bare address. Line rejects an invisible
 // character even where the address syntax allows it.
 func cleanEmail(s string) (string, error) {

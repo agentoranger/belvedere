@@ -301,17 +301,6 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-// ascii reports whether an address is ASCII. Addresses go into headers and
-// SMTP commands as they are, and a server accepts other characters only with
-// an extension (SMTPUTF8) it need not support.
-func ascii(address string) bool {
-	return !strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII })
-}
-
-// international ends the message for a non-ASCII address; only its domain
-// has an ASCII form.
-const international = " must be ASCII. Enter an internationalized domain in its xn-- form."
-
 // check validates the settings. Only the selected delivery method must be
 // complete.
 func (s Settings) check(hasPassword bool) error {
@@ -324,8 +313,8 @@ func (s Settings) check(hasPassword bool) error {
 	if alerts, ok := visit.Email(s.Alerts); s.Alerts != "" && (!ok || alerts != s.Alerts) {
 		return web.Problem("Alert email address must be a single email address, for example it@example.com.")
 	}
-	if !ascii(s.Alerts) {
-		return web.Problem("Alert email address" + international)
+	if why := visit.Deliverable(s.Alerts); why != "" {
+		return web.Problem("Alert email address" + why)
 	}
 	switch {
 	case s.Way == Off:
@@ -336,8 +325,8 @@ func (s Settings) check(hasPassword bool) error {
 	if from, ok := visit.Email(s.From); !ok || from != s.From {
 		return web.Problem("From address is required, for example visitors@example.com.")
 	}
-	if !ascii(s.From) {
-		return web.Problem("From address" + international)
+	if why := visit.Deliverable(s.From); why != "" {
+		return web.Problem("From address" + why)
 	}
 	if s.Way == Graph {
 		return nil
@@ -381,9 +370,9 @@ func (s *Service) send(ctx context.Context, to string, letter Letter) error {
 	if !ok {
 		return &Failure{Recipient: true, Words: "the email address is invalid."}
 	}
-	if !ascii(address) {
+	if why := visit.Deliverable(address); why != "" {
 		// Fails only this message, like a rejected address.
-		return &Failure{Recipient: true, Words: "the recipient address" + international}
+		return &Failure{Recipient: true, Words: "the recipient address" + why}
 	}
 	message, err := s.compose(settings.From, address, letter)
 	if err != nil {
