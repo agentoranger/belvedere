@@ -41,8 +41,8 @@ func mediaPlaces(shown media.Shown) []mediaPlace {
 			Notes: []string{"Replaces the heading on the start page.", "PNG, JPEG, SVG, GIF, or WebP.", "Maximum " + megabytes(media.MaxLogo) + ".", "Theme colors are not applied."}},
 		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: logos, Dark: true, File: shown.LogoDark,
 			Notes: []string{"Optional. Used in dark mode.", "Default: the light mode logo."}},
-		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.mp4,.webm", File: shown.Background,
-			Notes: []string{"Optional. Behind every kiosk screen.", "PNG or JPEG: maximum " + megabytes(media.MaxImage) + ".", "GIF, MP4, or WebM: maximum " + megabytes(media.MaxVideo) + ".", "A video plays muted and loops."}},
+		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm", File: shown.Background,
+			Notes: []string{"Optional. Behind every kiosk screen.", "PNG, JPEG, or WebP: maximum " + megabytes(media.MaxImage) + ".", "GIF, MP4, or WebM: maximum " + megabytes(media.MaxVideo) + ".", "A video plays muted and loops."}},
 	}
 	for i, place := range places {
 		if place.File.Size > 0 {

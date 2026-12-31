@@ -105,7 +105,7 @@ type place struct {
 var places = map[string]place{
 	Logo:       {[]string{"png", "jpg", "svg", "gif", "webp"}, "Invalid file type. A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
 	LogoDark:   {[]string{"png", "jpg", "svg", "gif", "webp"}, "Invalid file type. A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
-	Background: {[]string{"png", "jpg", "gif", "mp4", "webm"}, "Invalid file type. A background must be a PNG, JPEG, or GIF image, or an MP4 or WebM video."},
+	Background: {[]string{"png", "jpg", "gif", "webp", "mp4", "webm"}, "Invalid file type. A background must be a PNG, JPEG, GIF, or WebP image, or an MP4 or WebM video."},
 }
 
 // limit returns the maximum size in bytes of a file of format k in slot.

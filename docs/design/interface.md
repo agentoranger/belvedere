@@ -106,7 +106,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Restore upload | 64 MB, on that route only, which also sets its own read deadline |
 | Certificate upload | 1 MB, on the two routes that import a certificate; 8 files of 256 KB each; 32 certificates |
 | Logo | 1 MB; a PNG, a JPEG, an SVG, a GIF or a WebP |
-| Background | A PNG or JPEG of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
+| Background | A PNG, JPEG or WebP of 8 MB; a GIF, MP4 or WebM of 64 MB, on its own route, which also sets its own read deadline; a picture of 8,192 pixels per side |
 | Names the web server answers to | 16, each a host name or an IP address |
 | Admin networks, kiosk networks, trusted proxies | 32 entries a list, each one IPv4 or IPv6 address or CIDR range of at most 64 bytes |
 | Selected listening addresses | 16, each an address of the server |
@@ -157,7 +157,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 - **The theme is data, never a CSS rule.** A color is seven characters that parse as hex and every other choice a word from a fixed set, so the Appearance page cannot inject CSS into every page.
 - **The stylesheet draws a drop-down list,** because WebKit otherwise draws its own box next to fields the theme has drawn.
 - **One vendor prefix, `-webkit-tap-highlight-color`.** Without it a tablet's browser flashes on every tap, and no standard property removes the flash.
-- **A logo is a PNG, a JPEG, an SVG, a GIF or a WebP.** Owner decision (2026-12-30): the files an Administrator has of a logo, a photograph's format and the one that websites serve among them. The standard library reads no WebP, so the kiosk reads a WebP's dimensions from its header itself, about twenty lines, and no module is added.
+- **A logo is a PNG, a JPEG, an SVG, a GIF or a WebP, and a background can be a WebP too.** Owner decisions (2026-12-30): the files an Administrator has of a logo or a photograph, the format that websites serve among them. The standard library reads no WebP, so the kiosk reads a WebP's dimensions from its header itself, about twenty lines, and no module is added. A WebP background has a photograph's size limit, also when it is animated.
 - **A logo or a background that cannot be read leaves its slot empty.** A picture is no reason for the service not to start.
 - **A background makes each screen a card.** Text placed directly on a photograph cannot be guaranteed the checked contrast.
 - **A background video plays on every device, including one that requests reduced motion.** Hidden there, it would leave the page bare with no explanation.
@@ -175,4 +175,4 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 ### Left out
 
 - **A live preview of a palette.** The server computes the theme from three colors, and a preview would need a second implementation of that computation, in script.
-- **AVIF, a WebP background, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.** The dimensions of an AVIF are inside its container, which the kiosk would need a parser for.
+- **AVIF, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.** The dimensions of an AVIF are inside its container, which the kiosk would need a parser for.

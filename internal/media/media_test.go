@@ -130,6 +130,9 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		{Background, picture(t, "png", maxSide, 1), "image/png", false},
 		{Background, picture(t, "png", 1, maxSide), "image/png", false},
 		{Background, photo, "image/jpeg", false},
+		// A WebP background is a photograph, up to exactly its maximum size.
+		{Background, webp("VP8X", maxSide, maxSide), "image/webp", false},
+		{Background, append(webp("VP8 ", 4, 4), make([]byte, MaxImage-len(webp("VP8 ", 4, 4)))...), "image/webp", false},
 		{Background, animated, "image/gif", false},
 		// An animated picture may be as large as a video.
 		{Background, append(animated, make([]byte, MaxImage)...), "image/gif", false},
@@ -168,7 +171,9 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 	}{
 		{"MP4 video as a dark logo", LogoDark, mp4, "A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
 		{"AVIF picture as a logo", Logo, append([]byte{0, 0, 0, 0x1C, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f'}, make([]byte, 64)...), "A logo must be a PNG, JPEG, SVG, GIF, or WebP file."},
-		{"WebP as a background", Background, webp("VP8L", 4, 4), "A background must be"},
+		{"AVIF picture as a background", Background, append([]byte{0, 0, 0, 0x1C, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f'}, make([]byte, 64)...), "A background must be a PNG, JPEG, GIF, or WebP image, or an MP4 or WebM video."},
+		{"WebP background one byte over the size limit", Background, append(webp("VP8L", 4, 4), make([]byte, MaxImage+1-len(webp("VP8L", 4, 4)))...), "exceeds the maximum size of 8 MB"},
+		{"WebP background wider than the maximum", Background, webp("VP8L", maxSide+1, 2), "The image is 8193 x 2 pixels."},
 		{"lossy WebP wider than the maximum", Logo, webp("VP8 ", maxSide+1, 5), "The image is 8193 x 5 pixels."},
 		{"lossy WebP taller than the maximum", Logo, webp("VP8 ", 7, maxSide+1), "The image is 7 x 8193 pixels."},
 		{"lossless WebP wider than the maximum", Logo, webp("VP8L", maxSide+1, 2), "The image is 8193 x 2 pixels."},
