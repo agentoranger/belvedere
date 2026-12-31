@@ -1042,6 +1042,11 @@ func TestServedPolicyIsProvenAgain(t *testing.T) {
 	if verified := b.desk.Status().Web.Verified; len(b.proved) != 4 || verified.Problem != "" {
 		t.Errorf("the minute after a failed proof: proved %d times in all, result %+v; want four, and no problem", len(b.proved), verified)
 	}
+	// A proof that the clock dates in the future says nothing of the hour to
+	// come: a clock that was set back does not hold the next proof back.
+	if b.run(proven); len(b.proved) != 5 {
+		t.Errorf("a run an hour before the last proof: proved %d times in all, want five", len(b.proved))
+	}
 }
 
 // The alert for a certificate that expires soon is the root job's, relative

@@ -87,6 +87,43 @@ func TestInventoryKeepsWhatTheProgramDidNotAnswer(t *testing.T) {
 	}
 }
 
+// The minute after which a program that left a name open is asked again
+// counts in both directions: a clock that was set back does not hold the
+// next look back until it has caught up.
+func TestInventoryAsksAgainAfterTheClockWasSetBack(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.vague = []string{"secp256r1mlkem768"}
+	b.run(noon)
+	asked := b.queries
+	if b.run(noon.Add(-59 * time.Second)); b.queries != asked {
+		t.Errorf("within the minute before its last look, the program was asked %d times more, want not at all", b.queries-asked)
+	}
+	if b.run(noon.Add(-24 * time.Hour)); b.queries != asked+1 {
+		t.Errorf("a day before its last look, the program was asked %d times more, want once", b.queries-asked)
+	}
+}
+
+// A program that accepts no name of a list has answered nothing that can be
+// recorded: the page gets the reason, nothing beyond what Caddy 2.11 accepts
+// is assumed, and the program is asked again a minute later.
+func TestProgramThatAcceptsNoGroupIsNotRecorded(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.reject = system.Values(system.Groups)
+	b.run(noon)
+	caps := b.desk.Status().Web.Capabilities
+	if want := "Failed to read the web server's capabilities: the web server accepted none of " + strings.Join(b.reject, ", ") + "."; caps.Problem != want ||
+		len(caps.Groups) != 0 || len(caps.Suites) != 0 || !caps.At.IsZero() || caps.State() == system.CapabilitiesConfirmed {
+		t.Fatalf("a program that refuses every group: %+v, want nothing recorded and the problem %q", caps, want)
+	}
+	b.reject = nil
+	b.run(noon.Add(time.Minute))
+	if caps = b.desk.Status().Web.Capabilities; caps.Problem != "" || len(caps.Groups) != len(system.Groups) || caps.State() != system.CapabilitiesConfirmed {
+		t.Errorf("the minute after, with a program that accepts every group: %+v, want every group and no problem", caps)
+	}
+}
+
 // Nothing that another program answered says what a new one accepts. A build
 // that accepts both NIST hybrids makes them selectable and selects neither;
 // one that accepts some of the names lists exactly those; and one that does
