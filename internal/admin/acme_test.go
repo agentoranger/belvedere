@@ -814,6 +814,56 @@ func TestLetsEncryptFailedOrderSaysWhatComesNext(t *testing.T) {
 	}
 }
 
+// The last order counts only for the hostname and key type of the saved
+// choices. The root job orders another certificate as soon as its test has
+// passed, whatever became of the order before it, so the page shows neither
+// that order's failure nor its schedule as this certificate's.
+func TestLetsEncryptOrderOfAnotherHostnameIsNotThisOnes(t *testing.T) {
+	t.Parallel()
+	const terms, problem = "https://ca.example.net/terms.pdf", "The ACME client failed: no answer."
+	f := setup(t)
+	session := f.signIn()
+	f.rootLists(updateLists)
+	before := system.ACME{On: true, Name: "kiosk.example.com", Terms: terms}
+	choices := system.ACME{On: true, Name: "visitor.example.com", Terms: terms}
+	shown := func() string {
+		t.Helper()
+		if err := f.system.SaveACME(choices); err != nil {
+			t.Fatal(err)
+		}
+		tested, ordered := choices.For(f.now.Add(-time.Minute), 1), before.For(f.now.Add(-time.Hour), 1)
+		ordered.Problem = problem
+		f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Tested: &tested, Ordered: &ordered, Next: f.now.Add(time.Hour), Started: f.now.Add(-time.Hour)}})
+		return f.request("GET", "/admin/certificate", session, nil).Body.String()
+	}
+	foreign := func(what, body string) {
+		t.Helper()
+		for _, other := range []string{problem, "<dt>Last failure</dt>", "Next attempt", "To try now, select Check renewal."} {
+			if strings.Contains(body, other) {
+				t.Errorf("%s, the page shows %q of the order for %s as the one for %s: %s", what, other, before.Name, choices.Name, body)
+			}
+		}
+	}
+	body := shown()
+	foreign("after the hostname changed and its test passed", body)
+	if !strings.Contains(body, "<span>Order: starting</span>") || !strings.Contains(body, `id="progress" data-live="2"`) {
+		t.Errorf("after the hostname changed and its test passed, the page does not follow the order that the root job starts: %s", body)
+	}
+	// Paused, the root job orders no other certificate either.
+	choices.Paused = true
+	body = shown()
+	foreign("with renewal paused", body)
+	if !strings.Contains(body, "<span>Order: renewal is paused</span>") || strings.Contains(body, `id="progress" data-live`) {
+		t.Errorf("with renewal paused, the page does not say that the order of the new hostname waits for it, or is followed: %s", body)
+	}
+	// The same order counts once the choices name its hostname again.
+	choices = before
+	if body := shown(); !strings.Contains(body, `<p class="problem">`+problem+`</p>`) || !strings.Contains(body, "<dt>Last failure</dt>") ||
+		!strings.Contains(body, "<span>Order: "+problem+"</span>") {
+		t.Errorf("the failed order of the saved hostname is not shown as its problem, its last failure and its order: %s", body)
+	}
+}
+
 // Settings that Test only saved are no enabled certificates: the status
 // reads Disabled, so the button that deletes them says that it deletes them,
 // and so does its answer.

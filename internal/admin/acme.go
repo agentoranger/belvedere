@@ -100,7 +100,15 @@ const variableField = "var."
 
 func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.Info) acmeCard {
 	s := state.Status.ACME
-	card := acmeCard{ACME: state.Request.ACME, State: s, Succeeded: h.when(r, s.Succeeded), Installed: h.when(r, s.Installed)}
+	card := acmeCard{ACME: state.Request.ACME, Succeeded: h.when(r, s.Succeeded), Installed: h.when(r, s.Installed)}
+	// The last order and its schedule are those of one certificate. The root
+	// job orders another hostname or key type as soon as its test has passed,
+	// whatever became of the order before it: that order's failure is not
+	// this certificate's, and neither is its next attempt.
+	if s.Ordered != nil && !s.Ordered.SameCertificate(card.ACME) {
+		s.Ordered, s.Next = nil, time.Time{}
+	}
+	card.State = s
 	// Nothing is ordered until a test of the choices has passed, or while
 	// the root job lacks something it needs.
 	if s.Ready == "" && s.Tested.Passed(card.ACME) {
@@ -212,7 +220,7 @@ func (c *acmeCard) progress(now time.Time, answered bool) {
 		case c.Next != "":
 			add("todo", "Next attempt: "+c.Next)
 		}
-	case s.Ordered.SameCertificate(c.ACME):
+	case s.Ordered != nil:
 		// Another validation method or DNS provider is no other certificate:
 		// the root job orders again when the one it has is due.
 		add("pass", "Order: passed, "+c.Ordered.When)
