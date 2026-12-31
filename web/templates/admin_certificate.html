@@ -92,7 +92,7 @@ one in use: Let's Encrypt once set up and in an answer to its form, else an
 import. The others' forms stay in the page, so a choice needs no script. */}}
 <section class="card replace">
 <h2>Replace Certificate</h2>
-<fieldset class="tabs">
+<fieldset class="tabs" data-tabs>
   <legend>Source</legend>
   <label><input type="radio" name="source" value="acme"{{if eq .Tab "acme"}} checked{{end}}> Let's Encrypt</label>
   <label><input type="radio" name="source" value="import"{{if eq .Tab "import"}} checked{{end}}> Import</label>
@@ -112,7 +112,7 @@ where they fit: the certificate and how its hostname is validated, then the
 key, the agreement and the buttons. Enter in a field presses a form's first
 button, which the hidden one makes a test: the first one that shows only
 lists a provider's fields. */ -}}
-<form method="post" action="/admin/certificate/acme" class="columns" data-guard>
+<form method="post" action="/admin/certificate/acme" class="columns" data-guard data-part>
   <button name="do" value="test" hidden></button>
   <div class="stack wide">
   <fieldset>
@@ -193,7 +193,7 @@ lists a provider's fields. */ -}}
 <p class="note">A CSR is pending. Import the issued certificate, or discard the CSR to generate another.</p>
 {{else}}
 <p class="note">Generates a private key and a CSR to submit to the CA.</p>
-<form method="post" action="/admin/certificate/request" class="columns" data-guard>
+<form method="post" action="/admin/certificate/request" class="columns" data-guard data-part>
   <div class="stack wide">
     <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
       <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
@@ -209,7 +209,7 @@ lists a provider's fields. */ -}}
 
 <div class="stack wide self">
 <p class="note">Valid for two years. Browsers display a warning until the certificate is trusted.</p>
-<form method="post" action="/admin/certificate/self" class="columns" data-guard>
+<form method="post" action="/admin/certificate/self" class="columns" data-guard data-part>
   <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="stack">

@@ -399,7 +399,9 @@ main,
     white-space: nowrap;
   }
 
+  /* A block, so that a tab's mark follows its name on the name's line. */
   & > label {
+    display: block;
     padding: .5rem .9rem;
     font-size: var(--text);
     cursor: pointer;
@@ -425,6 +427,23 @@ main,
     position: absolute;
     clip-path: inset(50%);
   }
+}
+
+/* A tab carries a dot after its name while its part of the page holds
+   unsaved input, which the script marks: one Save sends every part, also
+   those out of view. Where the browser can, the dot has words for a screen
+   reader. */
+main:has(.hosts[data-changed]) .tabs > label:has([value="hosts"])::after,
+main:has(.clients[data-changed]) .tabs > label:has([value="clients"])::after,
+main:has(.networks[data-changed]) .tabs > label:has([value="networks"])::after,
+main:has(.http[data-changed]) .tabs > label:has([value="http"])::after,
+main:has(.tls[data-changed]) .tabs > label:has([value="tls"])::after,
+main:has(.acme [data-changed]) .tabs > label:has([value="acme"])::after,
+main:has(.request [data-changed]) .tabs > label:has([value="request"])::after,
+main:has(.self [data-changed]) .tabs > label:has([value="self"])::after {
+  content: " \2022";
+  content: " \2022" / ", unsaved changes";
+  color: var(--warn);
 }
 
 /* A list of facts in titled groups, a column of them for each 28rem of the

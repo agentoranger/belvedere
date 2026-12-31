@@ -61,12 +61,14 @@ above the form, where a user looks for the reason a sign-in failed. */}}
 <p class="ok" role="status">{{.Done}}</p>{{end}}
 {{/* What the root job said, in a slot: a place in the page that is there also
 while it is empty, so that the script renews the page around it one for one,
-and a form that is being filled in stays. */}}
+and a form that is being filled in stays. The sentence that asks for a
+confirmation is one element beside the button, whatever it holds: the time
+by which to confirm, which the script counts down. */}}
 {{define "answer"}}
 <div class="slot" id="answer"{{if .Waiting}} data-live="2"{{end}}>
 {{with .Pending}}<form method="post" action="/admin/web/confirm" class="notice" role="alert">
   <input type="hidden" name="serial" value="{{.Serial}}">
-  The web server runs the new settings. Confirm that this page still works by {{$.Until}}, or the previous settings are restored.
+  <span>The web server runs the new settings. Select Confirm <span role="timer" data-left="{{$.Left}}">by {{$.Until}}</span>, or the previous settings are restored.</span>
   <button class="primary">{{icon "verified"}}<span>Confirm</span></button>
 </form>
 {{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>

@@ -131,7 +131,7 @@ func TestOnlyLayoutShowsActionResult(t *testing.T) {
 // not a higher number.
 func TestScriptLineBudgets(t *testing.T) {
 	t.Parallel()
-	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 110, "device.js": 50} {
+	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 130, "device.js": 50} {
 		text, err := files.ReadFile("static/" + name)
 		if err != nil {
 			t.Fatal(err)

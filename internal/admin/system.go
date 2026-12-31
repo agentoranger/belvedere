@@ -53,9 +53,11 @@ type answer struct {
 	When    string
 	Caddy   string
 	// Pending is a change in force that waits for a browser's confirmation
-	// until Until.
+	// until Until, which is Left whole seconds away: the script counts them
+	// down, so that nobody compares clocks.
 	Pending *system.Pending
 	Until   string
+	Left    int
 }
 
 func (h *Handler) answer(r *http.Request, state system.State) answer {
@@ -67,7 +69,7 @@ func (h *Handler) answer(r *http.Request, state system.State) answer {
 	}
 	a.When = h.when(r, cmp.Or(status.Since, status.At))
 	if p := status.Web.Pending; p != nil && !a.Waiting {
-		a.Pending, a.Until = p, h.when(r, p.Deadline)
+		a.Pending, a.Until, a.Left = p, h.when(r, p.Deadline), max(0, int(p.Deadline.Sub(h.now()).Seconds()))
 	}
 	return a
 }

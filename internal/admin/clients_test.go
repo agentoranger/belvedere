@@ -350,7 +350,7 @@ func TestExpiredClientCAIsReportedWhereThePageOpens(t *testing.T) {
 	const expired = `<p class="problem">Trusted CA certificate Example Root: Expired. No client certificate is verified with it.</p>`
 	card := func() string {
 		body := f.request("GET", "/admin/web", f.signIn(), nil).Body.String()
-		verified, _, _ := strings.Cut(body, `<fieldset class="tabs">`)
+		verified, _, _ := strings.Cut(body, `<fieldset class="tabs" data-tabs>`)
 		return verified
 	}
 	if strings.Contains(card(), "Trusted CA certificate Example Root") {

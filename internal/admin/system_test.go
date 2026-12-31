@@ -1625,8 +1625,9 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	active := request
 	f.rootStatus(system.Status{Web: system.WebState{Capabilities: stock, Active: &active,
 		Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
-	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `action="/admin/web/confirm"`) || !strings.Contains(body, `name="serial" value="1"`) {
-		t.Error("a page with the root job's status lacks the form that confirms the change")
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `action="/admin/web/confirm"`) || !strings.Contains(body, `name="serial" value="1"`) ||
+		!strings.Contains(body, `Select Confirm <span role="timer" data-left="180">by `) {
+		t.Error("a page with the root job's status lacks the form that confirms the change, or the 180 seconds left for it")
 	}
 	if w := f.request("POST", "/admin/web/confirm", session, url.Values{"serial": {"2"}}); w.Code != http.StatusBadRequest || f.system.Request().Confirm != 0 {
 		t.Errorf("confirming a change that does not wait: status %d, want 400 and nothing recorded", w.Code)

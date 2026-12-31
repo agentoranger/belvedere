@@ -743,9 +743,7 @@ func staffPagesFit(t *testing.T, b *browsertest.Browser) {
 		// A notice that asks for an answer: its button stands clear of its
 		// text, at the middle of the text's lines.
 		for (const box of document.querySelectorAll('form.notice')) {
-			const words = document.createRange();
-			words.selectNode([...box.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
-			const [text, button] = [words, box.querySelector('button')].map((part) => part.getBoundingClientRect());
+			const [text, button] = [box.querySelector('span'), box.querySelector('button')].map((part) => part.getBoundingClientRect());
 			if (button.top >= text.bottom) continue;
 			if (button.left < text.right + 8) say('the button of the notice is less than 8 pixels after its text:', box);
 			if (Math.abs(text.top + text.bottom - button.top - button.bottom) > 2) say('the button of the notice is not at the middle of its text:', box);
@@ -1971,5 +1969,140 @@ func TestCertificatePageKeepsTypedInputWhenTheCSRGoesInABrowser(t *testing.T) {
 	names := b.Do(`document.querySelector('.self textarea[name="names"]').value`)
 	if tab := b.Do(`document.querySelector('.tabs input:checked').value`); names != "typed.example.com" || tab != "self" || b.Do(`window.kept`) != true {
 		t.Errorf("after the CSR's card went, the self-signed form holds %q under the tab %v, on the same page: %v; want what was typed, under its own tab", names, tab, b.Do(`window.kept`))
+	}
+}
+
+// The script's part in a row of tabs and in the confirmation of a change.
+// The address names the selected tab, so a reload opens on it and a link
+// leads to it. A tab is marked while its part of the page holds unsaved
+// input, through a preview, another form's answer and a refusal, until its
+// form is saved. The confirmation counts down the time left.
+func TestTabsAndTheTimeLeftInABrowser(t *testing.T) {
+	t.Parallel()
+	browsertest.Each(t, tabsAndTimeLeft)
+}
+
+func tabsAndTimeLeft(t *testing.T, b *browsertest.Browser) {
+	f := setup(t)
+	web := system.Defaults().Web
+	status := func(pending *system.Pending) {
+		f.rootStatus(system.Status{Web: system.WebState{Active: &web, Pending: pending, Verified: &system.Verification{At: f.now, Checks: len(web.Groups)},
+			Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}}})
+	}
+	status(nil)
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+	open := func(address string) {
+		t.Helper()
+		b.Open(server.URL + address)
+		b.Wait("the page "+address, loaded+` && !!document.querySelector('[data-tabs]')`, patience)
+	}
+	selected := func() string {
+		return fmt.Sprint(b.Do(`document.querySelector('[data-tabs] input:checked').value + ' ' + location.hash`))
+	}
+	shown := func(selector string) bool {
+		return b.Do(`document.querySelector('`+selector+`').getClientRects().length > 0`) == true
+	}
+
+	// A page opens on the tab that the server chose, and names none.
+	open("/admin/web")
+	if got := selected(); got != "overview " {
+		t.Errorf("the Web Server page opens on the tab and fragment %q, want overview and none", got)
+	}
+	b.Click(`input[name="view"][value="tls"]`)
+	if got := selected(); got != "tls #view=tls" || !shown(".panel.tls") {
+		t.Errorf("after TLS was selected, the tab and fragment are %q, want tls and #view=tls, with its section in view", got)
+	}
+	b.Do(`window.kept = true; location.reload()`)
+	b.Wait("the page loaded again", `window.kept !== true && `+loaded+` && !!document.querySelector('[data-tabs]')`, patience)
+	if got := selected(); got != "tls #view=tls" || !shown(".panel.tls") {
+		t.Errorf("after a reload, the tab and fragment are %q, want tls and #view=tls, with its section in view", got)
+	}
+	// A link on the page leads to a tab, and a fragment that names none
+	// changes nothing.
+	b.Do(`location.hash = '#view=http'`)
+	b.Wait("the tab that the fragment names", `document.querySelector('[data-tabs] input:checked').value === 'http'`, patience)
+	for _, fragment := range []string{"#main", "#view=none", "#source=acme", "#view=http&x"} {
+		b.Do(`window.moved = false; addEventListener('hashchange', () => setTimeout(() => (window.moved = true)), { once: true }); location.hash = '` + fragment + `'`)
+		b.Wait("the fragment "+fragment, `window.moved`, patience)
+		if got := selected(); got != "http "+fragment {
+			t.Errorf("with the fragment %s, which names no tab of the page, the tab and fragment are %q, want http still", fragment, got)
+		}
+	}
+	open("/admin/certificate#source=self")
+	if got := selected(); got != "self #source=self" || !shown(".replace > .self") || shown(".replace > .import") {
+		t.Errorf("a link to the Self-signed tab opens on the tab and fragment %q, want self, with its form alone in view", got)
+	}
+
+	// The tabs that carry the mark, by their values.
+	marked := func() string {
+		return fmt.Sprint(b.Do(`[...document.querySelectorAll('[data-tabs] label')].filter((tab) => getComputedStyle(tab, '::after').content !== 'none')
+			.map((tab) => tab.querySelector('input').value).join()`))
+	}
+	said := func(what, starts string) {
+		t.Helper()
+		b.Wait(what, `!document.querySelector('[aria-busy]') && document.querySelector('.problem[role], .ok[role]:not(:empty)') !== null &&
+			[...document.querySelectorAll('.problem[role], .ok[role]')].some((notice) => notice.textContent.startsWith('`+starts+`'))`, patience)
+	}
+	b.Do(typed(".request textarea[name=names]", "typed.example.com"))
+	if got := marked(); got != "request" {
+		t.Errorf("after input for a signing request, the marked tabs are %q, want request alone", got)
+	}
+	open("/admin/web#view=hosts")
+	if got := marked(); got != "" {
+		t.Errorf("a page without input marks the tabs %q, want none", got)
+	}
+	b.Do(typed("textarea[name=names]", "typed.example.com"))
+	b.Click(`input[name="view"][value="tls"]`)
+	b.Click(`input[name="group"][value="secp384r1"]`)
+	if got := marked(); got != "hosts,tls" {
+		t.Errorf("after input on two tabs, the marked tabs are %q, want hosts and tls", got)
+	}
+	heights := fmt.Sprint(b.Do(`['hosts', 'http'].map((tab) => Math.round(document.querySelector('[data-tabs] label:has([value="' + tab + '"])').getBoundingClientRect().height)).join(' ')`))
+	if with, without, _ := strings.Cut(heights, " "); with != without {
+		t.Errorf("a marked tab is %s pixels high and one without a mark %s, want the mark on the line of the tab's name", with, without)
+	}
+	b.Click(`button[name="preview"]`)
+	said("the preview", "Successfully generated a preview")
+	if got := marked(); got != "hosts,tls" || b.Do(asksFirst) != true {
+		t.Errorf("after a preview, the marked tabs are %q and the page asks before it is left: %v; want hosts and tls, and true", got, b.Do(asksFirst))
+	}
+	b.Click(`#verified button[value="verify"]`)
+	said("the answer to Verify now", "Successfully")
+	if got := marked(); got != "hosts,tls" {
+		t.Errorf("after the answer to another form, the marked tabs are %q, want hosts and tls", got)
+	}
+	b.Do(typed("textarea[name=names]", "refused_name"))
+	b.Click(".save .primary")
+	said("the refusal", "Hostnames")
+	if got := marked(); got != "hosts,tls" || b.Do(asksFirst) != true {
+		t.Errorf("after a refused form, the marked tabs are %q and the page asks before it is left: %v; want hosts and tls, and true", got, b.Do(asksFirst))
+	}
+	b.Do(typed("textarea[name=names]", "saved.example.com"))
+	b.Click(".save .primary")
+	said("the saved settings", "Successfully saved")
+	if got := marked(); got != "" || b.Do(asksFirst) != false || selected() != "tls #view=tls" {
+		t.Errorf("after the form was saved, the marked tabs are %q, the page asks before it is left: %v, and the tab and fragment are %q; want none, false, and tls still", got, b.Do(asksFirst), selected())
+	}
+
+	// The confirmation counts the three minutes down, in a timer, which a
+	// screen reader does not read out at every second.
+	status(&system.Pending{Serial: f.system.Request().Serial, Deadline: f.now.Add(3 * time.Minute)})
+	b.Resize(1366, 900)
+	open("/admin/web")
+	left := `document.querySelector('form.notice [role="timer"]').textContent`
+	b.Wait("the time left", `/^within (3:00|2:5\d)$/.test(`+left+`)`, patience)
+	first := b.Do(left)
+	b.Wait("less time left", `/^within 2:5\d$/.test(`+left+`) && `+left+` !== '`+fmt.Sprint(first)+`'`, patience)
+	if text := b.Text("form.notice"); !strings.Contains(text, "Select Confirm within 2:5") || !strings.Contains(text, ", or the previous settings are restored.") {
+		t.Errorf("the confirmation reads %q, want the time left in its sentence", text)
+	}
+	// The sentence is one line beside its button in a laptop's window.
+	if lines := b.Do(`(() => { const sentence = document.querySelector('form.notice > span');
+		return Math.round(sentence.getBoundingClientRect().height / parseFloat(getComputedStyle(sentence).lineHeight)); })()`); lines != float64(1) {
+		t.Errorf("the confirmation's sentence takes %v lines in a window 1,366 pixels wide, want 1", lines)
 	}
 }

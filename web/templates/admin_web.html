@@ -34,7 +34,7 @@ alone. The form's cards are laid out with them. */ -}}
   {{range .Authorities}}{{if .State}}<p class="problem">Trusted CA certificate {{.Subject}}: {{.State}}</p>{{end}}{{end}}
   </section>
 
-  <fieldset class="tabs">
+  <fieldset class="tabs" data-tabs>
     <legend>Section</legend>
     <label><input type="radio" name="view" value="overview" checked> Overview</label>
     <label><input type="radio" name="view" value="hosts"> Hostnames</label>
@@ -86,7 +86,7 @@ alone. The form's cards are laid out with them. */ -}}
   {{/* A section's groups stand side by side in as many columns as fit: each
   its name, its fields, and what to know about it. */ -}}
   <form method="post" action="/admin/web" id="settings" data-guard="/admin/web/">
-  <section class="card panel hosts">
+  <section class="card panel hosts" data-part>
   <h2>Hostnames</h2>
   <div class="columns">
   <fieldset>
@@ -126,7 +126,7 @@ alone. The form's cards are laid out with them. */ -}}
   </div>
   </section>
 
-  <section class="card panel clients">
+  <section class="card panel clients" data-part>
   <h2>Client Certificates</h2>
   <div class="columns">
   <fieldset>
@@ -178,7 +178,7 @@ alone. The form's cards are laid out with them. */ -}}
   </div>
   </section>
 
-  <section class="card panel networks">
+  <section class="card panel networks" data-part>
   <h2>Networks</h2>
   <div class="columns">
   <fieldset>
@@ -240,7 +240,7 @@ alone. The form's cards are laid out with them. */ -}}
   </div>
   </section>
 
-  <section class="card panel http">
+  <section class="card panel http" data-part>
   <h2>HTTP</h2>
   <div class="columns">
   {{/* The hidden field says that this page lists HTTP/1.1 and HTTP/2: a box
@@ -298,7 +298,7 @@ alone. The form's cards are laid out with them. */ -}}
   </div>
   </section>
 
-  <section class="card panel tls">
+  <section class="card panel tls" data-part>
   <h2>TLS</h2>
   <div class="columns">
   <fieldset>

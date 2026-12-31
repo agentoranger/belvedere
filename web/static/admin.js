@@ -12,6 +12,9 @@
 //                    changes, by the form's preview button if it has one
 //   data-off="sel"   a choice disabled while a field of its form matching sel is checked
 //   data-plain       a form the browser submits itself, at once, and shows the answer
+//   data-tabs        a group of tabs: the address's fragment names the selected one
+//   data-part        a tab's part of a data-guard form, marked while it holds unsaved input
+//   data-left="s"    its text counts down that many seconds
 
 // The stylesheet uses this class for what only works with the script.
 document.documentElement.classList.add('scripted');
@@ -38,7 +41,10 @@ const guards = (form) => touched.has(form) && 'guard' in form.dataset;
 const unsent = (but) => [...document.forms].some((form) => form !== but && guards(form)
   && !but?.getAttribute('action')?.startsWith(form.dataset.guard || ' '));
 addEventListener('beforeunload', (event) => (unsent() || unanswered > 1) && event.preventDefault());
-document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
+// The data-part that holds the input is marked data-changed, by which the style
+// sheet marks its tab: one Save sends every part, also those out of view.
+document.addEventListener('input', ({ target }) => target.form && touched.add(target.form)
+  && guards(target.form) && target.closest('[data-part]')?.toggleAttribute('data-changed', true));
 // A data-now form's answer is a new page, whose refusals follow() applies. A
 // field that belongs to its form from outside it is that form's all the same.
 document.addEventListener('change', ({ target: { form, dataset } }) => ('now' in dataset
@@ -52,15 +58,32 @@ document.addEventListener('change', ({ target: { form, dataset } }) => ('now' in
 const refuse = () => document.querySelectorAll('[data-off]').forEach((input) =>
   (input.disabled = Boolean(input.form.querySelector(`${input.dataset.off}:checked`))));
 
+// A tab is a radio button in a data-tabs group. The address's fragment names
+// the selected one as name=value, so a reload opens on it and a link leads to it.
+document.addEventListener('change', ({ target }) => target.closest('[data-tabs]')
+  && history.replaceState(null, '', `#${target.name}=${target.value}`));
+addEventListener('hashchange', follow);
+
+// A data-left element counts its seconds down from when the script first saw
+// them, by this browser's clock alone, which need not agree with the server's.
+// A renewed element has lost data-end and counts from the server's new number.
+const count = () => document.querySelectorAll('[data-left]').forEach((timer) => {
+  const [now, said] = [Date.now() / 1000, timer.dataset];
+  const rest = Math.max(0, Math.round((said.end ??= now + Number(said.left)) - now));
+  timer.textContent = `within ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}`;
+});
+setInterval(count, 1_000);
+
 // renew updates an element to the server's version, leaving what matches, so
 // scroll, focus and typed input survive. Matching children at both ends stay;
 // between them, equal counts are renewed one for one, else replaced. A typed-in
 // form that differs is replaced whole, but one that guards its changes stays, as
-// does one still busy, which has its own answer. What the reader opened stays open.
+// does one still busy, which has its own answer. What the reader opened stays
+// open, and a part stays marked as changed until its form is saved.
 function renew(old, now) {
   if (old.isEqualNode(now) || old.ariaBusy || guards(old)) return;
   if (!old.tagName || old.tagName !== now.tagName || touched.has(old)) return old.replaceWith(now);
-  const kept = (key) => key === 'open' || now.hasAttribute(key);
+  const kept = (key) => ['open', 'data-changed'].includes(key) || now.hasAttribute(key);
   for (const key of old.getAttributeNames()) if (!kept(key)) old.removeAttribute(key);
   // An attribute set again, even to its value, can reload what it names.
   const changed = [...now.attributes].filter(({ name, value }) => old.getAttribute(name) !== value);
@@ -108,6 +131,10 @@ let due;
 // follow runs whenever the page is in place: loaded, shown or polled.
 function follow() {
   refuse();
+  count();
+  const [, name, value] = /^#(\w+)=(\w+)$/.exec(location.hash) ?? [];
+  const tab = document.querySelector(`[data-tabs] [name="${name}"][value="${value}"]`);
+  if (tab) tab.checked = true;
   clearTimeout(due);
   const waits = [...live()].map((element) => Number(element.dataset.live) || 30);
   due = waits.length && setTimeout(look, Math.min(...waits) * 1000);
@@ -169,7 +196,11 @@ document.addEventListener('submit', async (event) => {
   HTMLFormElement.prototype.reset.call(form);
   const typed = touched.delete(form);
   show(fresh);
-  if (typed && (response.status === 400 || event.submitter?.name === 'preview')) touched.add(form);
+  const unsaved = typed && (response.status === 400 || event.submitter?.name === 'preview');
+  if (unsaved) return touched.add(form);
+  // Saved: no part of the form, which is one itself or holds them, stays marked.
+  const marked = form.parentElement?.querySelectorAll('[data-changed]') ?? [];
+  for (const part of marked) part.removeAttribute('data-changed');
 });
 
 // A data-confirm button asks first, in the layout's dialog, whose first button

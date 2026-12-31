@@ -320,7 +320,7 @@ func TestWebServerPageVerificationCard(t *testing.T) {
 		`<section class="card panel overview" id="active">`, "<h2>Active Configuration</h2>", "The active settings are reported within one minute.",
 		"<summary>Recovery instructions</summary>",
 		// The Overview is the selected tab.
-		`<fieldset class="tabs">`, `<label><input type="radio" name="view" value="overview" checked> Overview</label>`,
+		`<fieldset class="tabs" data-tabs>`, `<label><input type="radio" name="view" value="overview" checked> Overview</label>`,
 		`<label><input type="radio" name="view" value="hosts"> Hostnames</label>`, `<label><input type="radio" name="view" value="tls"> TLS</label>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -430,8 +430,8 @@ func TestWebServerPageListsSettingsInGroups(t *testing.T) {
 	f := setup(t)
 	body := f.request("GET", "/admin/web", f.signIn(), nil).Body.String()
 	for _, want := range []string{
-		`<section class="card panel hosts">`, `<section class="card panel clients">`, `<section class="card panel networks">`,
-		`<section class="card panel http">`, `<section class="card panel tls">`,
+		`<section class="card panel hosts" data-part>`, `<section class="card panel clients" data-part>`, `<section class="card panel networks" data-part>`,
+		`<section class="card panel http" data-part>`, `<section class="card panel tls" data-part>`,
 		"<h2>Hostnames</h2>\n  <div class=\"columns\">\n  <fieldset>", "<legend>Separate Hostnames</legend>\n    <div class=\"stack\">",
 		"</div>\n    <p class=\"note\">Requires one certificate that covers every hostname.</p>",
 		"A hostname has one policy, whatever the path.", "Up to 8 CA certificates. Trust two during a rotation.",
