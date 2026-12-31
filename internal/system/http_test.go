@@ -429,6 +429,14 @@ func TestDefaultHeaderOfAnInstallation(t *testing.T) {
 	if w := upgraded.Request().Web; w.HSTS != "" || w.StrictTransport() != web.EarlierHSTS {
 		t.Errorf("an upgraded installation: %+v, want the earlier header", w)
 	}
+	// A page's one reading of the two files says the same of each.
+	if look := fresh.Look(); look.Request.Web.HSTS != HSTSOn || look.Unread {
+		t.Errorf("a new installation, as a page reads it: %+v, want one year", look.Request.Web)
+	}
+	if look := upgraded.Look(); look.Request.Web.HSTS != "" || look.Request.Web.StrictTransport() != web.EarlierHSTS || look.Unread ||
+		look.Status.Web.Active == nil || look.Status.Web.Active.HSTS != "" {
+		t.Errorf("an upgraded installation, as a page reads it: %+v, want the earlier header beside the status that reports it", look.Request.Web)
+	}
 	// Another setting saved on it leaves the header.
 	w := upgraded.Request().Web
 	w.HTTP3 = true

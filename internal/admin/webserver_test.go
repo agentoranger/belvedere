@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/system"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -453,5 +455,126 @@ func TestWebServerPageListsSettingsInGroups(t *testing.T) {
 	boxed := regexp.MustCompile("</legend>\n(?:    <dl>\n(?s:.*?)\n    </dl>\n)?    <div class=\"stack")
 	if groups, boxes := strings.Count(body, "<legend>")-1, len(boxed.FindAllString(body, -1)); groups != boxes || boxes == 0 {
 		t.Errorf("the page has %d groups of settings and %d with their fields in a box, want one box in each", groups, boxes)
+	}
+}
+
+// A preview and the notice of the saved settings say the same of the same
+// choices, in the same order: what the policy in force accepts and they
+// refuse, and what else follows from them. Each asks for the confirmation
+// exactly where something is refused.
+func TestWebServerPreviewAndSaveAgree(t *testing.T) {
+	t.Parallel()
+	card := regexp.MustCompile(`(?s)<section class="card" id="preview">.*?</section>`)
+	refused := regexp.MustCompile(`<dt>Refuses</dt><dd class="lines">(.*?)</dd>`)
+	span := regexp.MustCompile(`<span>(.*?)</span>`)
+	note := regexp.MustCompile(`<p class="notice">(.*?)</p>`)
+	done := regexp.MustCompile(`(?s)<p class="ok" role="status">(.*?)</p>`)
+	const asks, confirm = "Saving these settings requires confirmation within 3 minutes.",
+		"After the restart, select Confirm on this page within 3 minutes, or the previous settings are restored."
+	texts := func(found [][]string) []string {
+		var list []string
+		for _, match := range found {
+			list = append(list, html.UnescapeString(match[1]))
+		}
+		return list
+	}
+	separate := url.Values{"tls": {"1.3"}, "group": system.Defaults().Web.Groups, "pqc": {"prefer"}, "hsts": {"on"}, "hsts_age": {"31536000"},
+		"admin_networks": {""}, "restrict": {"on"}, "strict_sni": {"on"}, "names": {"visitor.example.com\nkiosk.example.com"},
+		"split": {"on"}, "admin_names": {"visitor.example.com"}, "kiosk_names": {"kiosk.example.com"},
+		"clients": {""}, "admin_clients": {"optional"}, "kiosk_clients": {"required"}, "ca_admin": {"new"}, "ca_kiosk": {"new"}}
+	for _, c := range []struct {
+		what        string
+		form        url.Values
+		lost, notes []string
+	}{
+		{"nothing changed", webForm(nil), nil, nil},
+		{"networks that hold every address, and other listening addresses",
+			webForm(url.Values{"admin_access": {"restrict"}, "admin_networks": {"0.0.0.0/0"}, "kiosk_access": {"restrict"},
+				"kiosk_networks": {"198.51.100.0/24\n::/0"}, "listen": {"ipv4"}}),
+			[]string{"requests to the staff pages from networks that are not listed", "requests to the kiosk from networks that are not listed",
+				"connections to addresses of this server that are not selected"},
+			[]string{"Admin networks include 0.0.0.0/0, which is every IPv4 address.", "Kiosk networks include ::/0, which is every IPv6 address."}},
+		{"separate hostnames that ask for client certificates", separate,
+			[]string{"requests for a hostname or address that is not listed",
+				"requests whose Host header is not the TLS server name, and clients that connect by IP address",
+				"requests to the staff pages under a Kiosk hostname, and to the kiosk under an Admin hostname",
+				"connections to the staff pages that present a certificate from no trusted CA",
+				"connections to the kiosk without a certificate from a trusted CA"},
+			[]string{"Staff sign in again under an Admin hostname: a browser keeps a session for the hostname it signed in under.",
+				"A tablet that was enrolled under another hostname than a Kiosk hostname must be enrolled again.",
+				"The redirect URI registered with Microsoft Entra ID must be the public address under Settings, which is an Admin hostname.",
+				"Client certificates add to sign-in and enrollment and replace neither. No revocation list is checked: remove a CA certificate to end its trust.",
+				"A tablet without an installed client certificate cannot open the kiosk."}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			session := f.signIn()
+			defaults := system.Defaults().Web
+			f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
+			both, err := certs.SelfSigned([]string{"visitor.example.com", "kiosk.example.com"}, "", f.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.rootServes(both)
+			form := url.Values{}
+			for name, values := range c.form {
+				form[name] = values
+			}
+			if form.Has("ca_admin") {
+				pasted, _ := clientCA(t, f)
+				form.Set("ca_new", pasted)
+			}
+
+			form.Set("preview", "1")
+			w := f.request("POST", "/admin/web", session, form)
+			preview := card.FindString(w.Body.String())
+			if w.Code != http.StatusOK || preview == "" || f.system.Request().Serial != 0 {
+				t.Fatalf("the preview: status %d and serial %d, want 200, the preview and nothing saved", w.Code, f.system.Request().Serial)
+			}
+			var lost []string
+			if list := refused.FindStringSubmatch(preview); list != nil {
+				lost = texts(span.FindAllStringSubmatch(list[1], -1))
+			}
+			notes := texts(note.FindAllStringSubmatch(preview, -1))
+			if at := slices.Index(notes, asks); (at >= 0) != (len(c.lost) > 0) || at >= 0 && at != len(notes)-1 {
+				t.Errorf("the preview asks for the confirmation at %d of %d notes, want it last and only with something refused", at, len(notes))
+			} else if at >= 0 {
+				notes = notes[:at]
+			}
+			if !slices.Equal(lost, c.lost) || !slices.Equal(notes, c.notes) {
+				t.Errorf("the preview refuses %q and notes %q, want %q and %q", lost, notes, c.lost, c.notes)
+			}
+
+			form.Del("preview")
+			w = f.request("POST", "/admin/web", session, form)
+			said := done.FindStringSubmatch(w.Body.String())
+			if w.Code != http.StatusOK || said == nil || f.system.Request().Serial != 1 {
+				t.Fatalf("the save: status %d and serial %d, want 200, its notice and the choices saved: %s", w.Code, f.system.Request().Serial, w.Body)
+			}
+			lines := strings.Split(html.UnescapeString(said[1]), "\n")
+			if !strings.HasPrefix(lines[0], "Successfully saved the settings. ") {
+				t.Errorf("the notice begins %q", lines[0])
+			}
+			lost, notes = nil, nil
+			asked := -1
+			for at, line := range lines[1:] {
+				if rest, ok := strings.CutPrefix(line, "No longer accepted: "); ok {
+					lost = append(lost, strings.TrimSuffix(rest, "."))
+				} else if line == confirm {
+					asked = at
+				} else {
+					notes = append(notes, line)
+				}
+			}
+			// The confirmation is asked for after what is refused and before
+			// the rest.
+			if (asked >= 0) != (len(c.lost) > 0) || asked >= 0 && asked != len(c.lost) {
+				t.Errorf("the notice asks for the confirmation at line %d, want it after the %d things refused, and only with them", asked, len(c.lost))
+			}
+			if !slices.Equal(lost, c.lost) || !slices.Equal(notes, c.notes) {
+				t.Errorf("the notice refuses %q and notes %q, want %q and %q", lost, notes, c.lost, c.notes)
+			}
+		})
 	}
 }

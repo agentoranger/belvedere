@@ -259,7 +259,7 @@ func TestWebServerPage(t *testing.T) {
 // newAuthority makes a certificate authority, and returns its certificate
 // and a function that issues a certificate for a name and a key: a server's,
 // if no other usage is given.
-func newAuthority(t *testing.T, now time.Time) (*x509.Certificate, func(public any, name string, from, until time.Time, usage ...x509.ExtKeyUsage) *x509.Certificate) {
+func newAuthority(t testing.TB, now time.Time) (*x509.Certificate, func(public any, name string, from, until time.Time, usage ...x509.ExtKeyUsage) *x509.Certificate) {
 	t.Helper()
 	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", "")
 	template := &x509.Certificate{
