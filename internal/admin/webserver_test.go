@@ -2,7 +2,9 @@ package admin
 
 import (
 	"html"
+	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -576,5 +578,452 @@ func TestWebServerPreviewAndSaveAgree(t *testing.T) {
 				t.Errorf("the notice refuses %q and notes %q, want %q and %q", lost, notes, c.lost, c.notes)
 			}
 		})
+	}
+}
+
+func TestWebServerPage(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+
+	w := f.request("GET", "/admin/web", session, nil)
+	body := w.Body.String()
+	for _, want := range []string{
+		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1" data-off=`,
+		`name="compress" value="zstd" checked`, `<dt>Current</dt><dd><code>visitor.example.com</code></dd>`, "Status is not available yet",
+		// A timeout reads in seconds below a minute and in minutes from there.
+		`<option value="0" selected>Caddy default (1 minute)</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option>`,
+		`<option value="30">30 seconds</option><option value="120">2 minutes</option><option value="300">5 minutes</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+
+	// A change is saved as a request for the root job, and the notice says
+	// so. The page polls, with or without JavaScript, until the job answers,
+	// showing no text of its own meanwhile.
+	const waits = `id="answer" data-live="2">`
+	form := url.Values{"tls": {"1.2"}, "group": {"x25519", "x25519mlkem768"}, "suite": {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"}, "http3": {"on"}, "compress": {"gzip"}}
+	w = f.request("POST", "/admin/web", session, form)
+	request := f.system.Request()
+	if w.Code != http.StatusOK || !request.Web.TLS12 || !request.Web.HTTP3 || strings.Join(request.Web.Groups, " ") != "x25519mlkem768 x25519" ||
+		len(request.Web.Suites) != 1 || strings.Join(request.Web.Compress, " ") != "gzip" || request.Serial != 1 {
+		t.Errorf("saving the web server settings: status %d, request for the root job %+v, want 200, TLS 1.2 and HTTP/3 on, the groups x25519mlkem768 x25519, 1 cipher suite, gzip and serial 1", w.Code, request)
+	}
+	if !strings.Contains(w.Body.String(), "If they changed, the web server restarts within one minute") || !strings.Contains(w.Body.String(), waits) ||
+		!strings.Contains(w.Body.String(), `<noscript><meta http-equiv="refresh" content="2; url=/admin/web"></noscript>`) ||
+		!strings.Contains(f.logs.String(), `"changed":"web server"`) {
+		t.Errorf("after saving, the response lacks \"If they changed, the web server restarts within one minute\", the polling element or the noscript refresh, or the log lacks the change: %s", w.Body)
+	}
+	// The job answered: the page stops waiting and shows its refusal.
+	f.rootAnswers("", nil)
+	if body := f.request("GET", "/admin/web", session, nil).Body.String(); strings.Contains(body, waits) || !strings.Contains(body, "Caddy v2.11.9") {
+		t.Error("after the root job responded, the page still polls, or lacks \"Caddy v2.11.9\"")
+	}
+	f.rootAnswers("The web server does not take that, and was left as it was.", nil)
+	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "does not take that") {
+		t.Error("the page does not show the problem that the root job reported")
+	}
+
+	// An invalid value is rejected and changes nothing.
+	for want, edit := range map[string]url.Values{
+		"Unknown key exchange group":                   {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
+		"At least one key exchange":                    {"tls": {"1.3"}},
+		"At least one TLS 1.2 cipher suite":            {"tls": {"1.2"}, "group": {"x25519"}},
+		"invalid hostname or IP address":               {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
+		"At least one hostname or address is required": {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
+	} {
+		if w := f.request("POST", "/admin/web", session, edit); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 1 {
+			t.Errorf("expected the error %s: status %d, want 400 and no new request for the root job", want, w.Code)
+		}
+	}
+
+	// The host name restriction cannot lock out the browser saving it.
+	names := url.Values{"tls": {"1.3"}, "group": {"x25519"}, "names": {"other.example.com, 192.0.2.5"}, "restrict": {"on"}}
+	w = f.request("POST", "/admin/web", session, names)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "this page was opened as visitor.example.com, which is not a listed hostname") || f.system.Request().Web.Restrict {
+		t.Errorf("restricting to hostnames that exclude the one in use: status %d, want 400 and the restriction not saved", w.Code)
+	}
+	// Without the restriction, the names are saved but not enforced.
+	names.Del("restrict")
+	if w := f.request("POST", "/admin/web", session, names); w.Code != http.StatusOK || f.system.Request().Web.Restrict || len(f.system.Request().Web.Names) != 2 {
+		t.Errorf("saving hostnames without the restriction: status %d, want 200 with 2 names saved and the restriction off", w.Code)
+	}
+	names.Set("restrict", "on")
+	names.Set("names", "Visitor.Example.com\nother.example.com")
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, "", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rootAnswers("", bundle)
+	w = f.request("POST", "/admin/web", session, names)
+	if got := f.system.Request().Web; w.Code != http.StatusOK || !got.Restrict || strings.Join(got.Names, " ") != "visitor.example.com other.example.com" {
+		t.Errorf("saving the hostname restriction: status %d, web settings %+v, want 200, the restriction on and the names visitor.example.com other.example.com", w.Code, got)
+	}
+	if !strings.Contains(w.Body.String(), "The certificate does not cover other.example.com") {
+		t.Error("the page lacks \"The certificate does not cover other.example.com\"")
+	}
+	// The note names only hostnames the certificate does not cover, and only
+	// while the list is enforced.
+	names.Set("names", "visitor.example.com")
+	if w := f.request("POST", "/admin/web", session, names); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "does not cover") {
+		t.Errorf("restricting to a hostname that the certificate covers: status %d, want 200 and no note about a hostname that the certificate does not cover; body %s", w.Code, w.Body)
+	}
+	// Comma, semicolon, space, line break or tab separates names.
+	names.Del("restrict")
+	names.Set("names", "visitor.example.com,a.example.com;b.example.com c.example.com\nd.example.com\re.example.com\tf.example.com")
+	w = f.request("POST", "/admin/web", session, names)
+	if got, want := strings.Join(f.system.Request().Web.Names, " "), "visitor.example.com a.example.com b.example.com c.example.com d.example.com e.example.com f.example.com"; w.Code != http.StatusOK || got != want {
+		t.Errorf("saving seven hostnames, each separated differently: status %d, saved names %q, want 200 and %q", w.Code, got, want)
+	}
+	if strings.Contains(w.Body.String(), "does not cover") {
+		t.Error("the page notes a hostname that the certificate does not cover although the list is not enforced")
+	}
+	// Certificate forms start with the saved names, the one in use once.
+	if body := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(body, ">visitor.example.com\na.example.com\n") || !strings.Contains(body, "\nf.example.com</textarea>") {
+		t.Errorf("the certificate page does not offer the saved hostnames, from visitor.example.com to f.example.com, as the names of a new certificate: %s", body)
+	}
+
+	// One button restores the recommended defaults.
+	if w := f.request("POST", "/admin/web", session, url.Values{"defaults": {"1"}}); w.Code != http.StatusOK || f.system.Request().Web.Restrict || f.system.Request().Web.TLS12 {
+		t.Errorf("restoring the defaults: status %d, web settings %+v, want 200 with the restriction and TLS 1.2 off", w.Code, f.system.Request().Web)
+	}
+}
+
+// The root job's last proof reads in short rows, with the group under its
+// registry name, as a browser shows it.
+func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	passed := &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_AES_128_GCM_SHA256", Fingerprint: "C599", Checks: 14}
+	failed := &system.Verification{At: f.now, Fingerprint: "C599", Checks: 3, Problem: "A client with only P-384 was served."}
+	for verified, wants := range map[*system.Verification][]string{
+		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", `<dt>Result</dt><dd><span class="pass">`, "Passed</span> &middot; 14 handshakes</dd>",
+			`<dt>Negotiated</dt><dd class="lines"><code>TLS 1.3</code><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`,
+			`<dt>Fingerprint</dt><dd><code class="print" id="fingerprint">C5:99</code> <button type="button" data-copy="fingerprint">`},
+		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code class="print" id="fingerprint">C5:99</code>`},
+	} {
+		f.rootStatus(system.Status{Web: system.WebState{Verified: verified}})
+		body := f.request("GET", "/admin/web", session, nil).Body.String()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("the Verification card for %+v lacks %q", verified, want)
+			}
+		}
+		if verified.Problem != "" && strings.Contains(body, "<dt>Negotiated</dt>") {
+			t.Error("a failed verification shows what was negotiated")
+		}
+	}
+}
+
+// The Web Server page tells apart what the web server can do in FIPS mode,
+// whether the mode is in force, and whether that was verified.
+func TestWebServerPageShowsFIPSMode(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	caps := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Build: "v2.11.9-go1.27.5+v4_7b9623a3", Module: "v1.26.0-cd900eea",
+		Groups: system.Values(system.Groups), Suites: system.Values(system.Suites)}
+	off := system.Defaults().Web
+	required := off
+	required.FIPS, required.Groups = system.FIPSRequired, []string{"secp256r1", "secp384r1"}
+	lacking := caps
+	lacking.Groups = []string{"secp256r1"}
+	const support = `<dt>FIPS 140-3 module</dt><dd>v1.26.0-cd900eea (<a href="https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5581" rel="noreferrer">CMVP #5581</a>)</dd>`
+	const verified, unverified = "<dt>Approved mode</dt><dd>Verified</dd>", "<dt>Approved mode</dt><dd>Not verified</dd>"
+	for _, c := range []struct {
+		when        string
+		web         system.WebState
+		wants, bans []string
+	}{
+		{"the web server lacks a group of the active settings", system.WebState{Capabilities: lacking, Active: &required},
+			[]string{`<p class="problem">Caddy does not support the key exchange group `}, []string{"<dt>FIPS 140-3 mode</dt>"}},
+		{"the root job of an earlier release reported", system.WebState{Capabilities: caps, Verified: &system.Verification{At: f.now}},
+			[]string{support, "The active settings are reported within one minute."}, []string{"<dt>FIPS 140-3 mode</dt>", "<dt>Approved mode</dt>"}},
+		{"the mode is off", system.WebState{Capabilities: caps, Active: &off, Verified: &system.Verification{At: f.now}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Disabled</dd>", "Available. Approved mode is verified at each restart.", "> Required <small>Approved algorithms only.</small>"}, []string{"<dt>Approved mode</dt>", "Unavailable"}},
+		{"the mode is on and verified", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Required</dd>", verified}, []string{unverified}},
+		{"the mode is on and its verification failed", system.WebState{Capabilities: caps, Active: &required, Verified: &system.Verification{At: f.now, Problem: "Approved mode was not verified."}},
+			[]string{support, "<dt>FIPS 140-3 mode</dt><dd>Required</dd>", unverified}, []string{verified}},
+		{"the mode is on and not verified yet", system.WebState{Capabilities: caps, Active: &required}, []string{unverified}, []string{verified}},
+	} {
+		f.rootStatus(system.Status{Web: c.web})
+		body := f.request("GET", "/admin/web", session, nil).Body.String()
+		for _, want := range c.wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("while %s, the page lacks %q", c.when, want)
+			}
+		}
+		for _, ban := range c.bans {
+			if strings.Contains(body, ban) {
+				t.Errorf("while %s, the page shows %q", c.when, ban)
+			}
+		}
+	}
+	// With the module, the mode is refused only for what it does not allow.
+	w := f.request("POST", "/admin/web", session, url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "compress": {"zstd"}, "fips": {"required"}})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "FIPS mode does not allow the key exchange group X25519 (Curve25519).") || f.system.Request().Serial != 0 {
+		t.Errorf("requiring FIPS mode with X25519: status %d, want 400 with \"FIPS mode does not allow the key exchange group X25519 (Curve25519).\" and nothing saved: %s", w.Code, w.Body)
+	}
+}
+
+// The Web Server page applies the root job's checks, previews the policy
+// without saving, and confirms a change that may shut the browser out.
+func TestWebServerPolicyChoices(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	stock := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4",
+		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"},
+		Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}}
+	defaults := system.Defaults().Web
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: stock, Active: &defaults}})
+
+	body := f.request("GET", "/admin/web", session, nil).Body.String()
+	for _, want := range []string{
+		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> NIST P-256 &#43; ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
+		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 &#43; ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span></small>`,
+		`name="group" value="x25519" checked data-off=":is([name=pqc][value=require], [name=fips][value=required])"> X25519 (Curve25519) <small><span class="pqc-require no-fips">Unsupported by the post-quantum configuration.</span>` +
+			`<span class="fips no-pqc-require">Unsupported by the FIPS configuration.</span><span class="pqc-require fips">Unsupported by the post-quantum and FIPS configuration.</span></small>`,
+		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
+		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.</p>", "An update builds Caddy with a validated module.</p>", "<dt>FIPS 140-3 module</dt><dd>Unavailable</dd>",
+		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
+		"<dt>Web server</dt><dd>Caddy v2.11.9</dd>", "<dt>Go version</dt><dd>go1.27.4</dd>",
+		"<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
+		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked> ECDHE-ECDSA with AES-128-GCM</label>`,
+		`value="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" checked disabled> ECDHE-RSA with AES-128-GCM <small>Unsupported by the installed web server.</small>`,
+		`data-off="[name=fips][value=required]"> ECDHE-ECDSA with ChaCha20-Poly1305 <small><span class="fips">Unsupported by the FIPS configuration.</span></small>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+
+	base := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "pqc": {"prefer"}}
+	with := func(changes url.Values) url.Values {
+		form := url.Values{}
+		maps.Copy(form, base)
+		maps.Copy(form, changes)
+		return form
+	}
+	for want, form := range map[string]url.Values{
+		"is Required, but a classical group is selected":                          with(url.Values{"pqc": {"require"}}),
+		"Post-quantum key exchange is Disabled, but a hybrid group is selected":   with(url.Values{"pqc": {"off"}}),
+		"does not support the key exchange group NIST P-256 &#43; ML-KEM-768":     with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
+		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
+		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
+		"Unknown post-quantum mode":                                               with(url.Values{"pqc": {"maybe"}}),
+		"Unknown HTTP listener setting":                                           with(url.Values{"http": {"redirect"}}),
+		"Unknown timeout":                                                         with(url.Values{"idle_timeout": {"7"}}),
+	} {
+		if w := f.request("POST", "/admin/web", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 0 {
+			t.Errorf("choices that must be refused with %q: status %d, want 400 and nothing saved", want, w.Code)
+		}
+	}
+
+	w := f.request("POST", "/admin/web", session, with(url.Values{"preview": {"1"}, "http": {"off"}, "http3": {"on"}}))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Listening ports</dt><dd>443/tcp, 443/udp</dd>") || f.system.Request().Serial != 0 ||
+		!strings.Contains(w.Body.String(), `role="status">Successfully generated a preview without saving the settings.`) {
+		t.Errorf("a preview: status %d, want 200, its notice, the ports of the previewed choices and nothing saved: %s", w.Code, w.Body)
+	}
+
+	w = f.request("POST", "/admin/web", session, with(url.Values{"group": {"x25519mlkem768"}, "pqc": {"require"}, "header_timeout": {"10"}}))
+	request := f.system.Request().Web
+	if w.Code != http.StatusOK || request.PQC != system.PQCRequire || request.HeaderTimeout != 10 || !strings.Contains(w.Body.String(), "select Confirm on this page within 3 minutes") {
+		t.Errorf("requiring post-quantum key exchange: status %d, request %+v; want it saved with the notice to confirm: %s", w.Code, request, w.Body)
+	}
+
+	// The root job applied it and waits for a browser.
+	active := request
+	f.rootStatus(system.Status{Web: system.WebState{Capabilities: stock, Active: &active,
+		Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `action="/admin/web/confirm"`) || !strings.Contains(body, `name="serial" value="1"`) ||
+		!strings.Contains(body, `Select Confirm <span role="timer" data-left="180">by `) {
+		t.Error("a page with the root job's status lacks the form that confirms the change, or the 180 seconds left for it")
+	}
+	if w := f.request("POST", "/admin/web/confirm", session, url.Values{"serial": {"2"}}); w.Code != http.StatusBadRequest || f.system.Request().Confirm != 0 {
+		t.Errorf("confirming a change that does not wait: status %d, want 400 and nothing recorded", w.Code)
+	}
+	if w := f.request("POST", "/admin/web/confirm", session, url.Values{"serial": {"1"}}); w.Code != http.StatusOK || f.system.Request().Confirm != 1 ||
+		!strings.Contains(w.Body.String(), "Successfully confirmed the change.") || !strings.Contains(w.Body.String(), `data-path="/admin/web"`) {
+		t.Errorf("confirming the change: status %d, confirmation %d; want 200, 1 and the path the page is polled at, as the action answers no GET", w.Code, f.system.Request().Confirm)
+	}
+	if !strings.Contains(f.logs.String(), `"changed":"web server confirmed"`) {
+		t.Error("the log does not record the confirmation")
+	}
+	// A change made while an earlier one waits is confirmed with it, also one
+	// that refuses nothing, and the answer to its save says so.
+	const both = "An earlier change is not confirmed yet. After the restart, select Confirm on this page within 3 minutes, or the settings from before both changes are restored."
+	if strings.Contains(w.Body.String(), both) {
+		t.Error("the answer to the first change speaks of an earlier one")
+	}
+	w = f.request("POST", "/admin/web", session, with(url.Values{"group": {"x25519mlkem768"}, "pqc": {"require"}, "header_timeout": {"10"}, "http3": {"on"}}))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), both) {
+		t.Errorf("a change that refuses nothing, while an earlier one waits: status %d, want 200 and the notice to confirm both: %s", w.Code, w.Body)
+	}
+	// The choices in force are shown before the capabilities are known.
+	f.rootStatus(system.Status{Web: system.WebState{Active: &active}})
+	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>") {
+		t.Error("the page does not show the choices in force that the root job reported without its capabilities")
+	}
+}
+
+func TestWebServerNetworkChoices(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.admin.local = func() []netip.Addr {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.5"), netip.MustParseAddr("2001:db8::5")}
+	}
+	defaults := system.Defaults().Web
+	f.rootStatus(system.Status{Web: system.WebState{Active: &defaults}})
+
+	// The page names the address this browser counts as coming from and the
+	// server's own, so both lists can be filled in from it.
+	body := f.request("GET", "/admin/web", session, nil).Body.String()
+	for _, want := range []string{
+		`<dt>This browser</dt><dd><code>192.0.2.1</code></dd>`, `<dt>This server</dt><dd class="lines"><code>192.0.2.5</code><code>2001:db8::5</code></dd>`,
+		`name="admin_access" value="" checked`, `name="kiosk_access" value="" checked`, `name="listen" value="" checked`, `name="trust_proxies">`,
+		`<dt>Admin networks</dt><dd class="lines">Any</dd>`, `<dt>Kiosk networks</dt><dd class="lines">Any</dd>`,
+		`<dt>Trusted proxies</dt><dd class="lines">None</dd>`, `<dt>Listening addresses</dt><dd class="lines">All</dd>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+
+	with := func(changes ...string) url.Values {
+		form := url.Values{"tls": {"1.3"}, "group": defaults.Groups, "pqc": {"prefer"}, "hsts": {"on"}, "hsts_age": {"63072000"},
+			"hsts_subdomains": {"on"}, "admin_networks": {""}}
+		for i := 0; i < len(changes); i += 2 {
+			form.Set(changes[i], changes[i+1])
+		}
+		return form
+	}
+	twice := func(r *http.Request) { r.Header[web.ClientHeader] = []string{"192.0.2.1", "198.51.100.9"} }
+	for _, refused := range []struct {
+		want string
+		form url.Values
+		edit []func(*http.Request)
+	}{
+		{"Admin networks: at least one address or network is required.", with("admin_access", "restrict"), nil},
+		{"Kiosk networks: invalid address or network &#34;kiosks.example.com&#34;.", with("kiosk_access", "restrict", "kiosk_networks", "kiosks.example.com"), nil},
+		{"Trusted proxies: 0.0.0.0/0 is every address.", with("trust_proxies", "on", "proxies", "0.0.0.0/0"), nil},
+		{"Trusted proxies: at least one address or network is required.", with("trust_proxies", "on"), nil},
+		{"Unknown choice of listening addresses.", with("listen", "sometimes"), nil},
+		{"At least one address is required to listen on selected addresses.", with("listen", "selected"), nil},
+		{"Failed to save the settings: 192.0.2.99 is not an address of this server.", with("listen", "selected", "addresses", "192.0.2.5\r\n192.0.2.99"), nil},
+		{"Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Admin networks.",
+			with("admin_access", "restrict", "admin_networks", "198.51.100.0/24\r\n2001:db8::/32"), nil},
+		{"Failed to save the settings: this browser&#39;s address could not be determined",
+			with("admin_access", "restrict", "admin_networks", "192.0.2.0/24"), []func(*http.Request){twice}},
+	} {
+		if w := f.request("POST", "/admin/web", session, refused.form, refused.edit...); w.Code != http.StatusBadRequest ||
+			!strings.Contains(w.Body.String(), refused.want) || f.system.Request().Serial != 0 {
+			t.Errorf("choices that must be refused with %q: status %d, want 400 and nothing saved", refused.want, w.Code)
+		}
+	}
+
+	// A preview shows the lists as they would be stored, what they refuse,
+	// and a list that restricts nothing.
+	w := f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
+		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.77/24"))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Kiosk networks: invalid address or network &#34;198.51.100.77/24&#34;. It has address bits after its prefix. Enter 198.51.100.0/24 for the network") {
+		t.Errorf("a network with host bits: status %d, want 400 and the reason: %s", w.Code, w.Body)
+	}
+	w = f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "0.0.0.0/0",
+		"kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\r\n::ffff:203.0.113.7", "listen", "selected", "addresses", "2001:DB8::5"))
+	for _, want := range []string{
+		`<dt>Admin networks</dt><dd class="lines"><code>0.0.0.0/0</code></dd>`,
+		`<dt>Kiosk networks</dt><dd class="lines"><code>198.51.100.0/24</code><code>203.0.113.7</code></dd>`,
+		`<dt>Listening addresses</dt><dd class="lines"><code>2001:db8::5</code></dd>`,
+		`<p class="notice">Admin networks include 0.0.0.0/0, which is every IPv4 address.</p>`,
+		"<span>requests to the staff pages from networks that are not listed</span>", "<span>requests to the kiosk from networks that are not listed</span>",
+		"<span>connections to addresses of this server that are not selected</span>", "Saving these settings requires confirmation within 3 minutes.",
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the preview lacks %q", want)
+		}
+	}
+	if w.Code != http.StatusOK || f.system.Request().Serial != 0 {
+		t.Errorf("a preview: status %d and serial %d, want 200 and nothing saved", w.Code, f.system.Request().Serial)
+	}
+	// Only a list that is in use and holds every address is remarked on.
+	w = f.request("POST", "/admin/web", session, with("preview", "1", "admin_access", "restrict", "admin_networks", "192.0.2.0/24", "kiosk_networks", "::/0"))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "which is every") {
+		t.Errorf("a preview of a restricted list without every address, beside an unused list with it: status %d, want 200 and no remark", w.Code)
+	}
+	w = f.request("POST", "/admin/web", session, with("preview", "1", "kiosk_access", "restrict", "kiosk_networks", "198.51.100.0/24\n::/0"))
+	if !strings.Contains(w.Body.String(), `<p class="notice">Kiosk networks include ::/0, which is every IPv6 address.</p>`) || strings.Count(w.Body.String(), "which is every") != 1 {
+		t.Errorf("a preview of a kiosk list with ::/0: want the one remark about it")
+	}
+
+	// Saved, a list holds each entry once, as net/netip writes it, and the
+	// notice asks for the confirmation that a restriction needs.
+	w = f.request("POST", "/admin/web", session, with("admin_access", "restrict", "admin_networks", "192.0.2.0/24\r\n 2001:DB8::/32 \r\n\r\n192.0.2.0/24",
+		"listen", "ipv4"))
+	saved := f.system.Request().Web
+	if w.Code != http.StatusOK || !saved.AdminRestrict || !slices.Equal(saved.AdminNetworks, []string{"192.0.2.0/24", "2001:db8::/32"}) ||
+		saved.KioskRestrict || saved.Listen != system.ListenIPv4 {
+		t.Fatalf("saving a restriction: status %d and %+v, want 200 and the list in its stored form: %s", w.Code, saved, w.Body)
+	}
+	for _, want := range []string{"No longer accepted: requests to the staff pages from networks that are not listed.", "No longer accepted: connections to addresses of this server that are not selected.",
+		"select Confirm on this page within 3 minutes", `<textarea name="admin_networks" aria-describedby="admin-networks-hint" rows="3" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="192.0.2.0/24">192.0.2.0/24
+2001:db8::/32</textarea>`, `name="admin_access" value="restrict" checked`, `name="listen" value="ipv4" checked`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the answer to a saved restriction lacks %q", want)
+		}
+	}
+
+	// A page from before these settings sends none of their fields: they
+	// stay as saved, and are not read as every network and every address.
+	stale := with("http3", "on")
+	stale.Del("admin_networks")
+	if w = f.request("POST", "/admin/web", session, stale); w.Code != http.StatusOK {
+		t.Fatalf("a form without the network fields: status %d: %s", w.Code, w.Body)
+	}
+	if kept := f.system.Request().Web; !kept.HTTP3 || !kept.AdminRestrict || !slices.Equal(kept.AdminNetworks, saved.AdminNetworks) || kept.Listen != system.ListenIPv4 {
+		t.Errorf("after a form without the network fields the request holds %+v, want the saved networks and addresses kept", kept)
+	}
+
+	// Other proxies can name this browser differently, which nothing shows
+	// before the restart: the list is then not held against the address the
+	// browser has now, and the confirmation decides.
+	w = f.request("POST", "/admin/web", session, with("admin_access", "restrict", "admin_networks", "198.51.100.0/24",
+		"trust_proxies", "on", "proxies", "192.0.2.1\r\n192.0.2.1/32"))
+	if got := f.system.Request().Web; w.Code != http.StatusOK || !got.TrustProxies || !slices.Equal(got.Proxies, []string{"192.0.2.1"}) ||
+		!slices.Equal(got.AdminNetworks, []string{"198.51.100.0/24"}) {
+		t.Errorf("a restriction saved with a change of the trusted proxies: status %d and %+v, want it saved: %s", w.Code, got, w.Body)
+	}
+
+	// Restoring the defaults opens both audiences and every address again.
+	w = f.request("POST", "/admin/web", session, with("defaults", "1"))
+	if got := f.system.Request().Web; w.Code != http.StatusOK || got.AdminRestrict || got.AdminNetworks != nil || got.TrustProxies || got.Proxies != nil || got.Listen != "" {
+		t.Errorf("restoring the defaults: status %d and %+v, want no restriction, no proxy and every address", w.Code, got)
+	}
+}
+
+// Before the root job's first answer nothing is known to be in force, and no
+// proxy counts as trusted: the Admin networks are checked against
+// the browser that saves them all the same, or the first minute after an
+// installation or an upgrade would accept a list that shuts it out.
+func TestAdminNetworksAreCheckedBeforeTheFirstAnswer(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	form := url.Values{"tls": {"1.3"}, "group": system.Defaults().Web.Groups, "pqc": {"prefer"}, "hsts": {"on"}, "hsts_age": {"31536000"},
+		"admin_access": {"restrict"}, "admin_networks": {"198.51.100.0/24"}}
+	w := f.request("POST", "/admin/web", session, form)
+	if w.Code != http.StatusBadRequest || f.system.Request().Serial != 0 ||
+		!strings.Contains(w.Body.String(), "Failed to save the settings: this browser&#39;s address, 192.0.2.1, is not in the Admin networks.") {
+		t.Errorf("a list without this browser's address, saved before the root job's first answer: status %d and serial %d; want 400, the reason and nothing saved: %s",
+			w.Code, f.system.Request().Serial, w.Body)
+	}
+	form.Set("admin_networks", "192.0.2.0/24")
+	if w := f.request("POST", "/admin/web", session, form); w.Code != http.StatusOK || !f.system.Request().Web.AdminRestrict {
+		t.Errorf("a list with this browser's address, saved before the root job's first answer: status %d, want it saved: %s", w.Code, w.Body)
 	}
 }
