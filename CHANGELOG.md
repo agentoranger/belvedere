@@ -2,6 +2,30 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.36.0 (2026-12-30)
+
+This release lets the Web Server page disable HTTP/1.1 or HTTP/2, accepts more picture formats for the logo and the background, and marks unsaved changes on the tabs of the staff pages. No action is required.
+
+**Database migration:** None
+
+### What's new
+
+- **HTTP versions:** The HTTP section of the Web Server page lists HTTP/1.1, HTTP/2, and HTTP/3 under HTTP Versions. HTTP/1.1 or HTTP/2 can be disabled, but not both: a browser connects over HTTP/3 only after one of them advertised it. With HTTP/1.1 disabled, a client that offers HTTP/1.1 alone connects and receives no answer. With HTTP/2 disabled, a client that offers HTTP/2 alone cannot connect. Port 80 answers over HTTP/1.1 in every case. The verification proves each enabled version, and that a disabled one is not answered.
+- **Picture formats:** A logo can be a JPEG or a WebP, in addition to PNG, SVG, and GIF. A background can be a WebP, in addition to PNG, JPEG, GIF, MP4, and WebM.
+- **Tabs:** The address names the selected tab of the Web Server and TLS Certificate pages, for example `/admin/web#view=tls`, so a reload opens on that tab and a link leads to it. A tab displays a dot after its name while its section holds unsaved changes.
+- **Time left to confirm:** The notice that asks to confirm a change counts down the time left. Without JavaScript it names the time by which to confirm, as before.
+
+### Changes
+
+- Disabling HTTP/1.1 or HTTP/2 must be confirmed within 3 minutes, like every change that refuses what the active settings accept. A reverse proxy or a monitoring client that speaks one HTTP version alone loses its connection when that version is disabled.
+- Once HTTP/1.1 or HTTP/2 is disabled, a rollback to v0.35.0 applies no setting and starts no update run until this release is installed again or `/var/lib/visitor/system/request.json` is removed.
+- While FIPS 140-3 mode is selected as Required, the Web Server page disables the key exchange groups and cipher suites that the mode refuses, as it does under a post-quantum mode, and they are saved as not selected. One line under a refused option names the mode: "Unsupported by the post-quantum configuration.", "Unsupported by the FIPS configuration.", or "Unsupported by the post-quantum and FIPS configuration.". Without JavaScript the options remain enabled, and the server refuses the selection with its reason, as before.
+- Renamed on the staff pages: the FIPS 140-3 mode setting Required (was Enforced), Admin for the staff pages' audience (was Administration) in Admin Access, Admin hostnames, Admin networks, and Separate Admin and Kiosk hostnames, and HTTP/3 under HTTP Versions (was Enable HTTP/3).
+- The confirmation notice reads "Select Confirm within" and the time left. The notice after Generate CSR reads "Successfully generated the CSR.". The forms that replace the certificate no longer display the notes about the private key and about hostnames that were trusted before.
+- On the TLS Certificate page, a signing request's Organization stands under its hostnames.
+- Layout corrections on the staff pages: a list of facts stands beside a form's fields and no longer wraps its values, the notes under a group of fields are spaced as one block, and a value in the code font, such as the negotiated TLS parameters, stands on the line of the values beside it.
+- A kiosk on v0.34.0 that updates directly to this release also takes the changes and the required actions of v0.35.0.
+
 ## v0.35.0 (2026-12-30)
 
 This release sets up Let's Encrypt on the TLS Certificate page, credentials included, adds settings for networks, hostnames, client certificates, port 80, and HSTS to the Web Server page, and gives the staff pages one layout. A kiosk that uses Let's Encrypt with DNS-01 validation requires an action.
